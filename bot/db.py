@@ -193,8 +193,9 @@ CREATE TABLE IF NOT EXISTS tokens (
 );
 
 -- Level milestones (milestones.py). The settings are in `meta` (ms_on, ms_guild, ms_channel, ms_levels,
--- ms_since). Characters of the guild as officers' rosters showed them, each at the highest level seen;
--- name, class and rank as the newest roster that had them showed them.
+-- ms_since). Characters of the guild as the newest roster read that had them showed them. A newer read
+-- with a lower level, or a level-up from below the one before it, is a character deleted and made again
+-- under the same name: `born` is when, and level-ups and milestones from before it aren't this one's.
 CREATE TABLE IF NOT EXISTS ms_characters (
     key         TEXT PRIMARY KEY,                -- the name, lower-cased
     name        TEXT NOT NULL,
@@ -202,7 +203,8 @@ CREATE TABLE IF NOT EXISTS ms_characters (
     rank        TEXT,
     level       INTEGER NOT NULL,
     seen_at     INTEGER NOT NULL,
-    roster_seen INTEGER                          -- the newest roster read that had them (NULL: only older companions' uploads)
+    roster_seen INTEGER,                         -- the newest roster read that had them (NULL: only older companions' uploads)
+    born        INTEGER                          -- made again under the same name at about this time (NULL: never)
 );
 
 -- When each character reached each level (forecast.py): some time after `lo` (the last roster read that
@@ -261,7 +263,8 @@ CREATE TABLE IF NOT EXISTS uploads (
 ADDED_COLUMNS = {("suggestions", "user_name"): "TEXT", ("item_info", "env"): "TEXT", ("item_info", "name"): "TEXT",
                  ("item_info", "quality"): "INTEGER", ("items", "origin"): "TEXT",
                  ("drops", "last_at"): "INTEGER",  # a drop's reports span at..last_at (NULL: just at)
-                 ("ms_characters", "roster_seen"): "INTEGER"}  # 2026-11-11, the guild roster channel
+                 ("ms_characters", "roster_seen"): "INTEGER",  # 2026-11-11, the guild roster channel
+                 ("ms_characters", "born"): "INTEGER"}  # 2026-11-23, characters made again
 
 
 def connect(path: pathlib.Path | str) -> sqlite3.Connection:

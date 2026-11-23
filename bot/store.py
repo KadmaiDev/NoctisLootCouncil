@@ -26,6 +26,7 @@ FIGHT_SLACK = 120
 # A character is still in the guild if the newest roster that had them is at most this much older than
 # the newest roster read (officers' clocks differ a little).
 ROSTER_SLACK = 300
+REMADE_DROP = 3  # levels below the last read: a character made again, not officers' clocks out of step
 
 
 def _boss_key(name: str) -> str:
@@ -729,9 +730,11 @@ class Store:
         if not milestones.same_guild(up.guild, s.guild):
             return 0, "another guild"
         now, top, queued = self.now(), max(s.levels), 0
-        # The level is the highest any roster showed. Name, class and rank follow the newest roster read
-        # that had the character (`roster_seen`); an older companion's upload (no `seen`) sets them only
-        # for characters no newer companion has reported.
+        # Level, name, class and rank follow the newest roster read that had the character
+        # (`roster_seen`); an older companion's upload (no `seen`) sets name, class and rank only for
+        # characters no newer companion has reported, and can only raise their level. A newer read
+        # with a much lower level is a character deleted and made again under the same name (see
+        # below); one or two levels lower is taken for two officers' clocks disagreeing, and ignored.
         newer = ("((excluded.roster_seen IS NOT NULL AND (roster_seen IS NULL OR excluded.roster_seen >= roster_seen)) "
                  "OR (excluded.roster_seen IS NULL AND roster_seen IS NULL))")
         upsert = ("INSERT INTO ms_characters(key, name, class, rank, level, seen_at, roster_seen) "
@@ -739,7 +742,11 @@ class Store:
                   f"name = CASE WHEN {newer} THEN excluded.name ELSE name END, "
                   f"class = CASE WHEN {newer} THEN COALESCE(excluded.class, class) ELSE class END, "
                   f"rank = CASE WHEN {newer} THEN COALESCE(excluded.rank, rank) ELSE rank END, "
-                  "level = MAX(level, excluded.level), seen_at = MAX(seen_at, excluded.seen_at), "
+                  "level = CASE WHEN excluded.roster_seen IS NOT NULL AND (roster_seen IS NULL OR "
+                  "excluded.roster_seen >= roster_seen) AND (excluded.level >= level OR "
+                  f"excluded.level <= level - {REMADE_DROP}) THEN excluded.level "
+                  "WHEN roster_seen IS NULL THEN MAX(level, excluded.level) ELSE level END, "
+                  "seen_at = MAX(seen_at, excluded.seen_at), "
                   "roster_seen = MAX(COALESCE(roster_seen, excluded.roster_seen), "
                   "COALESCE(excluded.roster_seen, roster_seen))")
         roster_before = self._roster_digest()
@@ -755,14 +762,43 @@ class Store:
         if up.scanned is not None:
             present = sum(1 for m in up.members if m.seen is not None and m.seen >= up.scanned - ROSTER_SLACK)
             partial = present * 2 < len(self.roster_characters())
+        # A character deleted and made again under the same name shows in two ways: a level-up that
+        # starts below where the one before it ended (`restarts`: when the new one's first was
+        # noticed), or a newer roster read with a level lower by REMADE_DROP or more. From then (`born`) the first one's
+        # level-ups and milestones aren't this one's: its history is dropped (the posts stay in
+        # Discord; the new character gets its own), and officers' files that still hold its
+        # level-ups don't bring it back.
+        shown = {milestones.name_key(m.name): m.level for m in up.members}
+        restarts: dict[str, int] = {}
+        last: dict[str, int] = {}
+        for e in sorted(up.levels, key=lambda e: e.at):
+            key = milestones.name_key(e.name)
+            if key in last and e.frm < last[key]:
+                restarts[key] = e.at
+            last[key] = e.to
         with self.conn:
             for m in up.members:
+                key = milestones.name_key(m.name)
                 seen = min(m.seen, now) if m.seen is not None and not partial else None
-                self.conn.execute(upsert, (milestones.name_key(m.name), m.name, m.cls, m.rank, m.level, now, seen))
+                was = self.conn.execute("SELECT level, roster_seen, born FROM ms_characters WHERE key = ?", (key,)).fetchone()
+                born = None
+                if key in restarts and restarts[key] > ((was["born"] if was else None) or 0):
+                    born = min(restarts[key], now)
+                elif (seen is not None and was and was["level"] - m.level >= REMADE_DROP
+                      and (was["roster_seen"] is None or seen >= was["roster_seen"])):
+                    born = (was["roster_seen"] or 0) + 1  # some time after the first one was last seen
+                self.conn.execute(upsert, (key, m.name, m.cls, m.rank, m.level, now, seen))
+                if born is not None:
+                    self.conn.execute("DELETE FROM ms_levels WHERE key = ? AND hi < ?", (key, born))
+                    self.conn.execute("DELETE FROM ms_posts WHERE key = ? AND at < ?", (key, born))
+                    self.conn.execute("UPDATE ms_characters SET born = ?, level = ? WHERE key = ?", (born, m.level, key))
+            reborn = {r["key"]: r["born"] for r in self.conn.execute("SELECT key, born FROM ms_characters WHERE born IS NOT NULL")}
             if up.scanned is not None and not partial and up.scanned > int(self._meta("rs_scanned", "0") or 0):
                 self._set_meta("rs_scanned", str(min(up.scanned, now)))
             for e in sorted(up.levels, key=lambda e: e.at):
                 key = milestones.name_key(e.name)
+                if e.at < reborn.get(key, 0) or e.to > shown.get(key, e.to):
+                    continue  # the first one's, or to a level above the one this roster shows
                 self.conn.execute(upsert, (key, e.name, e.cls, None, e.to, e.at, None))
                 hi = min(e.at, now)
                 lo = min(e.since, hi) if e.since is not None else None

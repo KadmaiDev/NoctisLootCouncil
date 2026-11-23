@@ -266,8 +266,38 @@ def test_level_ups_are_kept_and_narrowed_by_every_upload(store, clock):
     assert store.roster_dirty() == gen  # and nothing to post again
     # A `since` after the level-up was noticed (clocks) isn't believed past it; times from the future are now.
     now = int(clock())
-    apply(store, bran, t, [("Bran Holloway", 33, 34, now + 500, now + 400)])
+    apply(store, [("Bran Holloway", 34, "MAGE", "Raider")], t, [("Bran Holloway", 33, 34, now + 500, now + 400)])
     assert store.level_history()["bran holloway"][-1] == Reached(34, now, now)
+
+
+def test_a_character_made_again_under_the_same_name_starts_over(store, clock):
+    store.set_milestone_settings(on=True, guild="Noctis", channel_id=20)
+    clock.t += 5 * DAY
+    now = int(clock())
+    first = [("Salana Kythan", 19, 20, now - 3 * DAY, now - 3 * DAY - 60), ("Salana Kythan", 20, 21, now - 2 * DAY, now - 2 * DAY - 60)]
+    queued, _ = apply(store, [("Salana Kythan", 21, "MAGE", "Raider")], now - 2 * DAY, first)
+    assert queued == 1 and [m.level for m in store.pending_milestones()] == [20]
+    # Deleted and made again: a newer roster shows a lower level. The roster follows it, and the
+    # first one's level-ups (still in the officer's file) are no longer hers.
+    apply(store, [("Salana Kythan", 4, "MAGE", "Raider")], now - DAY, first)
+    assert [(c.name, c.level) for c in store.roster_characters()] == [("Salana Kythan", 4)]
+    assert "salana kythan" not in store.level_history() and store.pending_milestones() == []
+    # She reaches 20 again: a milestone of her own, and only her own level-ups are history.
+    second = first + [("Salana Kythan", 11, 19, now - 7200, now - DAY), ("Salana Kythan", 19, 20, now - 600, now - 660)]
+    queued, _ = apply(store, [("Salana Kythan", 20, "MAGE", "Raider")], now - 300, second)
+    assert queued == 1 and [m.level for m in store.pending_milestones()] == [20]
+    history = store.level_history()["salana kythan"]
+    assert [p.level for p in history] == list(range(12, 21)) and history[-1] == Reached(20, now - 660, now - 600)
+    # The same file again, or another officer's older roster from her first life: nothing changes.
+    queued, _ = apply(store, [("Salana Kythan", 20, "MAGE", "Raider")], now - 300, second)
+    assert queued == 0
+    queued, _ = apply(store, [("Salana Kythan", 21, "MAGE", "Raider")], now - 2 * DAY, first)
+    assert queued == 0 and [(c.name, c.level) for c in store.roster_characters()] == [("Salana Kythan", 20)]
+    assert [p.level for p in store.level_history()["salana kythan"]] == list(range(12, 21))
+    # A newer read one level lower is two officers' clocks out of step, not a third Salana.
+    apply(store, [("Salana Kythan", 19, "MAGE", "Raider")], now - 200)
+    assert [(c.name, c.level) for c in store.roster_characters()] == [("Salana Kythan", 20)]
+    assert len(store.level_history()["salana kythan"]) == 9 and len(store.pending_milestones()) == 1
 
 
 def test_a_new_level_up_marks_the_posts_dirty(store, clock):

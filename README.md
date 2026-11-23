@@ -225,6 +225,7 @@ Things to know:
 - The game writes the addon's file when you log out or `/reload`, so congratulations arrive then, not the moment someone levels. Each post says when the level-up was noticed.
 - A level is seen only while an officer with the addon is online. Someone who went from 18 to 31 in between gets one post, for 30.
 - Each milestone is posted once, whichever officer noticed it first, and never after a higher one. Level-ups noticed more than 7 days before they reach the bot aren't posted.
+- A character deleted and made again under the same name starts over: the bot sees it when their level-ups begin again from a lower level, or a newer roster shows them three or more levels lower. The first one's posts stay, and the new one gets its own milestones, roster level and forecast.
 - The first time the addon reads a guild it notes everyone's level and posts nothing.
 
 In game, the addon can also tell you, off until you turn it on (`/nlc milestones` alone shows where things stand):
