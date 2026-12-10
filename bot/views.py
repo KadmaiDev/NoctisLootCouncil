@@ -246,9 +246,9 @@ def card_button(b: render.Button, item_id: int) -> discord.ui.Item:
 
 
 def card_layout(card: render.Card, item_id: int | None = None) -> discord.ui.LayoutView:
-    """The card as a Discord layout message: a container in the card's colour holding the heading,
-    a divider, the body, a little space and the footer; the buttons in a row under the container,
-    as in the mockups."""
+    """The card as a Discord layout message: a container in the card's colour holding the heading
+    (and an item's stats, quoted), a divider, the body, a little space and the footer; the menu and
+    the buttons in rows under the container, as in the mockups."""
     view = discord.ui.LayoutView(timeout=None)
     head, footer = card.head(), render.small(card.footer)
     box = discord.ui.Container(accent_colour=card.colour)
@@ -264,10 +264,13 @@ def card_layout(card: render.Card, item_id: int | None = None) -> discord.ui.Lay
                                      spoiler=card.spoiler)))
         if sub:
             box.add_item(discord.ui.TextDisplay(sub))
+    stats = card.stats_text()
+    if stats:
+        box.add_item(discord.ui.TextDisplay(stats))
     if card.body or footer:
         box.add_item(discord.ui.Separator())
     if card.body:
-        box.add_item(discord.ui.TextDisplay(card.body[: 4000 - len(head) - len(footer)]))
+        box.add_item(discord.ui.TextDisplay(card.body[: 4000 - len(head) - len(stats) - len(footer)]))
     if footer:
         if card.body:  # space, no line: the footer's grey facts apart from the body's grey details
             box.add_item(discord.ui.Separator(visible=False))

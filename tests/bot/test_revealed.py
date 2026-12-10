@@ -78,6 +78,9 @@ def test_the_card_is_the_items_own_with_a_raid_menu():
     assert known.menu is None and [b.label for b in known.buttons] == ["Import", "Not this one"]
     assert known.footer.startswith("Import puts it up for the vote here and in <#11>")
     assert known.footer.endswith("where it drops is Wowhead's.")
+    # With Wowhead's stats the item level is theirs.
+    stats = render.revealed_card(GAUNTLETS, dataclasses.replace(state, stats="Item Level 75\n298 Armor"), RAIDS)
+    assert stats.subtitle == "Epic · Hands · Mail" and stats.stats_text() == "> Item Level 75\n> 298 Armor"
     # Without Wowhead and an item level: the page's own slot, a plain heading.
     plain = render.revealed_card(Revealed(9, "Odd*Name", 5), ItemState(id=9, name="Odd*Name"), [])
     assert plain.subtitle == "" and plain.title_colour is None and plain.menu.options == (("Raid not known", "?"),)

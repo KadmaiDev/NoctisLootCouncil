@@ -218,6 +218,8 @@ Forever keeps raid loot out of the game files: an item's details reach a player'
 
 **Where an item drops.** For every item on the list that hasn't dropped for us and has no source typed in, the bot asks Wowhead's item feed for Forever (`wowhead.com/forever/item=<id>&xml`) what drops it and in which zone, and shows that as the item's source ("Hyjal Summit, Bandalar, Summit Guardian") until our own raid or an officer says otherwise. Wowhead learns a new raid's loot from its users over the first weeks, so an item it has no source for is asked about again daily, for 45 days. This comes with `WOWHEAD_LOOKUP`.
 
+**Stats.** An item Wowhead's Forever database has shows its tooltip under its name on the officers' post and in #loot-items (there behind the spoiler until it drops for us): item level and binding, its numbers on one line ("529 Armor · +24 Strength · +12 Stamina"), then each Equip, Use or Chance on hit effect. They are Wowhead's, read once when the item is looked up.
+
 ### Level milestones
 
 The bot congratulates guild members in a channel of your choice when they reach level 10, 20, 30, 40, 50 and 60: "Vespera Ashward reached level 40", in their class colour, with their class and rank. Reaching the top level also says how many in the guild got there before them.

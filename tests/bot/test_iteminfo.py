@@ -20,10 +20,66 @@ GLOVES = {"name": "Felheart Gloves", "quality": 4, "icon": "inv_gauntlets_19",
 
 
 def test_parse_takes_quality_from_forever_only():
-    assert iteminfo.parse(STAFF, FOREVER) == ItemInfo(found=True, env=FOREVER, name="Staff of Jordan", quality=4,
-                                                      icon="inv_staff_13", slot="Two-Hand · Staff")
-    assert iteminfo.parse(GLOVES, CLASSIC).quality is None  # Classic's may be Season of Discovery's
+    assert iteminfo.parse(STAFF, FOREVER) == ItemInfo(
+        found=True, env=FOREVER, name="Staff of Jordan", quality=4, icon="inv_staff_13", slot="Two-Hand · Staff",
+        stats="Item Level 40 · Binds when equipped\n88 - 133 Damage · Speed 3.70")
+    gloves = iteminfo.parse(GLOVES, CLASSIC)
+    assert gloves.quality is None and gloves.stats == ""  # Classic's may be Season of Discovery's
     assert iteminfo.parse({"name": "Ring", "icon": "../evil"}, FOREVER).icon is None
+
+
+# What nether.wowhead.com/forever/tooltip/item/278208 answers: a trinket with a use.
+SEED = ('<table><tr><td><!--nstart--><b class="q4">Seed of Eternity</b><!--nend--><!--ndstart--><!--ndend-->'
+        '<span class="q"><br>Item Level <!--ilvl-->65</span><!--bo--><br>Binds when picked up<br>Unique-Equipped'
+        '<!--ue--><!--ue--><table width="100%"><tr><td>Trinket</td><th><!--scstart4:-4--><span class="q1"></span>'
+        '<!--scend--></th></tr></table><!--rf--><span><!--amr-->529 Armor</span><br><span><!--stat7-->+10 Stamina'
+        '</span><!--ebstats--><!--rs--><!--e--><!--ps--><br>Durability 120 / 120</td></tr></table><table><tr><td>'
+        'Requires Level <!--rlvl-->60<br><!--rr--><span class="q2">Equip: Increased Defense +<!--rtg12-->10.</span>'
+        '<br><br><!--useText:0:1--><span id="useText1" class="q2">Use: <!--useEffect:0:1--><a href="/forever/'
+        'spell=1308118/seed-of-eternity" class="q2">Increases healing received by up to 252 for 20 sec.</a> '
+        '(6 Min Cooldown)<!--useEffect:1--></span><!--useText:1--><!--itemEffects:1--><br><!--pvpEquip-->'
+        '<div class="whtt-sellprice">Sell Price: <span class="moneygold">3</span> <span class="moneysilver">53'
+        '</span></div><div class="whtt-extra whtt-droppedby">Dropped by: Bandalar &amp; friends</div></td></tr>'
+        '</table><!--i?278208:1:60:60-->')
+
+
+def test_the_tooltip_becomes_a_few_lines_of_stats():
+    assert iteminfo.parse_stats(SEED) == (
+        "Item Level 65 · Binds when picked up · Unique-Equipped\n"
+        "529 Armor · +10 Stamina\n"
+        "Equip: Increased Defense +10.\n"
+        "Use: Increases healing received by up to 252 for 20 sec. (6 Min Cooldown)")
+    # No slot (a token): what kind of thing it is, and its text.
+    token = ('<table><tr><td><b class="q1">Token of the Wild King</b><span class="q"><br>Item Level 60</span><br>'
+             'Quest Item<br>Unique<br><span class="q">&quot;A crude *necklace*.&quot;</span></td></tr></table>')
+    assert iteminfo.parse_stats(token) == 'Item Level 60 · Quest Item · Unique · "A crude *necklace*."'
+    assert iteminfo.parse_stats("") == "" and iteminfo.parse_stats("<table><tr><td><b>Name</b></td></tr></table>") == ""
+    assert len(iteminfo.parse_stats("<br>".join("Equip: " + "x" * 400 for _ in range(9)))) <= iteminfo.STATS_MAX
+
+
+def test_stats_are_on_the_posts_quoted_or_behind_the_spoiler(store):
+    store.add_item(278208, "Seed of Eternity")
+    store.save_item_info(278208, ItemInfo(found=True, env=FOREVER, name="Seed of Eternity", quality=4,
+                                          stats="Item Level 65 · Unique-Equipped\n+10 Stamina\nEquip: *Odd* text."))
+    state = store.item_state(278208)
+    officer = render.officer_card(state, TZ)
+    assert officer.stats_text() == "> Item Level 65 · Unique-Equipped\n> +10 Stamina\n> Equip: \\*Odd\\* text."
+    assert officer.text().split("\n")[2] == "> Item Level 65 · Unique-Equipped"  # under the heading
+    public = render.items_card(state, TZ)  # not dropped for us: hidden with the rest
+    assert public.stats_text() == "||Item Level 65 · Unique-Equipped\n+10 Stamina\nEquip: \\*Odd\\* text.||"
+    assert render.officer_card(dataclasses.replace(state, stats=""), TZ).stats_text() == ""
+
+
+def test_items_looked_up_before_stats_were_kept_are_asked_about_again(store):
+    store.add_item(873, "Staff of Jordan", source="Stratholme")
+    store.save_item_info(873, iteminfo.parse(STAFF, FOREVER))
+    store.add_item(16805, "Felheart Gloves", source="Molten Core")
+    store.save_item_info(16805, iteminfo.parse(GLOVES, CLASSIC))
+    assert store.items_to_look_up() == []
+    store.conn.execute("UPDATE item_info SET stats = NULL")  # as a database from before the column has them
+    assert store.items_to_look_up() == [873]  # Classic's has no stats to wait for
+    store.save_item_info(873, ItemInfo(found=True, env=FOREVER, name="Staff of Jordan"))  # none: asked once
+    assert store.items_to_look_up() == []
 
 
 def test_urls():

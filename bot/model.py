@@ -53,6 +53,7 @@ class ItemState:
     icon_image: bool = False           # the icon's picture is stored, for the drawn title
     wowhead: tuple[str, str] | None = None  # (database, name) when Wowhead has the item: link to it
     origin: str | None = None          # where it was found before it dropped for us: wowhead, other_raid, revealed
+    stats: str = ""                    # Wowhead's Forever tooltip as a few lines (iteminfo.parse_stats)
 
     @property
     def dropped(self) -> bool:

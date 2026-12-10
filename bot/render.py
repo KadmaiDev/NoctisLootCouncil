@@ -80,6 +80,8 @@ class Card:
     # The item hasn't dropped for us: its name, picture and details are behind a spoiler for those
     # who'd rather not see loot before it drops (#loot-items).
     spoiler: bool = False
+    # An item's stats (Wowhead's tooltip, a line each), shown under the heading as a quote.
+    stats: str = ""
 
     def digest(self) -> str:
         return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
@@ -98,9 +100,16 @@ class Card:
     def head(self) -> str:
         return "\n".join(p for p in self.head_parts() if p)
 
+    def stats_text(self) -> str:
+        """The stats as markdown: a quote, or behind the spoiler with the rest of a hidden item."""
+        lines = [md(line) for line in self.stats.splitlines() if line.strip()]
+        if self.spoiler:
+            return spoiler("\n".join(lines))
+        return "\n".join(f"> {line}" for line in lines)
+
     def text(self) -> str:
         """Everything the post says, as Discord markdown (views.py splits it into its parts)."""
-        return "\n".join(p for p in (self.head(), self.body, small(self.footer)) if p)
+        return "\n".join(p for p in (self.head(), self.stats_text(), self.body, small(self.footer)) if p)
 
 
 def small(text: str) -> str:
@@ -254,7 +263,7 @@ def officer_card(state: ItemState, tz: ZoneInfo, items_channel: str = "#loot-ite
                Button("priority", "Set priority", "secondary")]
     return Card(title=state.name, colour=colour(state), subtitle=subtitle(state), kicker=kicker,
                 body="\n".join(p for p in lines if p), footer="\n".join(p for p in footer if p), buttons=buttons,
-                **item_links(state))
+                stats=state.stats, **item_links(state))
 
 
 def status_badge(state: ItemState) -> str:
@@ -287,7 +296,7 @@ def items_card(state: ItemState, tz: ZoneInfo) -> Card:
     kicker = "" if state.dropped else not_dropped_kicker(state)
     return Card(title=state.name, colour=colour(state), subtitle=subtitle(state), body="\n".join(lines),
                 footer="\n".join(footer), buttons=buttons, kicker=kicker, spoiler=not state.dropped,
-                **item_links(state))
+                stats=state.stats, **item_links(state))
 
 
 def not_dropped_kicker(state: ItemState) -> str:
@@ -302,9 +311,9 @@ def revealed_card(item: revealed.Revealed, state: ItemState, raids: list[str],
     item's own post: `state` is what Wowhead says of it. With where it drops known, Import puts it
     on the list; without, picking its raid from the menu does. Either way the post then becomes
     the item's vote. Not this one leaves it off the list."""
-    sub = " · ".join(p for p in (QUALITY_NAMES.get(state.quality),
-                                 f"Item level {item.item_level}" if item.item_level else "", state.slot,
-                                 state.source_text) if p)
+    # The item level is in the stats when Wowhead has them.
+    level = f"Item level {item.item_level}" if item.item_level and not state.stats else ""
+    sub = " · ".join(p for p in (QUALITY_NAMES.get(state.quality), level, state.slot, state.source_text) if p)
     seen = f"Seen by other players' games, from [{revealed.SITE}]({revealed.URL})"
     rest = (f"puts it up for the vote here and in {items_channel}, behind a spoiler until it drops for us. "
             "It can't be taken off the list again.")
@@ -312,12 +321,13 @@ def revealed_card(item: revealed.Revealed, state: ItemState, raids: list[str],
     if state.source_text:
         return Card(title=state.name, colour=colour(state), kicker="SEEN IN GAME BY OTHER PLAYERS · NOT ON THE LIST",
                     subtitle=sub, footer=f"Import {rest}\n{seen}; where it drops is Wowhead's.",
-                    buttons=[Button("revealed_import", "Import", "success"), skip], **item_links(state))
+                    buttons=[Button("revealed_import", "Import", "success"), skip], stats=state.stats,
+                    **item_links(state))
     options = tuple((r, r) for r in raids) + (("Raid not known", RAID_UNKNOWN),)
     return Card(title=state.name, colour=colour(state), kicker="SEEN IN GAME BY OTHER PLAYERS · NOT ON THE LIST",
                 subtitle=sub, footer=f"Picking its raid {rest}\n{seen}; Wowhead doesn't say where it drops yet.",
                 menu=Menu("revealed_raid", "Import: which raid is it from?", options), buttons=[skip],
-                **item_links(state))
+                stats=state.stats, **item_links(state))
 
 
 def suggestion_reply(on: bool, count: int) -> str:
