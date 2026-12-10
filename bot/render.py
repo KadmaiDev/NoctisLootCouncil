@@ -15,7 +15,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from zoneinfo import ZoneInfo
 
-from . import iteminfo, rules
+from . import iteminfo, revealed, rules
 from .model import AwardInfo, ItemState, LogGroup
 from .rules import COUNCIL, DISENCHANT, ROLL
 
@@ -34,7 +34,8 @@ SUGGESTERS_SHOWN = 15  # names on the officer post; the rest are "and N more"
 COUNCIL_VOTE = re.compile(r"council vote, (\d+) of (\d+)(?:: (.+))?")
 BID_SEP = "; bid: "
 # Where an item was found before it dropped for us (items.origin).
-ORIGIN_TEXT = {"wowhead": "spotted on Wowhead", "other_raid": "seen in another guild's raid"}
+ORIGIN_TEXT = {"wowhead": "spotted on Wowhead", "other_raid": "seen in another guild's raid",
+               "revealed": "seen in game by other players"}
 EVERYTHING_ELSE = ("Everything else is rolled: main spec, then second main spec (already won one that night), "
                    "then off spec. Items we haven't seen before are rolled.")
 LOG_FOOTER = ("Questions about a decision: message the raid leader. "
@@ -43,7 +44,7 @@ LOG_FOOTER = ("Questions about a decision: message the raid leader. "
 
 @dataclass(frozen=True)
 class Button:
-    action: str  # council, roll, priority, suggest
+    action: str  # council, roll, priority, suggest, revealed_import, revealed_skip
     label: str
     style: str  # success, secondary, primary
 
@@ -283,6 +284,35 @@ def not_dropped_kicker(state: ItemState) -> str:
     """'NOT DROPPED FOR US YET · SPOTTED ON WOWHEAD', above the hidden name."""
     found = ORIGIN_TEXT.get(state.origin or "")
     return "NOT DROPPED FOR US YET" + (f" · {found.upper()}" if found else "")
+
+
+def revealed_card(items: list[revealed.Revealed], items_channel: str = "#loot-items",
+                  outcome: str | None = None, by: str | None = None, added: int = 0) -> Card:
+    """The officers' post of epics other players' games have seen (revealed.py): the names by item
+    level, then Import and Not these; once an officer has answered, what they chose instead."""
+    levels: dict[int | None, list[str]] = {}
+    for i in sorted(items, key=lambda i: (-(i.item_level or 0), i.item_id)):
+        details = ", ".join(p for p in ("Legendary" if i.quality >= 5 else "", i.slot or "") if p)
+        levels.setdefault(i.item_level, []).append(md(i.name) + (f" ({md(details)})" if details else ""))
+    body = "\n".join(f"**{f'Item level {level}' if level else 'Item level unknown'}** · {len(names)}\n"
+                     + ", ".join(names) for level, names in levels.items())
+    who = md(by or "an officer")
+    if outcome == "imported":
+        known = len(items) - added
+        footer = (f"Imported by {who}: {plural(added, 'new item')}"
+                  + (f", {known} already on the list" if known else "") + ".")
+        buttons = []
+    elif outcome == "skipped":
+        footer = f"Left off the list by {who}. `/loot import` with an item's ID still adds it."
+        buttons = []
+    else:
+        footer = (f"Import puts them up for the officers to decide here, and in {items_channel} behind a spoiler "
+                  "until they drop for us. An item can't be taken off the list again.")
+        buttons = [Button("revealed_import", "Import", "success"), Button("revealed_skip", "Not these", "secondary")]
+    return Card(title=f"{plural(len(items), 'new epic')} seen in game", colour=QUALITY_COLOURS[4],
+                subtitle=(f"Not dropped for us yet · seen by other players' games, from "
+                          f"[{revealed.SITE}]({revealed.URL}) · where they drop isn't known"),
+                body=body[:MESSAGE_LIMIT], footer=footer, buttons=buttons)
 
 
 def suggestion_reply(on: bool, count: int) -> str:

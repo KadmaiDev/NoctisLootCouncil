@@ -14,7 +14,7 @@ from bot.config import Config
 from bot.iteminfo import ItemInfo
 from bot.rules import COUNCIL
 from bot.upload import parse_upload
-from bot.views import DYNAMIC_ITEMS, PriorityButton, SuggestButton, VoteButton
+from bot.views import DYNAMIC_ITEMS, PriorityButton, RevealedButton, SuggestButton, VoteButton
 
 from .conftest import sample_body
 
@@ -320,7 +320,9 @@ def test_button_custom_ids_round_trip():
     for item, cid in ((VoteButton(18000, "council"), "nlc:vote:council:18000"),
                       (VoteButton(18000, "roll"), "nlc:vote:roll:18000"),
                       (PriorityButton(18000), "nlc:prio:18000"),
-                      (SuggestButton(18000), "nlc:suggest:18000")):
+                      (SuggestButton(18000), "nlc:suggest:18000"),
+                      (RevealedButton("import"), "nlc:revealed:import"),
+                      (RevealedButton("skip"), "nlc:revealed:skip")):
         assert item.custom_id == cid
         assert any(re.fullmatch(cls.__discord_ui_compiled_template__, cid) for cls in DYNAMIC_ITEMS)
 

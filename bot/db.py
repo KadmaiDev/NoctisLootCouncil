@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS items (
     game_handling TEXT,                          -- decision set in game, used only without a Discord one
     game_note     TEXT,
     game_by       TEXT,
-    origin        TEXT,                          -- where an item was found before it dropped for us: wowhead, other_raid
+    origin        TEXT,                          -- where an item was found before it dropped for us: wowhead, other_raid, revealed
     dirty         INTEGER NOT NULL DEFAULT 1
 );
 
@@ -247,6 +247,22 @@ CREATE TABLE IF NOT EXISTS ms_posts (
     channel_id  INTEGER,
     message_id  INTEGER,
     PRIMARY KEY (key, level)
+);
+
+-- Epics other players' games have seen (revealed.py), each shown to the officers once.
+-- message_id NULL: waiting to be shown; 0: not shown (it was on the list already).
+-- outcome NULL: waiting for an officer; imported, skipped.
+CREATE TABLE IF NOT EXISTS revealed (
+    item_id    INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    quality    INTEGER NOT NULL,
+    item_level INTEGER,
+    slot       TEXT,
+    seen_at    INTEGER NOT NULL,                 -- when the bot first read it
+    channel_id INTEGER,
+    message_id INTEGER,
+    outcome    TEXT,
+    closed_by  TEXT                              -- the officer who pressed Import or Not these
 );
 
 CREATE TABLE IF NOT EXISTS uploads (

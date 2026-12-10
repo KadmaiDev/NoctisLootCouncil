@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 import discord
 
-from . import render, roster, titleimage
+from . import importer, render, roster, titleimage
 from .checks import is_officer
 from .rules import COUNCIL
 
@@ -126,10 +126,48 @@ class SuggestButton(discord.ui.DynamicItem[discord.ui.Button], template=r"nlc:su
         await interaction.followup.send(render.suggestion_reply(on, count), ephemeral=True)
 
 
-DYNAMIC_ITEMS = (VoteButton, PriorityButton, SuggestButton)
+class RevealedButton(discord.ui.DynamicItem[discord.ui.Button], template=r"nlc:revealed:(?P<action>import|skip)"):
+    """Import / Not these under a post of epics other players' games have seen (revealed.py). The
+    items are the ones the database has for that post, so the buttons work after a restart."""
+
+    def __init__(self, action: str, label: str | None = None, style: str = "secondary"):
+        super().__init__(discord.ui.Button(label=label or action.title(), style=STYLES[style],
+                                           custom_id=f"nlc:revealed:{action}"))
+        self.action = action
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Button, match: re.Match[str], /):
+        return cls(match["action"])
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await _officers_only(interaction)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        bot: LootBot = interaction.client  # type: ignore[assignment]
+        message_id = interaction.message.id if interaction.message else 0
+        items = bot.store.revealed_on(message_id)
+        outcome = "imported" if self.action == "import" else "skipped"
+        by = interaction.user.display_name
+        if not items or not bot.store.close_revealed(message_id, outcome, by):
+            await interaction.response.send_message(
+                "Another officer has answered that one already." if items else "I no longer know what that post listed.",
+                ephemeral=True)
+            return
+        added = 0
+        if outcome == "imported":
+            added, _ = bot.store.import_items([(i.item_id, i.name, None, i.quality) for i in items],
+                                              importer.REVEALED, by=by)
+            bot.notify()
+        card = render.revealed_card(items, bot.channel_mention(bot.config.ch_items), outcome, by, added)
+        await interaction.response.edit_message(view=card_layout(card))
+
+
+DYNAMIC_ITEMS = (VoteButton, PriorityButton, SuggestButton, RevealedButton)
 
 
 def card_button(b: render.Button, item_id: int) -> discord.ui.Item:
+    if b.action in ("revealed_import", "revealed_skip"):
+        return RevealedButton(b.action.removeprefix("revealed_"), b.label, b.style)
     if b.action in ("council", "roll"):
         return VoteButton(item_id, b.action, b.label, b.style)
     if b.action == "priority":

@@ -52,7 +52,7 @@ class ItemState:
     emoji: str | None = None           # that icon as the bot's emoji
     icon_image: bool = False           # the icon's picture is stored, for the drawn title
     wowhead: tuple[str, str] | None = None  # (database, name) when Wowhead has the item: link to it
-    origin: str | None = None          # where it was found before it dropped for us: wowhead, other_raid
+    origin: str | None = None          # where it was found before it dropped for us: wowhead, other_raid, revealed
 
     @property
     def dropped(self) -> bool:

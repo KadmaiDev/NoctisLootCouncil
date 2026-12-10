@@ -4,6 +4,7 @@ from __future__ import annotations
 import dataclasses
 
 from bot.iteminfo import ItemInfo
+from bot.revealed import Revealed
 from bot.upload import parse_upload
 from bot.warcraftlogs import Fight, Report
 from harness.fake_discord import FileUpload
@@ -169,6 +170,49 @@ async def test_loot_import_previews_then_posts(guild, running):
     assert "1 item already on the list" in r.messages[-1].text
     r = await guild.slash(guild.officers[0], "loot import", text="nothing here")
     assert "couldn't find any items" in r.text
+
+
+async def test_epics_seen_by_other_players_wait_for_an_officers_import(guild, running, tmp_path):
+    seen = [Revealed(278496, "Starbreaker Gauntlets", 4, 75, "Hands"), Revealed(278202, "Dreampiercer", 4, 65, "Two-Hand"),
+            Revealed(18000, "Sash of the Unseen", 4, 60, "Waist"), Revealed(277172, "Corrupted Chillhowl Shard", 3, 1)]
+
+    async def fetch(session):
+        return seen
+
+    await add_sash(guild)  # on the list already: not shown again
+    running.bot.fetch_revealed = fetch
+    assert await running.bot.check_revealed() == 3
+    post = await guild.wait_until(lambda: guild.channel("loot-officers").find("seen in game"))
+    assert post.text.startswith("### 2 new epics seen in game\n-# Not dropped for us yet")
+    assert "**Item level 75** · 1\nStarbreaker Gauntlets (Hands)" in post.text and "Sash" not in post.text
+    assert post.button_labels == ["Import", "Not these"] and post.components[0]["accent_color"] == 0xA335EE
+    await guild.quiet()
+    assert guild.channel("loot-items").find("Starbreaker Gauntlets") is None  # nothing until an officer says so
+    r = await guild.click(guild.raiders[0], post, "Import")
+    assert r.ephemeral and "Only officers" in r.text
+    # The buttons still work after a restart.
+    await stop_bot(running)
+    again = await start_bot(guild.fake, tmp_path / "bot.db")
+    try:
+        await guild.click(guild.officers[0], post, "Import")
+        assert post.button_labels == [] and "-# Imported by Seren: 2 new items." in post.text
+        officer = await guild.wait_until(lambda: guild.channel("loot-officers").find("[image: Starbreaker Gauntlets]"))
+        assert "-# Not dropped for us yet · seen in game by other players" in officer.text
+        assert officer.button_labels == ["Council", "Roll", "Set priority"]
+        items = await guild.wait_until(lambda: guild.channel("loot-items").find("Dreampiercer"))
+        assert "NOT DROPPED FOR US YET · SEEN IN GAME BY OTHER PLAYERS\n[spoiler image: Dreampiercer]" in items.text
+        # The next one seen, left off the list.
+        seen.append(Revealed(279493, "Chillhowl's Dominion", 4, 75, "Hands"))
+        again.bot.fetch_revealed = fetch
+        assert await again.bot.check_revealed() == 1
+        post = await guild.wait_until(lambda: guild.channel("loot-officers").find("1 new epic seen in game"))
+        await guild.click(guild.officers[1], post, "Not these")
+        assert post.button_labels == [] and "-# Left off the list by Doran." in post.text
+        await guild.quiet()
+        assert guild.channel("loot-officers").find("[image: Chillhowl's Dominion]") is None
+        assert len(guild.channel("loot-officers").posts) == 5  # the sash, two posts of epics, two imported
+    finally:
+        await stop_bot(again)
 
 
 class FakeWcl:

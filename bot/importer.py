@@ -14,6 +14,7 @@ from .upload import name_from_link
 
 # Origins (items.origin): pasted links and IDs are taken as spotted on Wowhead, a CSV as another guild's raid.
 WOWHEAD, OTHER_RAID = "wowhead", "other_raid"
+REVEALED = "revealed"  # seen by other players' games (revealed.py): put on the list from the officers' post
 
 _WOWHEAD = re.compile(r"wowhead\.com/(?:[a-z-]+/)*item=(\d+)", re.I)
 _GAME = re.compile(r"item:(\d+)")

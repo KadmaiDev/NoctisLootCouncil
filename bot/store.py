@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from typing import Callable
 from zoneinfo import ZoneInfo
 
-from . import forecast, iteminfo, milestones, roster, rules, warcraftlogs
+from . import forecast, iteminfo, milestones, revealed, roster, rules, warcraftlogs
 from .model import AwardInfo, ItemState, LogGroup, Post, RosterPost, UploadResult
 from .rules import COUNCIL, DISENCHANT, HANDLINGS, Vote
 from .upload import Upload, UploadDrop, UploadItem, UploadUndone, name_from_link
@@ -72,7 +72,7 @@ class Store:
                  quality: int | None = None, by: str | None = None, origin: str | None = None) -> bool:
         """/loot add. Returns True if the item is new; an existing item gets the given details updated.
         The quality is the officer's choice until an upload from the game sets the real one. `origin`
-        says where an item that hasn't dropped for us was found (wowhead, other_raid)."""
+        says where an item that hasn't dropped for us was found (wowhead, other_raid, revealed)."""
         name = name.strip()
         with self.conn:
             if self.item_exists(item_id):
@@ -682,6 +682,48 @@ class Store:
         return token
 
     # ---- level milestones (milestones.py) ----------------------------------
+
+    # ---- epics other players' games have seen (revealed.py) ---------------------------------
+
+    def note_revealed(self, items: Iterable[revealed.Revealed]) -> int:
+        """Keeps the items not read before, to be shown to the officers. Returns how many were new."""
+        new = 0
+        with self.conn:
+            for i in items:
+                cur = self.conn.execute(
+                    "INSERT OR IGNORE INTO revealed(item_id, name, quality, item_level, slot, seen_at) "
+                    "VALUES(?, ?, ?, ?, ?, ?)", (i.item_id, i.name, i.quality, i.item_level, i.slot, self.now()))
+                new += cur.rowcount
+        return new
+
+    @staticmethod
+    def _revealed(rows: Iterable[sqlite3.Row]) -> list[revealed.Revealed]:
+        return [revealed.Revealed(r["item_id"], r["name"], r["quality"], r["item_level"], r["slot"]) for r in rows]
+
+    def revealed_waiting(self) -> list[revealed.Revealed]:
+        """Those not shown to the officers yet. One that got on the list meanwhile won't be shown."""
+        with self.conn:
+            self.conn.execute("UPDATE revealed SET message_id = 0 WHERE message_id IS NULL "
+                              "AND item_id IN (SELECT id FROM items)")
+        return self._revealed(self.conn.execute("SELECT * FROM revealed WHERE message_id IS NULL ORDER BY item_id"))
+
+    def revealed_shown(self, item_ids: Iterable[int], channel_id: int, message_id: int) -> None:
+        with self.conn:
+            self.conn.executemany("UPDATE revealed SET channel_id = ?, message_id = ? WHERE item_id = ?",
+                                  [(channel_id, message_id, i) for i in item_ids])
+
+    def revealed_on(self, message_id: int) -> list[revealed.Revealed]:
+        """The items one of the officers' posts shows."""
+        return self._revealed(self.conn.execute("SELECT * FROM revealed WHERE message_id = ? ORDER BY item_id",
+                                                (message_id,)))
+
+    def close_revealed(self, message_id: int, outcome: str, by: str) -> bool:
+        """An officer's answer to a post, once: False if it has had one."""
+        with self.conn:
+            cur = self.conn.execute("UPDATE revealed SET outcome = ?, closed_by = ? WHERE message_id = ? "
+                                    "AND outcome IS NULL",
+                                    (outcome, by, message_id))
+        return cur.rowcount > 0
 
     # ---- the companion app's newest release (releases.py) ---------------------------------
 

@@ -22,7 +22,8 @@ from aiohttp import web
 from discord import app_commands
 from discord.ext import commands
 
-from . import forecast, importer, iteminfo, milestones, releases, render, roster, titleimage, warcraftlogs
+from . import (forecast, importer, iteminfo, milestones, releases, render, revealed, roster, titleimage,
+               warcraftlogs)
 from .api import create_app
 from .checks import NotOfficer
 from .config import Config
@@ -71,6 +72,8 @@ class LootBot(commands.Bot):
         self._poster_task: asyncio.Task | None = None
         self._release_task: asyncio.Task | None = None
         self.fetch_newest_companion = releases.fetch_newest  # tests swap it
+        self._revealed_task: asyncio.Task | None = None
+        self.fetch_revealed = revealed.fetch  # tests swap it
         self._missing_channels: set[int] = set()
         # Item icons and links (iteminfo.py); tests swap these for fakes.
         self.lookup = iteminfo.fetch
@@ -106,12 +109,16 @@ class LootBot(commands.Bot):
         self._poster_task = asyncio.create_task(self._poster())
         if self.config.release_check:
             self._release_task = asyncio.create_task(self._watch_releases())
+        if self.config.revealed_watch:
+            self._revealed_task = asyncio.create_task(self._watch_revealed())
 
     async def close(self) -> None:
         if self._poster_task:
             self._poster_task.cancel()
         if self._release_task:
             self._release_task.cancel()
+        if self._revealed_task:
+            self._revealed_task.cancel()
         if self._runner:
             await self._runner.cleanup()
         if self._http:
@@ -133,6 +140,26 @@ class LootBot(commands.Bot):
             except Exception:  # noqa: BLE001 - a nicety: try again later
                 log.exception("Checking for a new companion app failed")
             await asyncio.sleep(releases.CHECK_SECONDS)
+
+    async def _watch_revealed(self) -> None:
+        """Epics other players' games have seen, a few times a day, for the officers to import."""
+        while not self.is_closed():
+            try:
+                await self.check_revealed()
+            except Exception:  # noqa: BLE001 - a nicety: try again later
+                log.exception("Checking for newly seen epics failed")
+            await asyncio.sleep(revealed.CHECK_SECONDS)
+
+    async def check_revealed(self) -> int:
+        """Reads the list once and keeps the epics not read before; the poster shows them. Returns how many."""
+        items = await self.fetch_revealed(self._session())
+        if not items:
+            return 0
+        new = self.store.note_revealed(i for i in items if i.quality >= revealed.MIN_QUALITY)
+        if new:
+            log.info("%d newly seen epics to show the officers", new)
+            self.notify()
+        return new
 
     # ---- posting -----------------------------------------------------------
 
@@ -165,6 +192,7 @@ class LootBot(commands.Bot):
             if await self.sync_log_group(inst, night):
                 self.store.clear_log_dirty(inst, night, generation)
         await self.post_milestones()
+        await self.post_revealed()
         generation = self.store.roster_dirty()
         if generation:
             done = await self.sync_roster()
@@ -281,6 +309,24 @@ class LootBot(commands.Bot):
                 log.warning("Could not post %s's level %d: %s", m.name, m.level, exc)
                 return
             self.store.milestone_posted(m, channel.id, msg.id)
+
+    async def post_revealed(self) -> None:
+        """Show the officers the epics other players' games have seen that they haven't been shown,
+        with Import and Not these. A failed send stays waiting for the next pass."""
+        waiting = self.store.revealed_waiting()
+        if not waiting:
+            return
+        channel = self._text_channel(self.config.ch_officers)
+        if channel is None:
+            return
+        for batch in revealed.batches(waiting):
+            card = render.revealed_card(batch, self.channel_mention(self.config.ch_items))
+            try:
+                msg = await channel.send(view=card_layout(card, 0), allowed_mentions=NO_MENTIONS)
+            except discord.HTTPException as exc:
+                log.warning("Could not post %d newly seen epics: %s", len(batch), exc)
+                return
+            self.store.revealed_shown([i.item_id for i in batch], channel.id, msg.id)
 
     def _session(self) -> aiohttp.ClientSession:
         """The bot's own web session (Wowhead, Warcraft Logs), made when first needed."""
