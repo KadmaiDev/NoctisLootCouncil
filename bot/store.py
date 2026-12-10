@@ -775,6 +775,21 @@ class Store:
             self.conn.execute("UPDATE revealed SET channel_id = NULL, message_id = NULL WHERE message_id = ? "
                               "AND outcome IS NULL", (message_id,))
 
+    def set_aside_revealed(self, item_id: int) -> None:
+        """It drops somewhere that isn't one of our raids: not shown, or no longer."""
+        with self.conn:
+            self.conn.execute("UPDATE revealed SET outcome = 'elsewhere', channel_id = NULL, message_id = 0, "
+                              "digest = NULL WHERE item_id = ? AND outcome IS NULL", (item_id,))
+
+    def revealed_set_aside(self) -> list[revealed.Revealed]:
+        return self._revealed(self.conn.execute("SELECT * FROM revealed WHERE outcome = 'elsewhere' ORDER BY item_id"))
+
+    def bring_back_revealed(self, item_id: int) -> None:
+        """Its raid is one of ours after all (the settings changed): it waits to be shown."""
+        with self.conn:
+            self.conn.execute("UPDATE revealed SET outcome = NULL, message_id = NULL WHERE item_id = ? "
+                              "AND outcome = 'elsewhere'", (item_id,))
+
     def revealed_on(self, message_id: int) -> list[revealed.Revealed]:
         """The items one of the officers' posts shows."""
         return self._revealed(self.conn.execute("SELECT * FROM revealed WHERE message_id = ? ORDER BY item_id",

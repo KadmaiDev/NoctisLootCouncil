@@ -56,7 +56,7 @@ class ItemInfo:
     quality: int | None = None  # Forever's only
     icon: str | None = None
     slot: str | None = None  # 'Two-Hand · Staff', as /loot add writes it
-    # Forever's only: the tooltip's lines ('Item Level 75 · Binds when picked up', '529 Armor · +24 Strength',
+    # Forever's only: the tooltip's lines ('Item Level 75 · Binds when picked up', '529 Armor', '+24 Strength',
     # 'Equip: ...'), one a line; '' when there are none. Other people's text: escaped where it's shown.
     stats: str = ""
     boss: str | None = None  # Forever's only: what drops it, 'Bandalar, Summit Guardian'
@@ -94,8 +94,9 @@ def _lines(fragment: str) -> list[str]:
 
 
 def parse_stats(tooltip: str) -> str:
-    """The tooltip as a few lines: what kind of item it is ('Item Level 75 · Binds when picked up'),
-    its numbers ('529 Armor · +24 Strength · +12 Stamina'), then each effect on a line of its own.
+    """The tooltip as lines: what kind of item it is ('Item Level 75 · Binds when picked up'), then
+    each number ('529 Armor', '+24 Strength'; a weapon's damage and speed share one, as in the game)
+    and each effect on a line of its own.
     Left out: the name, the slot and type (the post has them), the level it needs, durability and
     the sell price."""
     tooltip = _COMMENT.sub("", tooltip)
@@ -106,7 +107,7 @@ def parse_stats(tooltip: str) -> str:
     kind = _lines(upper[:slot.start()] if slot else upper)
     numbers = [n for n in _lines(upper[slot.end():]) if not n.startswith("Durability ")] if slot else []
     effects = [e for e in _lines(lower) if not e.startswith("Requires Level ")]
-    lines = [" · ".join(kind), " · ".join(numbers), *effects]
+    lines = [" · ".join(kind), *numbers, *effects]
     return "\n".join(line[:300] for line in lines if line)[:STATS_MAX]
 
 

@@ -254,7 +254,8 @@ CREATE TABLE IF NOT EXISTS ms_posts (
 
 -- Epics other players' games have seen (revealed.py), each shown to the officers once.
 -- message_id NULL: waiting to be shown; 0: not shown (it was on the list already).
--- outcome NULL: waiting for an officer; imported, skipped, deleted (the post was).
+-- outcome NULL: waiting for an officer; imported, skipped, deleted (the post was), elsewhere
+-- (Wowhead says it drops somewhere that isn't one of our raids: not shown).
 CREATE TABLE IF NOT EXISTS revealed (
     item_id    INTEGER PRIMARY KEY,
     name       TEXT NOT NULL,
@@ -298,4 +299,10 @@ def connect(path: pathlib.Path | str) -> sqlite3.Connection:
     for (table, column), decl in ADDED_COLUMNS.items():
         if column not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    # 2026-12-10: an item's stats are kept a number to a line. Those read before that (for a few
+    # hours, several to a line) are forgotten, which has Wowhead asked again.
+    if conn.execute("SELECT 1 FROM meta WHERE key = 'stats_lines'").fetchone() is None:
+        conn.execute("UPDATE item_info SET stats = NULL WHERE stats <> ''")
+        conn.execute("INSERT INTO meta(key, value) VALUES('stats_lines', '1')")
+        conn.commit()
     return conn

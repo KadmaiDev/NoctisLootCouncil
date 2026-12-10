@@ -2,6 +2,8 @@ import dataclasses
 
 from bot import iteminfo, render
 from bot.iteminfo import CLASSIC, FOREVER, ItemInfo
+from bot.db import connect
+from bot.store import Store
 from bot.upload import parse_upload
 
 from .conftest import TZ, link, sample_body
@@ -43,10 +45,11 @@ SEED = ('<table><tr><td><!--nstart--><b class="q4">Seed of Eternity</b><!--nend-
         '</table><!--i?278208:1:60:60-->')
 
 
-def test_the_tooltip_becomes_a_few_lines_of_stats():
+def test_the_tooltip_becomes_lines_of_stats_a_number_each():
     assert iteminfo.parse_stats(SEED) == (
         "Item Level 65 · Binds when picked up · Unique-Equipped\n"
-        "529 Armor · +10 Stamina\n"
+        "529 Armor\n"
+        "+10 Stamina\n"
         "Equip: Increased Defense +10.\n"
         "Use: Increases healing received by up to 252 for 20 sec. (6 Min Cooldown)")
     # No slot (a token): what kind of thing it is, and its text.
@@ -68,6 +71,27 @@ def test_stats_are_on_the_posts_quoted_or_behind_the_spoiler(store):
     public = render.items_card(state, TZ)  # not dropped for us: hidden with the rest
     assert public.stats_text() == "||Item Level 65 · Unique-Equipped\n+10 Stamina\nEquip: \\*Odd\\* text.||"
     assert render.officer_card(dataclasses.replace(state, stats=""), TZ).stats_text() == ""
+
+
+def test_stats_kept_several_to_a_line_are_forgotten_once(tmp_path):
+    conn = connect(tmp_path / "old.db")
+    store = Store(conn, TZ, votes_to_decide=3)
+    store.add_item(873, "Staff of Jordan", source="Stratholme")
+    store.save_item_info(873, ItemInfo(found=True, env=FOREVER, name="Staff of Jordan",
+                                       stats="Item Level 40\n88 - 133 Damage · Speed 3.70 · +20 Intellect"))
+    store.add_item(5, "Token")
+    store.save_item_info(5, ItemInfo(found=True, env=FOREVER, name="Token"))
+    conn.execute("DELETE FROM meta WHERE key = 'stats_lines'")  # as the database was on 10 Dec 2026
+    conn.commit()
+    conn.close()
+    store = Store(connect(tmp_path / "old.db"), TZ, votes_to_decide=3)
+    assert store.item_state(873).stats == "" and store.items_to_look_up() == [873]  # the one without any isn't
+    store.save_item_info(873, iteminfo.parse(STAFF, FOREVER))
+    store.conn.close()
+    store = Store(connect(tmp_path / "old.db"), TZ, votes_to_decide=3)
+    assert store.item_state(873).stats.splitlines()[1] == "88 - 133 Damage · Speed 3.70"
+    assert store.items_to_look_up() == []
+    store.conn.close()
 
 
 def test_items_looked_up_before_stats_were_kept_are_asked_about_again(store):

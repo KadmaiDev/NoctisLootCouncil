@@ -107,7 +107,7 @@ Copy `.env.example` to `.env` and fill it in. Turn on Developer Mode in Discord 
 | `TIMEZONE` | for raid nights and dates in posts (default `Europe/London`; a raid night runs until 06:00) |
 | `RELEASE_CHECK` | `0` turns off the companion's update notice (the bot asks GitHub for the newest companion release about once an hour; default on) |
 | `REVEALED_WATCH` | `1` turns on [epics seen by other players](#epics-seen-by-other-players): the bot reads one page of foreverchanges.pro every six hours (default off) |
-| `RAIDS` | the raids an officer can put such an item under, separated by commas (default `Barrow Deeps, Hyjal Summit, Onyxia's Lair`) |
+| `RAIDS` | your raids, separated by commas (default `Barrow Deeps, Hyjal Summit, Onyxia's Lair`): the ones an officer can put such an item under, and an item Wowhead places anywhere else isn't shown |
 
 ### 4. Run it
 
@@ -216,9 +216,11 @@ Forever keeps raid loot out of the game files: an item's details reach a player'
 - A post that's waiting follows what's known: once Wowhead learns where the item drops, the menu gives way to **Import** and the source.
 - It's off unless you turn it on, and it's somebody else's site: its terms ask visitors not to overload it with automated requests and not to republish its data wholesale. The bot takes the ID, name, quality, item level and slot of the items on that page, for the officers' list. If the page's layout changes the bot logs a warning and shows nothing new until its reader (`bot/revealed.py`) is brought up to date.
 
+**Only your raids.** An item Wowhead places in a raid, dungeon or zone that isn't in `RAIDS` gets no post, and one already posted is removed when Wowhead places it. One nobody can place yet is shown, for the officers to say. Add a raid to `RAIDS` and its items come back.
+
 **Where an item drops.** For every item on the list that hasn't dropped for us and has no source typed in, the bot asks Wowhead's item feed for Forever (`wowhead.com/forever/item=<id>&xml`) what drops it and in which zone, and shows that as the item's source ("Hyjal Summit, Bandalar, Summit Guardian") until our own raid or an officer says otherwise. Wowhead learns a new raid's loot from its users over the first weeks, so an item it has no source for is asked about again daily, for 45 days. This comes with `WOWHEAD_LOOKUP`.
 
-**Stats.** An item Wowhead's Forever database has shows its tooltip under its name on the officers' post and in #loot-items (there behind the spoiler until it drops for us): item level and binding, its numbers on one line ("529 Armor · +24 Strength · +12 Stamina"), then each Equip, Use or Chance on hit effect. They are Wowhead's, read once when the item is looked up.
+**Stats.** An item Wowhead's Forever database has shows its tooltip under its name on the officers' post and in #loot-items (there behind the spoiler until it drops for us): item level and binding, then one line for each number ("529 Armor", "+24 Strength"; a weapon's damage and speed share one, as in the game) and each Equip, Use or Chance on hit effect. They are Wowhead's, read once when the item is looked up.
 
 ### Level milestones
 

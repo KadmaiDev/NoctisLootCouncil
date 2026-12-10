@@ -19,6 +19,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import aiohttp
@@ -51,6 +52,16 @@ class Revealed:
 
 def _text(fragment: str | None) -> str:
     return " ".join(html.unescape(_TAG.sub(" ", fragment or "")).split())
+
+
+def _place(name: str) -> str:
+    return " ".join(name.replace("\u2019", "'").lower().split())
+
+
+def wanted(zone: str | None, raids: Iterable[str]) -> bool:
+    """Whether the officers are shown an item that drops in `zone`: not when that's known and isn't
+    one of our raids. One nobody can place yet is shown, for the officers to say."""
+    return not zone or _place(zone) in {_place(r) for r in raids}
 
 
 def parse(page: str) -> list[Revealed] | None:

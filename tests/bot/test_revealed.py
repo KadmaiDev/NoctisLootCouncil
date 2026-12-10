@@ -223,6 +223,48 @@ async def test_where_wowhead_says_it_drops_is_on_the_post_and_import_uses_it(tmp
     await bot._http.close()
 
 
+def test_only_our_raids_loot_is_wanted():
+    ours = ("Hyjal Summit", "Onyxia's Lair")
+    assert revealed.wanted("Hyjal Summit", ours) and revealed.wanted("  onyxia\u2019s  lair", ours)
+    assert revealed.wanted(None, ours) and revealed.wanted("", ours)  # nobody can place it yet: the officers say
+    assert not revealed.wanted("Barrow Deeps", ours) and not revealed.wanted("Stratholme", ours)
+    assert not revealed.wanted("Hyjal Summit", ())
+
+
+async def test_items_wowhead_places_outside_our_raids_are_not_shown(tmp_path, channels, clock):
+    bot = make_bot(tmp_path, channels)
+    bot.store._clock = clock
+    bot.config = dataclasses.replace(bot.config, raids=("Hyjal Summit", "Onyxia's Lair"))
+    deeps = ItemInfo(found=True, env="forever", name="Starbreaker Gauntlets", quality=4, stats="Item Level 75",
+                     boss="The Barrow King", zone="Barrow Deeps")
+    wowhead = FakeWowhead({GRASP.item_id: GRASP_INFO, GAUNTLETS.item_id: deeps,
+                           PIERCER.item_id: ItemInfo(found=True, env="forever", name="Dreampiercer", quality=4)})
+    wowhead.install(bot)
+    bot.store.note_revealed([GRASP, GAUNTLETS, PIERCER])
+    await bot.sync_pending()
+    officers = channels[OFFICERS]
+    piercer, grasp = officers.messages  # the gauntlets, from a raid that isn't ours, got no post
+    assert officers.sends == 2 and [i.item_id for i in bot.store.revealed_set_aside()] == [GAUNTLETS.item_id]
+    assert bot.store.revealed_waiting() == []
+    # The menu offers our raids only.
+    menu = next(c for c in officers.messages[piercer]["view"].walk_children() if isinstance(c, RevealedRaid))
+    assert [o.label for o in menu.item.options] == ["Hyjal Summit", "Onyxia's Lair", "Raid not known"]
+    # A day later Wowhead places the unknown one there too: its post goes.
+    wowhead.known[PIERCER.item_id] = dataclasses.replace(wowhead.known[PIERCER.item_id], zone="Barrow Deeps")
+    clock.t += 86400
+    await bot.sync_pending()
+    await bot.sync_pending()
+    assert list(officers.messages) == [grasp] and officers.sends == 2 and officers.edits == 0
+    assert [o[0].item_id for o in bot.store.revealed_open()] == [GRASP.item_id]
+    assert wowhead.asked.count(GAUNTLETS.item_id) == 1  # one left out isn't asked about again
+    # The guild starts on that raid: both come back, with Import.
+    bot.config = dataclasses.replace(bot.config, raids=("Hyjal Summit", "Onyxia's Lair", "Barrow Deeps"))
+    await bot.sync_pending()
+    assert officers.sends == 4 and len(bot.store.revealed_open()) == 3 and bot.store.revealed_set_aside() == []
+    assert all(buttons(m) == ["Import", "Not this one"] for m in officers.messages.values())
+    await bot._http.close()
+
+
 async def test_a_post_of_several_items_is_replaced_by_one_each(tmp_path, channels):
     bot = make_bot(tmp_path, channels)
     officers = channels[OFFICERS]

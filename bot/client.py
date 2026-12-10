@@ -319,7 +319,7 @@ class LootBot(commands.Bot):
     async def post_revealed(self) -> None:
         """Show the officers each epic other players' games have seen that they haven't been shown, in a
         post of its own: Import where Wowhead says where it drops, else a menu to pick its raid, and
-        Not this one. A few each pass, once Wowhead has been asked about them (look_up_items), so
+        Not this one. Not those Wowhead places outside our raids (RAIDS). A few each pass, once Wowhead has been asked about them (look_up_items), so
         they go out with icon, link and source. A failed send stays waiting for the next pass."""
         for channel_id, message_id in self.store.revealed_grouped():
             old = self._text_channel(channel_id)
@@ -333,12 +333,31 @@ class LootBot(commands.Bot):
                     continue
             self.store.reopen_revealed(message_id)
         raids, items_channel = self.raid_choices(), self.channel_mention(self.config.ch_items)
+        asking = self.config.wowhead and time.monotonic() >= self._lookup_paused_until
+        # Only our raids' loot is shown (RAIDS). One left out comes back if its raid is added.
+        for item in self.store.revealed_set_aside():
+            if revealed.wanted(self.store.revealed_state(item).raid, raids):
+                self.store.bring_back_revealed(item.item_id)
         # The posts still waiting for an officer follow what's known: where Wowhead says the item
-        # drops (it's asked again daily), its icon, the raids on the menu.
+        # drops (it's asked again daily), its stats and icon, the raids on the menu.
         for item, channel_id, message_id, digest in self.store.revealed_open():
-            card = render.revealed_card(item, self.store.revealed_state(item), raids, items_channel)
+            state = self.store.revealed_state(item)
             shown = self._text_channel(channel_id)
-            if card.digest() == digest or shown is None:
+            if shown is None:
+                continue
+            if not revealed.wanted(state.raid, raids):  # Wowhead has placed it in a raid that isn't ours
+                try:
+                    await shown.get_partial_message(message_id).delete()
+                except discord.NotFound:
+                    pass
+                except discord.HTTPException as exc:
+                    log.warning("Could not delete the post of newly seen %s: %s", item.name, exc)
+                    continue
+                self.store.set_aside_revealed(item.item_id)
+                continue
+            card = render.revealed_card(item, state, raids, items_channel)
+            # One Wowhead is about to be asked about again is redrawn with the answer, not before.
+            if card.digest() == digest or (asking and self.store.item_info_due(item.item_id)):
                 continue
             try:
                 await shown.get_partial_message(message_id).edit(
@@ -357,13 +376,18 @@ class LootBot(commands.Bot):
         channel = self._text_channel(self.config.ch_officers)
         if channel is None:
             return
-        asking = self.config.wowhead and time.monotonic() >= self._lookup_paused_until
-        for n, item in enumerate(waiting):
-            if n >= REVEALED_PER_PASS or (asking and self.store.item_info_due(item.item_id)):
-                if n:  # only after posting some: a lookup that keeps failing mustn't spin the poster
+        posted = 0
+        for item in waiting:
+            if posted >= REVEALED_PER_PASS or (asking and self.store.item_info_due(item.item_id)):
+                if posted:  # only after posting some: a lookup that keeps failing mustn't spin the poster
                     self.notify()
                 return
-            card = render.revealed_card(item, self.store.revealed_state(item), raids, items_channel)
+            state = self.store.revealed_state(item)
+            if not revealed.wanted(state.raid, raids):
+                self.store.set_aside_revealed(item.item_id)
+                continue
+            posted += 1
+            card = render.revealed_card(item, state, raids, items_channel)
             try:
                 msg = await channel.send(view=card_layout(card, item.item_id), allowed_mentions=NO_MENTIONS,
                                          files=title_files(self._title_image(card)))
