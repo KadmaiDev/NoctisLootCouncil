@@ -172,7 +172,7 @@ async def test_loot_import_previews_then_posts(guild, running):
     assert "couldn't find any items" in r.text
 
 
-async def test_epics_seen_by_other_players_wait_for_an_officers_import(guild, running, tmp_path):
+async def test_epics_seen_by_other_players_wait_for_an_officer(guild, running, tmp_path):
     seen = [Revealed(278496, "Starbreaker Gauntlets", 4, 75, "Hands"), Revealed(278202, "Dreampiercer", 4, 65, "Two-Hand"),
             Revealed(18000, "Sash of the Unseen", 4, 60, "Waist"), Revealed(277172, "Corrupted Chillhowl Shard", 3, 1)]
 
@@ -182,35 +182,63 @@ async def test_epics_seen_by_other_players_wait_for_an_officers_import(guild, ru
     await add_sash(guild)  # on the list already: not shown again
     running.bot.fetch_revealed = fetch
     assert await running.bot.check_revealed() == 3
-    post = await guild.wait_until(lambda: guild.channel("loot-officers").find("seen in game"))
-    assert post.text.startswith("### 2 new epics seen in game\n-# Not dropped for us yet")
-    assert "**Item level 75** · 1\nStarbreaker Gauntlets (Hands)" in post.text and "Sash" not in post.text
-    assert post.button_labels == ["Import", "Not these"] and post.components[0]["accent_color"] == 0xA335EE
+    officers = guild.channel("loot-officers")
+    gauntlets = await guild.wait_until(lambda: officers.find("[image: Starbreaker Gauntlets]"))
+    piercer = officers.find("[image: Dreampiercer]")
+    assert piercer.text.startswith("-# SEEN IN GAME BY OTHER PLAYERS · NOT ON THE LIST\n[image: Dreampiercer]\n"
+                                   "-# Epic · Item level 65 · Two-Hand\n-# Picking its raid puts it up for the vote")
+    assert piercer.attachments == ["title.png"] and piercer.components[0]["accent_color"] == 0xA335EE
+    assert piercer.menu_options == ["Barrow Deeps", "Hyjal Summit", "Onyxia's Lair", "Raid not known"]
+    assert piercer.button_labels == ["Not this one"]
     await guild.quiet()
+    assert len(officers.posts) == 3  # the sash and one post for each of the two
     assert guild.channel("loot-items").find("Starbreaker Gauntlets") is None  # nothing until an officer says so
-    r = await guild.click(guild.raiders[0], post, "Import")
+    r = await guild.choose(guild.raiders[0], piercer, "Hyjal Summit")
     assert r.ephemeral and "Only officers" in r.text
-    # The buttons still work after a restart.
+    r = await guild.click(guild.raiders[0], piercer, "Not this one")
+    assert r.ephemeral and "Only officers" in r.text
+    # The menu and the button still work after a restart.
     await stop_bot(running)
     again = await start_bot(guild.fake, tmp_path / "bot.db")
     try:
-        await guild.click(guild.officers[0], post, "Import")
-        assert post.button_labels == [] and "-# Imported by Seren: 2 new items." in post.text
-        officer = await guild.wait_until(lambda: guild.channel("loot-officers").find("[image: Starbreaker Gauntlets]"))
-        assert "-# Not dropped for us yet · seen in game by other players" in officer.text
-        assert officer.button_labels == ["Council", "Roll", "Set priority"]
+        r = await guild.choose(guild.officers[0], piercer, "Hyjal Summit")
+        assert r.ephemeral and "**Dreampiercer** is on the list under Hyjal Summit: this post is now its vote" in r.text
+        # The post itself has become the item's vote.
+        await guild.wait_until(lambda: piercer.button_labels == ["Council", "Roll", "Set priority"],
+                               what="the post to become the vote")
+        assert piercer.menus == [] and "[image: Dreampiercer]\n-# Epic · Hyjal Summit" in piercer.text
+        assert "-# Not dropped for us yet · seen in game by other players" in piercer.text
         items = await guild.wait_until(lambda: guild.channel("loot-items").find("Dreampiercer"))
         assert "NOT DROPPED FOR US YET · SEEN IN GAME BY OTHER PLAYERS\n[spoiler image: Dreampiercer]" in items.text
-        # The next one seen, left off the list.
-        seen.append(Revealed(279493, "Chillhowl's Dominion", 4, 75, "Hands"))
-        again.bot.fetch_revealed = fetch
-        assert await again.bot.check_revealed() == 1
-        post = await guild.wait_until(lambda: guild.channel("loot-officers").find("1 new epic seen in game"))
-        await guild.click(guild.officers[1], post, "Not these")
-        assert post.button_labels == [] and "-# Left off the list by Doran." in post.text
+        r = await guild.click(guild.officers[1], piercer, "Council")
+        assert "Council 1 · Roll 0" in r.text
+        # The other one, left off the list: its post goes.
+        r = await guild.click(guild.officers[1], gauntlets, "Not this one")
+        assert r.ephemeral and "**Starbreaker Gauntlets** stays off the list. `/loot import text:278496`" in r.text
+        await guild.wait_until(lambda: officers.find("Starbreaker Gauntlets") is None, what="the post to go")
         await guild.quiet()
-        assert guild.channel("loot-officers").find("[image: Chillhowl's Dominion]") is None
-        assert len(guild.channel("loot-officers").posts) == 5  # the sash, two posts of epics, two imported
+        assert len(officers.posts) == 2 and guild.channel("loot-items").find("Starbreaker Gauntlets") is None
+        # It isn't offered again; the next ones seen are. Wowhead says where one of them drops.
+        fake_wowhead(again.bot, {278209: ItemInfo(found=True, env="forever", name="Bandalar's Grasp", quality=4,
+                                                  slot="One-Hand · Fist Weapon", boss="Bandalar, Summit Guardian",
+                                                  zone="Hyjal Summit")})
+        seen.append(Revealed(279493, "Chillhowl's Dominion", 4, 75, "Hands"))
+        seen.append(Revealed(278209, "Bandalar's Grasp", 4, 65, "One-Hand"))
+        again.bot.fetch_revealed = fetch
+        assert await again.bot.check_revealed() == 2
+        dominion = await guild.wait_until(lambda: officers.find("[image: Chillhowl's Dominion]"))
+        r = await guild.choose(guild.officers[0], dominion, "Raid not known")
+        assert "**Chillhowl's Dominion** is on the list: this post is now its vote" in r.text
+        grasp = officers.find("[image: Bandalar's Grasp]")
+        assert "· One-Hand · Fist Weapon · Hyjal Summit, Bandalar, Summit Guardian · [Wowhead](" in grasp.text
+        assert grasp.menus == [] and grasp.button_labels == ["Import", "Not this one"]
+        r = await guild.click(guild.officers[0], grasp, "Import")
+        assert "**Bandalar's Grasp** is on the list under Hyjal Summit, Bandalar, Summit Guardian" in r.text
+        await guild.wait_until(lambda: grasp.button_labels == ["Council", "Roll", "Set priority"],
+                               what="the post to become the vote")
+        assert "Hyjal Summit, Bandalar, Summit Guardian" in grasp.text
+        await guild.quiet()
+        assert len(officers.posts) == 4
     finally:
         await stop_bot(again)
 

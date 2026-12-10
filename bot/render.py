@@ -36,6 +36,7 @@ BID_SEP = "; bid: "
 # Where an item was found before it dropped for us (items.origin).
 ORIGIN_TEXT = {"wowhead": "spotted on Wowhead", "other_raid": "seen in another guild's raid",
                "revealed": "seen in game by other players"}
+RAID_UNKNOWN = "?"  # the raid menu's "Raid not known" (revealed_card)
 EVERYTHING_ELSE = ("Everything else is rolled: main spec, then second main spec (already won one that night), "
                    "then off spec. Items we haven't seen before are rolled.")
 LOG_FOOTER = ("Questions about a decision: message the raid leader. "
@@ -50,6 +51,14 @@ class Button:
 
 
 @dataclass(frozen=True)
+class Menu:
+    """A drop-down under the card, above its buttons: picking an option is the action."""
+    action: str  # revealed_raid
+    placeholder: str
+    options: tuple[tuple[str, str], ...]  # (label, value)
+
+
+@dataclass(frozen=True)
 class Card:
     """One post: kicker (small capitals above the title), title (a heading, after the item's icon
     `emoji`), subtitle (grey, under it, ending in a Wowhead link if there's a `url`), then below a
@@ -61,6 +70,7 @@ class Card:
     footer: str = ""
     kicker: str = ""
     buttons: list[Button] = field(default_factory=list)
+    menu: Menu | None = None
     url: str = ""
     emoji: str = ""
     # Set for items: the title is drawn as a picture in this colour (titleimage.py), with the icon
@@ -286,33 +296,28 @@ def not_dropped_kicker(state: ItemState) -> str:
     return "NOT DROPPED FOR US YET" + (f" · {found.upper()}" if found else "")
 
 
-def revealed_card(items: list[revealed.Revealed], items_channel: str = "#loot-items",
-                  outcome: str | None = None, by: str | None = None, added: int = 0) -> Card:
-    """The officers' post of epics other players' games have seen (revealed.py): the names by item
-    level, then Import and Not these; once an officer has answered, what they chose instead."""
-    levels: dict[int | None, list[str]] = {}
-    for i in sorted(items, key=lambda i: (-(i.item_level or 0), i.item_id)):
-        details = ", ".join(p for p in ("Legendary" if i.quality >= 5 else "", i.slot or "") if p)
-        levels.setdefault(i.item_level, []).append(md(i.name) + (f" ({md(details)})" if details else ""))
-    body = "\n".join(f"**{f'Item level {level}' if level else 'Item level unknown'}** · {len(names)}\n"
-                     + ", ".join(names) for level, names in levels.items())
-    who = md(by or "an officer")
-    if outcome == "imported":
-        known = len(items) - added
-        footer = (f"Imported by {who}: {plural(added, 'new item')}"
-                  + (f", {known} already on the list" if known else "") + ".")
-        buttons = []
-    elif outcome == "skipped":
-        footer = f"Left off the list by {who}. `/loot import` with an item's ID still adds it."
-        buttons = []
-    else:
-        footer = (f"Import puts them up for the officers to decide here, and in {items_channel} behind a spoiler "
-                  "until they drop for us. An item can't be taken off the list again.")
-        buttons = [Button("revealed_import", "Import", "success"), Button("revealed_skip", "Not these", "secondary")]
-    return Card(title=f"{plural(len(items), 'new epic')} seen in game", colour=QUALITY_COLOURS[4],
-                subtitle=(f"Not dropped for us yet · seen by other players' games, from "
-                          f"[{revealed.SITE}]({revealed.URL}) · where they drop isn't known"),
-                body=body[:MESSAGE_LIMIT], footer=footer, buttons=buttons)
+def revealed_card(item: revealed.Revealed, state: ItemState, raids: list[str],
+                  items_channel: str = "#loot-items") -> Card:
+    """The officers' post of one epic other players' games have seen (revealed.py), drawn like the
+    item's own post: `state` is what Wowhead says of it. With where it drops known, Import puts it
+    on the list; without, picking its raid from the menu does. Either way the post then becomes
+    the item's vote. Not this one leaves it off the list."""
+    sub = " · ".join(p for p in (QUALITY_NAMES.get(state.quality),
+                                 f"Item level {item.item_level}" if item.item_level else "", state.slot,
+                                 state.source_text) if p)
+    seen = f"Seen by other players' games, from [{revealed.SITE}]({revealed.URL})"
+    rest = (f"puts it up for the vote here and in {items_channel}, behind a spoiler until it drops for us. "
+            "It can't be taken off the list again.")
+    skip = Button("revealed_skip", "Not this one", "secondary")
+    if state.source_text:
+        return Card(title=state.name, colour=colour(state), kicker="SEEN IN GAME BY OTHER PLAYERS · NOT ON THE LIST",
+                    subtitle=sub, footer=f"Import {rest}\n{seen}; where it drops is Wowhead's.",
+                    buttons=[Button("revealed_import", "Import", "success"), skip], **item_links(state))
+    options = tuple((r, r) for r in raids) + (("Raid not known", RAID_UNKNOWN),)
+    return Card(title=state.name, colour=colour(state), kicker="SEEN IN GAME BY OTHER PLAYERS · NOT ON THE LIST",
+                subtitle=sub, footer=f"Picking its raid {rest}\n{seen}; Wowhead doesn't say where it drops yet.",
+                menu=Menu("revealed_raid", "Import: which raid is it from?", options), buttons=[skip],
+                **item_links(state))
 
 
 def suggestion_reply(on: bool, count: int) -> str:

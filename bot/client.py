@@ -38,6 +38,8 @@ log = logging.getLogger("noctis")
 RETRY_SECONDS = 300
 # After a failed Wowhead lookup, posts go out without icons for this long rather than wait on it each time.
 LOOKUP_PAUSE_SECONDS = 600
+# Epics seen by other players are shown to the officers this many a pass (as many as Wowhead is asked about).
+REVEALED_PER_PASS = 25
 NO_MENTIONS = discord.AllowedMentions.none()
 
 
@@ -310,23 +312,65 @@ class LootBot(commands.Bot):
                 return
             self.store.milestone_posted(m, channel.id, msg.id)
 
+    def raid_choices(self) -> list[str]:
+        """The raids an officer can put an imported item under (RAIDS in .env)."""
+        return list(dict.fromkeys(self.config.raids))[:24]  # a menu holds 25 options: these and "Raid not known"
+
     async def post_revealed(self) -> None:
-        """Show the officers the epics other players' games have seen that they haven't been shown,
-        with Import and Not these. A failed send stays waiting for the next pass."""
+        """Show the officers each epic other players' games have seen that they haven't been shown, in a
+        post of its own: Import where Wowhead says where it drops, else a menu to pick its raid, and
+        Not this one. A few each pass, once Wowhead has been asked about them (look_up_items), so
+        they go out with icon, link and source. A failed send stays waiting for the next pass."""
+        for channel_id, message_id in self.store.revealed_grouped():
+            old = self._text_channel(channel_id)
+            if old is not None:
+                try:
+                    await old.get_partial_message(message_id).delete()
+                except discord.NotFound:
+                    pass
+                except discord.HTTPException as exc:
+                    log.warning("Could not delete the post of several newly seen epics: %s", exc)
+                    continue
+            self.store.reopen_revealed(message_id)
+        raids, items_channel = self.raid_choices(), self.channel_mention(self.config.ch_items)
+        # The posts still waiting for an officer follow what's known: where Wowhead says the item
+        # drops (it's asked again daily), its icon, the raids on the menu.
+        for item, channel_id, message_id, digest in self.store.revealed_open():
+            card = render.revealed_card(item, self.store.revealed_state(item), raids, items_channel)
+            shown = self._text_channel(channel_id)
+            if card.digest() == digest or shown is None:
+                continue
+            try:
+                await shown.get_partial_message(message_id).edit(
+                    view=card_layout(card, item.item_id), allowed_mentions=NO_MENTIONS,
+                    attachments=title_files(self._title_image(card)))
+            except discord.NotFound:  # an officer deleted the post: that's an answer too
+                self.store.close_revealed(message_id, "deleted", "")
+                continue
+            except discord.HTTPException as exc:
+                log.warning("Could not edit the post of newly seen %s: %s", item.name, exc)
+                continue
+            self.store.set_revealed_digest(message_id, card.digest())
         waiting = self.store.revealed_waiting()
         if not waiting:
             return
         channel = self._text_channel(self.config.ch_officers)
         if channel is None:
             return
-        for batch in revealed.batches(waiting):
-            card = render.revealed_card(batch, self.channel_mention(self.config.ch_items))
-            try:
-                msg = await channel.send(view=card_layout(card, 0), allowed_mentions=NO_MENTIONS)
-            except discord.HTTPException as exc:
-                log.warning("Could not post %d newly seen epics: %s", len(batch), exc)
+        asking = self.config.wowhead and time.monotonic() >= self._lookup_paused_until
+        for n, item in enumerate(waiting):
+            if n >= REVEALED_PER_PASS or (asking and self.store.item_info_due(item.item_id)):
+                if n:  # only after posting some: a lookup that keeps failing mustn't spin the poster
+                    self.notify()
                 return
-            self.store.revealed_shown([i.item_id for i in batch], channel.id, msg.id)
+            card = render.revealed_card(item, self.store.revealed_state(item), raids, items_channel)
+            try:
+                msg = await channel.send(view=card_layout(card, item.item_id), allowed_mentions=NO_MENTIONS,
+                                         files=title_files(self._title_image(card)))
+            except discord.HTTPException as exc:
+                log.warning("Could not post newly seen %s: %s", item.name, exc)
+                return
+            self.store.revealed_shown([item.item_id], channel.id, msg.id, card.digest())
 
     def _session(self) -> aiohttp.ClientSession:
         """The bot's own web session (Wowhead, Warcraft Logs), made when first needed."""

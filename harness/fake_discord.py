@@ -140,6 +140,15 @@ class Message:
         return [b.get("label") or "" for b in self.buttons]
 
     @property
+    def menus(self) -> list[dict]:
+        return [c for c in self.components if c.get("type") == 3]
+
+    @property
+    def menu_options(self) -> list[str]:
+        """The labels of the message's drop-down options, in order."""
+        return [o.get("label") or "" for m in self.menus for o in m.get("options") or []]
+
+    @property
     def ephemeral(self) -> bool:
         return bool(int(self.payload.get("flags") or 0) & EPHEMERAL)
 
@@ -709,6 +718,17 @@ class FakeDiscord:
         it = self._interaction_payload(3, user, channel, {"custom_id": button["custom_id"], "component_type": 2},
                                        message)
         return await self._run(it, timeout)
+
+    async def choose(self, user: Member, message: Message, label: str, timeout: float = 10.0) -> Interaction:
+        """Pick the option with this label from the message's drop-down."""
+        for menu in message.menus:
+            option = next((o for o in menu.get("options") or [] if o.get("label") == label), None)
+            if option is not None:
+                channel = self.channel(int(message.payload["channel_id"]))
+                it = self._interaction_payload(3, user, channel, {"custom_id": menu["custom_id"], "component_type": 3,
+                                                                  "values": [option["value"]]}, message)
+                return await self._run(it, timeout)
+        raise AssertionError(f"no option {label!r} on the message (has {message.menu_options})")
 
     async def submit(self, user: Member, opened: Interaction, *values: str, timeout: float = 10.0) -> Interaction:
         """Fill in and submit the modal the bot opened in answer to `opened`: one value per text box, in order."""

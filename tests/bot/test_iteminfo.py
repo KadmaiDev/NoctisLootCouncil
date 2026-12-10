@@ -1,3 +1,5 @@
+import dataclasses
+
 from bot import iteminfo, render
 from bot.iteminfo import CLASSIC, FOREVER, ItemInfo
 from bot.upload import parse_upload
@@ -45,6 +47,15 @@ class FakeResponse:
     async def json(self, content_type=None):
         return self.data
 
+    @property
+    def content(self):
+        data = self.data
+
+        class Body:
+            async def iter_chunked(self, size):
+                yield data.encode()
+        return Body()
+
 
 class FakeSession:
     def __init__(self, pages):
@@ -60,11 +71,65 @@ async def test_fetch_asks_forever_then_classic():
     classic = iteminfo.TOOLTIP_URL.format(env=CLASSIC, id=16805)
     session = FakeSession({forever: (200, STAFF), classic: (200, GLOVES)})
     assert (await iteminfo.fetch(session, 873)).env == FOREVER
-    assert session.asked == [forever]
+    assert session.asked == [forever, iteminfo.SOURCE_URL.format(id=873)]  # and where it drops (not known)
     gloves = await iteminfo.fetch(session, 16805)
     assert (gloves.env, gloves.icon, gloves.quality) == (CLASSIC, "inv_gauntlets_19", None)
     assert await iteminfo.fetch(session, 18000) == ItemInfo(found=False)
     assert await iteminfo.fetch(FakeSession({iteminfo.TOOLTIP_URL.format(env=FOREVER, id=1): (503, None)}), 1) is None
+
+
+# What www.wowhead.com/forever/item=278209&xml answers (shortened).
+FEED = ("""<?xml version="1.0" encoding="UTF-8"?><wowhead><item id="278209"><name><![CDATA[Bandalar's Grasp]]></name>
+<htmlTooltip><![CDATA[<div class="whtt-extra whtt-droppedby">Dropped by: Bandalar, Summit Guardian</div>]]></htmlTooltip>
+<json><![CDATA["classs":2,"id":278209,"level":65,"name":"Bandalar's Grasp","quality":4,"source":[2],"""
+        """"sourcemore":[{"n":"Bandalar, Summit Guardian","t":1,"ti":249790,"z":16597}],"subclass":13]]></json>
+<jsonEquip><![CDATA["dps":31.54]]></jsonEquip></item></wowhead>""")
+
+
+def test_the_feed_says_what_drops_an_item_and_in_which_zone():
+    assert iteminfo.parse_source(FEED) == ("Bandalar, Summit Guardian", 16597)
+    only_zone = '<json><![CDATA["id":268967,"source":[2],"sourcemore":[{"z":616}]]]></json>'
+    assert iteminfo.parse_source(only_zone) == (None, 616)
+    quest = '<json><![CDATA["id":1,"sourcemore":[{"n":"A Quest <b>x</b>","t":5,"ti":7}]]]></json>'
+    assert iteminfo.parse_source(quest) == (None, None)  # only a creature's name is a boss
+    for nothing in ("", "<wowhead><error>Item not found!</error></wowhead>", '<json><![CDATA["id":1]]></json>',
+                    '<json><![CDATA[not json]]></json>', '<json><![CDATA["sourcemore":"x"]]></json>',
+                    '<json><![CDATA["sourcemore":[1,{"z":true},{"z":-4}]]]></json>'):
+        assert iteminfo.parse_source(nothing) == (None, None)
+    assert iteminfo.source_text("Hyjal Summit", "Bandalar, Summit Guardian") == "Hyjal Summit, Bandalar, Summit Guardian"
+    assert iteminfo.source_text(None, None) is None
+
+
+async def test_fetch_adds_where_a_forever_item_drops(monkeypatch):
+    monkeypatch.setattr(iteminfo, "_zones", {})
+    tooltip = iteminfo.TOOLTIP_URL.format(env=FOREVER, id=278209)
+    feed, zone = iteminfo.SOURCE_URL.format(id=278209), iteminfo.ZONE_URL.format(id=16597)
+    session = FakeSession({tooltip: (200, dict(STAFF, name="Bandalar's Grasp")), feed: (200, FEED),
+                           zone: (200, {"name": "Hyjal Summit", "tooltip": "<b>Hyjal Summit</b>"})})
+    info = await iteminfo.fetch(session, 278209)
+    assert (info.boss, info.zone) == ("Bandalar, Summit Guardian", "Hyjal Summit")
+    assert session.asked == [tooltip, feed, zone]
+    await iteminfo.fetch(session, 278209)
+    assert session.asked[3:] == [tooltip, feed]  # the zone's name is asked for once
+    # The feed not answering doesn't cost the item its icon and link.
+    down = FakeSession({tooltip: (200, STAFF), feed: (403, "")})
+    info = await iteminfo.fetch(down, 278209)
+    assert info.found and (info.boss, info.zone) == (None, None)
+
+
+def test_wowheads_source_shows_until_we_have_our_own(store, clock):
+    store.add_item(278209, "Bandalar's Grasp")
+    store.save_item_info(278209, ItemInfo(found=True, env=FOREVER, name="Bandalar's Grasp", quality=4,
+                                          boss="Bandalar, Summit Guardian", zone="Hyjal Summit"))
+    s = store.item_state(278209)
+    assert s.source_text == "Hyjal Summit, Bandalar, Summit Guardian" and s.raid == "Hyjal Summit"
+    assert store.raid_names() == ["Hyjal Summit"]
+    # A later lookup the feed didn't answer keeps what was known.
+    store.save_item_info(278209, ItemInfo(found=True, env=FOREVER, name="Bandalar's Grasp", quality=4))
+    assert store.item_state(278209).raid == "Hyjal Summit"
+    store.add_item(278209, "Bandalar's Grasp", source="Hyjal Summit, first boss")
+    s = store.item_state(278209)
+    assert s.source_text == "Hyjal Summit, first boss" and s.raid == "Hyjal Summit"
 
 
 def test_store_asks_again_daily_until_forever_has_it(store, clock):
@@ -76,6 +141,19 @@ def test_store_asks_again_daily_until_forever_has_it(store, clock):
     store.save_item_info(99999, ItemInfo(found=False))
     assert store.items_to_look_up() == []
     clock.t += iteminfo.RETRY_SECONDS
+    # The staff is in Forever's database, but not where it drops: asked again while it has no source.
+    assert store.items_to_look_up() == [873, 16805, 99999]
+    store.save_item_info(873, dataclasses.replace(iteminfo.parse(STAFF, FOREVER), zone="Stratholme"))
+    clock.t += iteminfo.RETRY_SECONDS
+    assert store.items_to_look_up() == [16805, 99999]
+    # One with a source of ours isn't asked about either, nor one first heard of long ago.
+    store.add_item(5, "Typed in", source="Molten Core, Garr")
+    store.add_item(6, "No source")
+    for item_id in (5, 6):
+        store.save_item_info(item_id, iteminfo.parse(STAFF, FOREVER))
+    clock.t += iteminfo.RETRY_SECONDS
+    assert store.items_to_look_up() == [6, 16805, 99999]
+    clock.t += 60 * 86400
     assert store.items_to_look_up() == [16805, 99999]
 
 

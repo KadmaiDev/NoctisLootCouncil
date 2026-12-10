@@ -72,7 +72,9 @@ CREATE TABLE IF NOT EXISTS item_info (
     fetched_at INTEGER NOT NULL,
     env        TEXT,                             -- forever or classic: the database that had it
     name       TEXT,
-    quality    INTEGER                           -- Forever's, used until the game reports one
+    quality    INTEGER,                          -- Forever's, used until the game reports one
+    boss       TEXT,                             -- Forever's: what drops it and in which zone, shown
+    zone       TEXT                              -- until it drops for us or an officer says otherwise
 );
 
 -- The bot's own emoji for each icon, '<:inv_staff_13:123>', for item lines in lists.
@@ -251,7 +253,7 @@ CREATE TABLE IF NOT EXISTS ms_posts (
 
 -- Epics other players' games have seen (revealed.py), each shown to the officers once.
 -- message_id NULL: waiting to be shown; 0: not shown (it was on the list already).
--- outcome NULL: waiting for an officer; imported, skipped.
+-- outcome NULL: waiting for an officer; imported, skipped, deleted (the post was).
 CREATE TABLE IF NOT EXISTS revealed (
     item_id    INTEGER PRIMARY KEY,
     name       TEXT NOT NULL,
@@ -262,7 +264,8 @@ CREATE TABLE IF NOT EXISTS revealed (
     channel_id INTEGER,
     message_id INTEGER,
     outcome    TEXT,
-    closed_by  TEXT                              -- the officer who pressed Import or Not these
+    closed_by  TEXT,                             -- the officer who answered
+    digest     TEXT                              -- of the post as last sent, as posts.digest
 );
 
 CREATE TABLE IF NOT EXISTS uploads (
@@ -280,7 +283,9 @@ ADDED_COLUMNS = {("suggestions", "user_name"): "TEXT", ("item_info", "env"): "TE
                  ("item_info", "quality"): "INTEGER", ("items", "origin"): "TEXT",
                  ("drops", "last_at"): "INTEGER",  # a drop's reports span at..last_at (NULL: just at)
                  ("ms_characters", "roster_seen"): "INTEGER",  # 2026-11-11, the guild roster channel
-                 ("ms_characters", "born"): "INTEGER"}  # 2026-11-23, characters made again
+                 ("ms_characters", "born"): "INTEGER",  # 2026-11-23, characters made again
+                 ("item_info", "boss"): "TEXT", ("item_info", "zone"): "TEXT",  # 2026-12-10, where Wowhead says it drops
+                 ("revealed", "digest"): "TEXT"}
 
 
 def connect(path: pathlib.Path | str) -> sqlite3.Connection:

@@ -26,6 +26,9 @@ FIGHT_SLACK = 120
 # A character is still in the guild if the newest roster that had them is at most this much older than
 # the newest roster read (officers' clocks differ a little).
 ROSTER_SLACK = 300
+# Wowhead is asked daily where an item drops for this long after the item was first heard of: it
+# learns a new raid's loot within weeks, and what it doesn't know by then it may never.
+SOURCE_WANTED_SECONDS = 45 * 86400
 REMADE_DROP = 3  # levels below the last read: a character made again, not officers' clocks out of step
 
 
@@ -181,10 +184,7 @@ class Store:
         lasts = [t for t in (drops["last"], aw["last"]) if t is not None]
         suggesters = [r["user_name"] for r in self.conn.execute(
             "SELECT user_name FROM suggestions WHERE item_id = ? ORDER BY at, user_id", (item_id,))]
-        info = self.conn.execute("SELECT ii.*, e.emoji, im.icon IS NOT NULL AS has_image FROM item_info ii "
-                                 "LEFT JOIN icon_emojis e ON e.icon = ii.icon "
-                                 "LEFT JOIN icon_images im ON im.icon = ii.icon WHERE ii.item_id = ?",
-                                 (item_id,)).fetchone()
+        info = self._info(item_id)
         # Quality: the game's once an upload has it, else Wowhead's Forever data, else /loot add's.
         quality = row["quality"]
         if row["link"] is None and info and info["quality"] is not None:
@@ -193,7 +193,8 @@ class Store:
             id=row["id"], name=row["name"], quality=quality, slot=row["slot"] or (info and info["slot"]),
             icon=info and info["icon"], emoji=info and info["emoji"], icon_image=bool(info and info["has_image"]),
             wowhead=(info["env"], info["name"] or row["name"]) if info and info["found"] and info["env"] else None,
-            source_text=self._source_text(row), raid=self._raid_name(row),
+            source_text=self._source_text(row) or (iteminfo.source_text(info["zone"], info["boss"]) if info else None),
+            raid=self._raid_name(row) or (info and info["zone"]),
             tally=rules.tally(self._votes(item_id), self.votes_to_decide),
             decision=row["decision"], game_handling=row["game_handling"], game_note=row["game_note"],
             game_by=row["game_by"], priority=row["priority"], priority_by=row["priority_by"],
@@ -203,6 +204,13 @@ class Store:
             new_in_raid=bool(row["new_in_raid"]), created_at=row["created_at"], origin=row["origin"],
             first_award=self._award_info(first_award, row["name"]) if first_award else None,
         )
+
+    def _info(self, item_id: int) -> sqlite3.Row | None:
+        """What Wowhead says of an item, with the bot's emoji for its icon and whether its picture is stored."""
+        return self.conn.execute("SELECT ii.*, e.emoji, im.icon IS NOT NULL AS has_image FROM item_info ii "
+                                 "LEFT JOIN icon_emojis e ON e.icon = ii.icon "
+                                 "LEFT JOIN icon_images im ON im.icon = ii.icon WHERE ii.item_id = ?",
+                                 (item_id,)).fetchone()
 
     def all_item_ids(self) -> list[int]:
         return [r["id"] for r in self.conn.execute("SELECT id FROM items ORDER BY id")]
@@ -539,30 +547,51 @@ class Store:
     # ---- item info (iteminfo.py) ---------------------------------------------
 
     def items_to_look_up(self, limit: int = 25) -> list[int]:
-        """Items due a Wowhead lookup: first those about to be posted (dirty, or in a dirty log post),
-        then any other, a few at a time so a long list doesn't flood Wowhead."""
+        """Items due a Wowhead lookup: first those about to be posted (dirty, in a dirty log post, or
+        seen by other players and waiting for the officers), then any other, a few at a time so a
+        long list doesn't flood Wowhead."""
         soon = {r["id"] for r in self.conn.execute("SELECT id FROM items WHERE dirty > 0")}
         soon |= {r["item_id"] for r in self.conn.execute(
             "SELECT DISTINCT a.item_id FROM awards a JOIN log_groups g "
             "ON COALESCE(a.inst, '') = g.inst AND a.night = g.night WHERE g.dirty > 0")}
+        soon |= {r["item_id"] for r in self.conn.execute(
+            "SELECT item_id FROM revealed WHERE outcome IS NULL AND (message_id IS NULL OR message_id > 0)")}
         rest = {r["id"] for r in self.conn.execute("SELECT id FROM items")} - soon
         due = [i for i in (*sorted(soon), *sorted(rest)) if self.item_info_due(i)]
         return due[:limit]
 
     def item_info_due(self, item_id: int) -> bool:
-        """Never looked up, or not in Wowhead's Forever database a day or more ago."""
-        r = self.conn.execute("SELECT env, fetched_at FROM item_info WHERE item_id = ?", (item_id,)).fetchone()
-        return r is None or (r["env"] != iteminfo.FOREVER and self.now() - r["fetched_at"] >= iteminfo.RETRY_SECONDS)
+        """Never looked up; or, a day or more ago, not in Wowhead's Forever database, or in it without
+        where the item drops while that still matters: it's on the list with no source of ours, or
+        waiting for the officers' answer, and has been for under SOURCE_WANTED_SECONDS."""
+        r = self.conn.execute("SELECT env, fetched_at, boss, zone FROM item_info WHERE item_id = ?",
+                              (item_id,)).fetchone()
+        if r is None:
+            return True
+        if self.now() - r["fetched_at"] < iteminfo.RETRY_SECONDS:
+            return False
+        if r["env"] != iteminfo.FOREVER:
+            return True
+        if r["boss"] or r["zone"]:
+            return False
+        return self.conn.execute(
+            "SELECT EXISTS(SELECT 1 FROM items WHERE id = :id AND inst IS NULL AND source IS NULL "
+            "AND created_at >= :since) OR EXISTS(SELECT 1 FROM revealed WHERE item_id = :id AND outcome IS NULL "
+            "AND (message_id IS NULL OR message_id > 0) AND seen_at >= :since)",
+            {"id": item_id, "since": self.now() - SOURCE_WANTED_SECONDS}).fetchone()[0] == 1
 
     def save_item_info(self, item_id: int, info: iteminfo.ItemInfo) -> None:
         with self.conn:
             self.conn.execute(
-                "INSERT INTO item_info(item_id, found, icon, slot, fetched_at, env, name, quality) "
-                "VALUES(?, ?, ?, ?, ?, ?, ?, ?) "
+                "INSERT INTO item_info(item_id, found, icon, slot, fetched_at, env, name, quality, boss, zone) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(item_id) DO UPDATE SET found = excluded.found, icon = excluded.icon, "
                 "slot = excluded.slot, fetched_at = excluded.fetched_at, env = excluded.env, "
-                "name = excluded.name, quality = excluded.quality",
-                (item_id, int(info.found), info.icon, info.slot, self.now(), info.env, info.name, info.quality))
+                "name = excluded.name, quality = excluded.quality, "
+                # A source once known stays if the feed can't be asked the next time.
+                "boss = COALESCE(excluded.boss, boss), zone = COALESCE(excluded.zone, zone)",
+                (item_id, int(info.found), info.icon, info.slot, self.now(), info.env, info.name, info.quality,
+                 info.boss, info.zone))
             self._mark_dirty(item_id)
             self.conn.execute(
                 "UPDATE log_groups SET dirty = dirty + 1 WHERE EXISTS (SELECT 1 FROM awards a WHERE a.item_id = ? "
@@ -707,10 +736,43 @@ class Store:
                               "AND item_id IN (SELECT id FROM items)")
         return self._revealed(self.conn.execute("SELECT * FROM revealed WHERE message_id IS NULL ORDER BY item_id"))
 
-    def revealed_shown(self, item_ids: Iterable[int], channel_id: int, message_id: int) -> None:
+    def revealed_shown(self, item_ids: Iterable[int], channel_id: int, message_id: int,
+                       digest: str | None = None) -> None:
         with self.conn:
-            self.conn.executemany("UPDATE revealed SET channel_id = ?, message_id = ? WHERE item_id = ?",
-                                  [(channel_id, message_id, i) for i in item_ids])
+            self.conn.executemany("UPDATE revealed SET channel_id = ?, message_id = ?, digest = ? WHERE item_id = ?",
+                                  [(channel_id, message_id, digest, i) for i in item_ids])
+
+    def revealed_open(self) -> list[tuple[revealed.Revealed, int, int, str | None]]:
+        """The posts still waiting for an officer: (item, channel, message, digest as last sent)."""
+        rows = self.conn.execute("SELECT * FROM revealed WHERE message_id > 0 AND outcome IS NULL ORDER BY item_id").fetchall()
+        return [(item, r["channel_id"], r["message_id"], r["digest"]) for item, r in zip(self._revealed(rows), rows)]
+
+    def set_revealed_digest(self, message_id: int, digest: str) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE revealed SET digest = ? WHERE message_id = ?", (digest, message_id))
+
+    def revealed_state(self, item: revealed.Revealed) -> ItemState:
+        """An item that isn't on the list, as its post would show it: Wowhead's icon, slot and link."""
+        info = self._info(item.item_id)
+        return ItemState(
+            id=item.item_id, name=item.name, quality=item.quality, slot=(info and info["slot"]) or item.slot,
+            icon=info and info["icon"], emoji=info and info["emoji"], icon_image=bool(info and info["has_image"]),
+            wowhead=(info["env"], info["name"] or item.name) if info and info["found"] and info["env"] else None,
+            source_text=iteminfo.source_text(info["zone"], info["boss"]) if info else None,
+            raid=info and info["zone"], origin="revealed")
+
+    def revealed_grouped(self) -> list[tuple[int, int]]:
+        """(channel, message) of unanswered posts that list several items: the first version's, which
+        are replaced by a post per item."""
+        rows = self.conn.execute("SELECT channel_id, message_id FROM revealed WHERE message_id > 0 AND outcome IS NULL "
+                                 "GROUP BY message_id HAVING COUNT(*) > 1 ORDER BY message_id")
+        return [(r["channel_id"], r["message_id"]) for r in rows]
+
+    def reopen_revealed(self, message_id: int) -> None:
+        """The post's items wait to be shown again."""
+        with self.conn:
+            self.conn.execute("UPDATE revealed SET channel_id = NULL, message_id = NULL WHERE message_id = ? "
+                              "AND outcome IS NULL", (message_id,))
 
     def revealed_on(self, message_id: int) -> list[revealed.Revealed]:
         """The items one of the officers' posts shows."""

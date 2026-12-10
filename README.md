@@ -107,6 +107,7 @@ Copy `.env.example` to `.env` and fill it in. Turn on Developer Mode in Discord 
 | `TIMEZONE` | for raid nights and dates in posts (default `Europe/London`; a raid night runs until 06:00) |
 | `RELEASE_CHECK` | `0` turns off the companion's update notice (the bot asks GitHub for the newest companion release about once an hour; default on) |
 | `REVEALED_WATCH` | `1` turns on [epics seen by other players](#epics-seen-by-other-players): the bot reads one page of foreverchanges.pro every six hours (default off) |
+| `RAIDS` | the raids an officer can put such an item under, separated by commas (default `Barrow Deeps, Hyjal Summit, Onyxia's Lair`) |
 
 ### 4. Run it
 
@@ -188,7 +189,7 @@ Everything is in the one SQLite file. A consistent copy while the bot runs: `sql
 |---|---|---|
 | `/loot add <item> [name] [slot] [source] [quality] [found]` | officers | Puts an item on the list and posts it to #loot-officers and #loot-items. `item` is a Wowhead link, an in-game link or the item ID; the name, slot and quality come from Wowhead's Forever data (Classic's when Forever's doesn't have it), or type the name if Wowhead doesn't know the item. Slot ("Waist · Cloth") and source ("Molten Core, Gehennas") are optional text. `found` says where an item that hasn't dropped for us was seen (Wowhead, another guild's raid). Using it again on the same item updates the details. |
 | `/loot import [text] [file] [found]` | officers | Puts items found outside our raids on the list, so they can be decided before they drop for us. Paste Wowhead links, in-game links or IDs in `text`, or attach another guild's RCLootCouncil or oxm.gg CSV export in `file` (their item IDs, raids and bosses are used; who won is not). Just for you, it first shows what it would add, with **Import** and **Cancel**. Items already on the list are left alone, except that one without a source gets the CSV's. |
-| **Import** / **Not these** buttons | officers | Under a post of [epics seen by other players](#epics-seen-by-other-players) in #loot-officers. **Import** puts that post's items on the list, as `/loot import` would; **Not these** leaves them off. The first officer's answer stands. |
+| **Import** (or the raid menu) / **Not this one** | officers | Under a post of an [epic seen by other players](#epics-seen-by-other-players) in #loot-officers. Importing puts the item on the list and turns that post into its vote; **Not this one** leaves it off and removes the post. The first officer's answer stands. |
 | **Council** / **Roll** buttons | officers | One vote each, press the other button to change it. Decided once an option has `VOTES_TO_DECIDE` votes and more than the other. |
 | **Set priority** button | officers | A short text such as "Warlock priority", shown in #loot-items, #loot-priorities and in game. Empty clears it. |
 | **Suggest for council** button | everyone | On roll and undecided items in #loot-items. Press again to take it back. |
@@ -206,12 +207,16 @@ An item that hasn't dropped for us yet is behind a spoiler on #loot-items and #l
 
 ### Epics seen by other players
 
-Forever keeps raid loot out of the game files: an item's details reach a player's game only once that player has seen the item. [ForeverChanges](https://foreverchanges.pro/hidden-items) gathers what players' games have seen and lists the latest. With `REVEALED_WATCH=1` in `.env` the bot reads that one page when it starts and every six hours, and posts the epics it hasn't shown before in #loot-officers: their names by item level, with **Import** and **Not these**.
+Forever keeps raid loot out of the game files: an item's details reach a player's game only once that player has seen the item. [ForeverChanges](https://foreverchanges.pro/hidden-items) gathers what players' games have seen and lists the latest. With `REVEALED_WATCH=1` in `.env` the bot reads that one page when it starts and every six hours, and gives each epic it hasn't shown before a post of its own in #loot-officers, drawn like the item's own post: icon, name, item level, slot, the Wowhead link, and where it drops when Wowhead says.
 
-- Nothing goes on the list, and nothing reaches #loot-items, until an officer presses **Import**. The items then get their own posts like any other, marked "seen in game by other players" and behind a spoiler for raiders until they drop for us. An item can't be taken off the list again, so **Not these** is the answer for a post of things that aren't raid loot; `/loot import` with an item's ID still adds one of them later.
-- Each item is shown once, and one already on the list isn't shown at all.
-- The site doesn't say where an item drops, and an item being seen doesn't prove a boss dropped it. The raid and boss come from our own drops, a CSV import, or `/loot add` with `source:`.
+- **Import** (shown when Wowhead says where the item drops) puts it on the list. When Wowhead doesn't say yet, a menu takes its place: pick the raid it's from (`RAIDS` in `.env`) or "Raid not known". Either way that same post turns into the item's vote, with Council, Roll and Set priority, and the item appears in #loot-items behind a spoiler, marked "seen in game by other players".
+- **Not this one** leaves the item off the list and removes its post, for things that aren't raid loot or that we decide another way: a tier piece bought with a token, say, when the vote belongs on the token. `/loot import` with the item's ID still adds it later. An officer deleting the post by hand does the same.
+- Nothing goes on the list until an officer says so, and an item can't be taken off the list again. Each item is shown once, and one already on the list isn't shown at all.
+- Only epics and legendaries are shown. A token of lower quality isn't; add it with `/loot add`.
+- A post that's waiting follows what's known: once Wowhead learns where the item drops, the menu gives way to **Import** and the source.
 - It's off unless you turn it on, and it's somebody else's site: its terms ask visitors not to overload it with automated requests and not to republish its data wholesale. The bot takes the ID, name, quality, item level and slot of the items on that page, for the officers' list. If the page's layout changes the bot logs a warning and shows nothing new until its reader (`bot/revealed.py`) is brought up to date.
+
+**Where an item drops.** For every item on the list that hasn't dropped for us and has no source typed in, the bot asks Wowhead's item feed for Forever (`wowhead.com/forever/item=<id>&xml`) what drops it and in which zone, and shows that as the item's source ("Hyjal Summit, Bandalar, Summit Guardian") until our own raid or an officer says otherwise. Wowhead learns a new raid's loot from its users over the first weeks, so an item it has no source for is asked about again daily, for 45 days. This comes with `WOWHEAD_LOOKUP`.
 
 ### Level milestones
 

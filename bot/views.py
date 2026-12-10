@@ -13,6 +13,7 @@ import discord
 
 from . import importer, render, roster, titleimage
 from .checks import is_officer
+from .model import Post
 from .rules import COUNCIL
 
 if TYPE_CHECKING:
@@ -126,13 +127,85 @@ class SuggestButton(discord.ui.DynamicItem[discord.ui.Button], template=r"nlc:su
         await interaction.followup.send(render.suggestion_reply(on, count), ephemeral=True)
 
 
-class RevealedButton(discord.ui.DynamicItem[discord.ui.Button], template=r"nlc:revealed:(?P<action>import|skip)"):
-    """Import / Not these under a post of epics other players' games have seen (revealed.py). The
-    items are the ones the database has for that post, so the buttons work after a restart."""
+async def _revealed_item(interaction: discord.Interaction):
+    """The item the pressed post offers (revealed.py), or None after telling the officer why not."""
+    bot: LootBot = interaction.client  # type: ignore[assignment]
+    items = bot.store.revealed_on(interaction.message.id) if interaction.message else []
+    if len(items) != 1:
+        await interaction.response.send_message(
+            "That post is being replaced by one per item." if items else "I no longer know what that post offered.",
+            ephemeral=True)
+        return None
+    return items[0]
 
-    def __init__(self, action: str, label: str | None = None, style: str = "secondary"):
-        super().__init__(discord.ui.Button(label=label or action.title(), style=STYLES[style],
-                                           custom_id=f"nlc:revealed:{action}"))
+
+async def _drop_post(interaction: discord.Interaction) -> None:
+    try:
+        await interaction.message.delete()  # type: ignore[union-attr]
+    except discord.HTTPException as exc:
+        log.warning("Could not delete an answered post of a newly seen epic: %s", exc)
+
+
+async def _import_revealed(interaction: discord.Interaction, raid: str | None) -> None:
+    """Put the pressed post's item on the list (under `raid` when an officer picked one; otherwise
+    its source is Wowhead's, if it has one) and turn the post into the item's vote."""
+    bot: LootBot = interaction.client  # type: ignore[assignment]
+    item = await _revealed_item(interaction)
+    if item is None:
+        return
+    message, by = interaction.message, interaction.user.display_name
+    if not bot.store.close_revealed(message.id, "imported", by):
+        await interaction.response.send_message("Another officer has answered that one already.", ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    name = render.md(item.name)
+    if bot.store.item_exists(item.item_id):  # put on the list another way since it was shown
+        await _drop_post(interaction)
+        await interaction.followup.send(f"**{name}** is on the list already.", ephemeral=True)
+        return
+    bot.store.import_items([(item.item_id, item.name, raid, item.quality)], importer.REVEALED, by=by)
+    # This post becomes the item's officers' post: the poster edits it into the vote.
+    bot.store.save_post(Post("officer", str(item.item_id), message.channel.id, message.id, None, ""))
+    await bot.sync_item(item.item_id)
+    bot.notify()
+    where = bot.store.item_state(item.item_id).source_text
+    await interaction.followup.send(
+        f"**{name}** is on the list{f' under {render.md(where)}' if where else ''}: this post is now its vote, "
+        f"and it's in {bot.channel_mention(bot.config.ch_items)}.", ephemeral=True)
+
+
+class RevealedRaid(discord.ui.DynamicItem[discord.ui.Select], template=r"nlc:revealed:raid"):
+    """The raid menu under a post of an epic other players' games have seen, when Wowhead doesn't
+    say where it drops: picking a raid (or "Raid not known") puts the item on the list under it."""
+
+    def __init__(self, placeholder: str = "Import", options: tuple[tuple[str, str], ...] = (("Raid not known", "?"),)):
+        super().__init__(discord.ui.Select(
+            custom_id="nlc:revealed:raid", placeholder=placeholder[:150], min_values=1, max_values=1,
+            options=[discord.SelectOption(label=label[:100], value=value[:100]) for label, value in options[:25]]))
+
+    @classmethod
+    async def from_custom_id(cls, interaction: discord.Interaction, item: discord.ui.Select, match: re.Match[str], /):
+        return cls()
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return await _officers_only(interaction)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        bot: LootBot = interaction.client  # type: ignore[assignment]
+        picked = ((interaction.data or {}).get("values") or [""])[0]
+        if picked != render.RAID_UNKNOWN and picked not in bot.raid_choices():
+            await interaction.response.send_message("I don't know that raid any more. Pick again.", ephemeral=True)
+            return
+        await _import_revealed(interaction, None if picked == render.RAID_UNKNOWN else picked)
+
+
+class RevealedButton(discord.ui.DynamicItem[discord.ui.Button], template=r"nlc:revealed:(?P<action>import|skip)"):
+    """Under a post of an epic other players' games have seen: Import (shown when Wowhead says where
+    it drops) puts it on the list; Not this one leaves it off, and the post goes."""
+
+    def __init__(self, action: str = "skip", label: str | None = None, style: str = "secondary"):
+        super().__init__(discord.ui.Button(label=label or ("Import" if action == "import" else "Not this one"),
+                                           style=STYLES[style], custom_id=f"nlc:revealed:{action}"))
         self.action = action
 
     @classmethod
@@ -144,25 +217,22 @@ class RevealedButton(discord.ui.DynamicItem[discord.ui.Button], template=r"nlc:r
 
     async def callback(self, interaction: discord.Interaction) -> None:
         bot: LootBot = interaction.client  # type: ignore[assignment]
-        message_id = interaction.message.id if interaction.message else 0
-        items = bot.store.revealed_on(message_id)
-        outcome = "imported" if self.action == "import" else "skipped"
-        by = interaction.user.display_name
-        if not items or not bot.store.close_revealed(message_id, outcome, by):
-            await interaction.response.send_message(
-                "Another officer has answered that one already." if items else "I no longer know what that post listed.",
-                ephemeral=True)
+        if self.action == "import":
+            await _import_revealed(interaction, None)
             return
-        added = 0
-        if outcome == "imported":
-            added, _ = bot.store.import_items([(i.item_id, i.name, None, i.quality) for i in items],
-                                              importer.REVEALED, by=by)
-            bot.notify()
-        card = render.revealed_card(items, bot.channel_mention(bot.config.ch_items), outcome, by, added)
-        await interaction.response.edit_message(view=card_layout(card))
+        item = await _revealed_item(interaction)
+        if item is None:
+            return
+        if not bot.store.close_revealed(interaction.message.id, "skipped", interaction.user.display_name):
+            await interaction.response.send_message("Another officer has answered that one already.", ephemeral=True)
+            return
+        await interaction.response.send_message(
+            f"**{render.md(item.name)}** stays off the list. `/loot import text:{item.item_id}` adds it after all.",
+            ephemeral=True)
+        await _drop_post(interaction)
 
 
-DYNAMIC_ITEMS = (VoteButton, PriorityButton, SuggestButton, RevealedButton)
+DYNAMIC_ITEMS = (VoteButton, PriorityButton, SuggestButton, RevealedButton, RevealedRaid)
 
 
 def card_button(b: render.Button, item_id: int) -> discord.ui.Item:
@@ -203,6 +273,8 @@ def card_layout(card: render.Card, item_id: int | None = None) -> discord.ui.Lay
             box.add_item(discord.ui.Separator(visible=False))
         box.add_item(discord.ui.TextDisplay(footer))
     view.add_item(box)
+    if card.menu and item_id is not None:
+        view.add_item(discord.ui.ActionRow(RevealedRaid(card.menu.placeholder, card.menu.options)))
     if card.buttons and item_id is not None:
         view.add_item(discord.ui.ActionRow(*(card_button(b, item_id) for b in card.buttons)))
     return view

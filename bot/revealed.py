@@ -3,8 +3,9 @@
 Forever keeps raid loot out of the game files: an item's details only reach a player's game once
 that player has seen the item. ForeverChanges (foreverchanges.pro) gathers what players' games have
 seen and lists the latest items revealed on one page. With REVEALED_WATCH on, the bot reads that one
-page a few times a day and shows the officers the epics it hasn't shown them before, in
-#loot-officers with Import and Not these. Nothing goes on the list until an officer presses Import.
+page a few times a day and shows the officers the epics it hasn't shown them before, each in a
+post of its own in #loot-officers: a menu to pick the raid it's from, which puts it on the list,
+and Not this one. Nothing goes on the list until an officer picks.
 
 The site's terms ask visitors not to overload it with automated requests and not to republish its
 compiled data wholesale: so one page, CHECK_SECONDS apart, and only the ID, name, quality, item
@@ -92,16 +93,3 @@ async def fetch(session: aiohttp.ClientSession, url: str = URL) -> list[Revealed
         log.warning("%s's page has no list of revealed items any more: its layout may have changed", SITE)
     return items
 
-
-def batches(items: list[Revealed], limit: int = 3000) -> list[list[Revealed]]:
-    """The items in as few posts as fit a Discord message: highest item level first."""
-    out: list[list[Revealed]] = []
-    size = 0
-    for item in sorted(items, key=lambda i: (-(i.item_level or 0), i.item_id)):
-        cost = len(item.name) + len(item.slot or "") + 24  # escapes, brackets, a heading now and then
-        if not out or size + cost > limit:
-            out.append([])
-            size = 0
-        out[-1].append(item)
-        size += cost
-    return out

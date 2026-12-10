@@ -5,10 +5,17 @@ Wowhead's Forever data has Forever's own version of an item, so its quality is u
 reports one. Not every item is in it yet: for those, Classic's database gives the icon and slot only,
 since its pages show Season of Discovery's version of some items. An item not in Forever's data is
 asked about again a day later (Wowhead keeps adding them); one in neither simply goes without.
+
+Where an item drops comes from Wowhead's item feed for Forever (`item=<id>&xml`): the boss and the
+zone its players' games have reported, which for a new raid's loot it learns over the first weeks.
+The zone's name is asked for once (`tooltip/zone/<id>`). An item it has no source for yet is asked
+about again a day later while that still matters (store.item_info_due).
 """
 from __future__ import annotations
 
+import dataclasses
 import html
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -21,6 +28,9 @@ FOREVER, CLASSIC = "forever", "classic"
 TOOLTIP_URL = "https://nether.wowhead.com/{env}/tooltip/item/{id}"
 ICON_URL = "https://wow.zamimg.com/images/wow/icons/large/{icon}.jpg"
 PAGE_URL = "https://www.wowhead.com/{env}/item={id}/{slug}"
+SOURCE_URL = "https://www.wowhead.com/forever/item={id}&xml"
+ZONE_URL = "https://nether.wowhead.com/forever/tooltip/zone/{id}"
+MAX_FEED = 512 * 1024
 RETRY_SECONDS = 86400
 TIMEOUT = aiohttp.ClientTimeout(total=15)
 
@@ -28,6 +38,8 @@ TIMEOUT = aiohttp.ClientTimeout(total=15)
 _SLOT = re.compile(r'<table width="100%"><tr><td>(.*?)</td><th>(.*?)</th>', re.S)
 _TAG = re.compile(r"<[^>]+>")
 _ICON = re.compile(r"^[a-z0-9_]{1,64}$")
+_FEED_JSON = re.compile(r"<json><!\[CDATA\[(.*?)\]\]></json>", re.S)
+_zones: dict[int, str | None] = {}  # zone names asked for so far, while the bot runs
 
 
 @dataclass(frozen=True)
@@ -38,6 +50,13 @@ class ItemInfo:
     quality: int | None = None  # Forever's only
     icon: str | None = None
     slot: str | None = None  # 'Two-Hand · Staff', as /loot add writes it
+    boss: str | None = None  # Forever's only: what drops it, 'Bandalar, Summit Guardian'
+    zone: str | None = None  # and where: 'Hyjal Summit'
+
+
+def source_text(zone: str | None, boss: str | None) -> str | None:
+    """'Hyjal Summit, Bandalar, Summit Guardian': where Wowhead says an item drops."""
+    return ", ".join(p for p in (zone, boss) if p) or None
 
 
 def icon_url(icon: str) -> str:
@@ -77,6 +96,58 @@ async def _fetch_env(session: aiohttp.ClientSession, item_id: int, env: str) -> 
     return parse(data, env) if isinstance(data, dict) and data.get("name") else ItemInfo(found=False)
 
 
+def parse_source(feed: str) -> tuple[str | None, int | None]:
+    """(what drops it, the zone's ID) from Wowhead's item feed; (None, None) when it names no source.
+    Only a creature's name is taken: 'sourcemore' also lists quests, vendors and objects."""
+    m = _FEED_JSON.search(feed)
+    if not m:
+        return None, None
+    try:
+        more = json.loads("{" + m[1] + "}").get("sourcemore")
+    except ValueError:
+        return None, None
+    for s in more if isinstance(more, list) else []:
+        if not isinstance(s, dict):
+            continue
+        boss = _text(str(s["n"]))[:80] if s.get("t") == 1 and isinstance(s.get("n"), str) else ""
+        zone = s.get("z") if isinstance(s.get("z"), int) and not isinstance(s.get("z"), bool) and s["z"] > 0 else None
+        if boss or zone:
+            return boss or None, zone
+    return None, None
+
+
+async def _zone_name(session: aiohttp.ClientSession, zone_id: int) -> str | None:
+    if zone_id not in _zones:
+        async with session.get(ZONE_URL.format(id=zone_id), timeout=TIMEOUT) as r:
+            if r.status not in (200, 404):
+                return None  # not kept: asked again with the next item
+            data = await r.json(content_type=None) if r.status == 200 else {}
+        name = _text(str(data.get("name") or ""))[:60] if isinstance(data, dict) else ""
+        _zones[zone_id] = name or None
+    return _zones[zone_id]
+
+
+async def _fetch_source(session: aiohttp.ClientSession, item_id: int) -> tuple[str | None, str | None]:
+    """(boss, zone name) for a Forever item; (None, None) when Wowhead doesn't say or can't be asked:
+    the item's icon and link don't wait on it."""
+    try:
+        async with session.get(SOURCE_URL.format(id=item_id), timeout=TIMEOUT) as r:
+            if r.status != 200:
+                log.warning("Wowhead's item feed for %s: HTTP %s", item_id, r.status)
+                return None, None
+            raw = b""
+            async for chunk in r.content.iter_chunked(65536):
+                raw += chunk
+                if len(raw) > MAX_FEED:
+                    return None, None
+            feed = raw.decode("utf-8", errors="replace")
+        boss, zone_id = parse_source(feed)
+        return boss, await _zone_name(session, zone_id) if zone_id else None
+    except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
+        log.warning("Wowhead's item feed for %s failed: %s", item_id, exc)
+        return None, None
+
+
 async def fetch(session: aiohttp.ClientSession, item_id: int) -> ItemInfo | None:
     """What Wowhead knows about an item; ItemInfo(found=False) if nothing, None if it couldn't be asked."""
     try:
@@ -86,6 +157,9 @@ async def fetch(session: aiohttp.ClientSession, item_id: int) -> ItemInfo | None
     except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
         log.warning("Wowhead lookup for item %s failed: %s", item_id, exc)
         return None
+    if info is not None and info.found and info.env == FOREVER:
+        boss, zone = await _fetch_source(session, item_id)
+        info = dataclasses.replace(info, boss=boss, zone=zone)
     return info
 
 
