@@ -38,6 +38,15 @@ CREATE TABLE IF NOT EXISTS items (
     dirty         INTEGER NOT NULL DEFAULT 1
 );
 
+-- Items an officer took off the list (/loot remove). The game's copy of one it has never seen
+-- drop doesn't bring it back; /loot add, an import or a drop does.
+CREATE TABLE IF NOT EXISTS removed_items (
+    item_id    INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    removed_at INTEGER NOT NULL,
+    removed_by TEXT
+);
+
 CREATE TABLE IF NOT EXISTS item_sources (
     item_id INTEGER NOT NULL REFERENCES items(id),
     src     TEXT NOT NULL,                       -- e663 boss, n1234 trash, o5678 chest

@@ -316,7 +316,7 @@ def revealed_card(item: revealed.Revealed, state: ItemState, raids: list[str],
     sub = " · ".join(p for p in (QUALITY_NAMES.get(state.quality), level, state.slot, state.source_text) if p)
     seen = f"Seen by other players' games, from [{revealed.SITE}]({revealed.URL})"
     rest = (f"puts it up for the vote here and in {items_channel}, behind a spoiler until it drops for us. "
-            "It can't be taken off the list again.")
+            "`/loot remove` takes it off again.")
     skip = Button("revealed_skip", "Not this one", "secondary")
     if state.source_text:
         return Card(title=state.name, colour=colour(state), kicker="SEEN IN GAME BY OTHER PLAYERS · NOT ON THE LIST",

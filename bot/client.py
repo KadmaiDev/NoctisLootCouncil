@@ -545,6 +545,25 @@ class LootBot(commands.Bot):
                                           render.items_card(state, self.tz), item_id)
             return ok
 
+    async def remove_item(self, item_id: int, by: str | None = None) -> bool:
+        """Take an item off the list (/loot remove): its two posts are deleted, then it's forgotten.
+        False, with nothing forgotten, if a post couldn't be deleted or the item can't be removed."""
+        async with self._locks[f"item:{item_id}"]:
+            if not self.store.item_exists(item_id) or self.store.has_dropped(item_id):
+                return False
+            for post in self.store.item_posts(item_id):
+                channel = self._text_channel(post.channel_id)
+                if channel is None:
+                    continue
+                try:
+                    await channel.get_partial_message(post.message_id).delete()
+                except discord.NotFound:
+                    pass  # deleted by hand already
+                except discord.HTTPException as exc:
+                    log.warning("Could not delete the %s post for %s: %s", post.kind, item_id, exc)
+                    return False
+            return self.store.remove_item(item_id, by)
+
     async def _upsert_card(self, kind: str, key: str, channel_id: int, card: render.Card,
                            item_id: int | None = None) -> bool:
         # No thread per post (they were dropped 2026-10-28 as clutter): officers start one with

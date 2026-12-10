@@ -206,6 +206,26 @@ class LootCog(commands.Cog):
             text = f"Linked {title} ({kills}) to {', '.join(posts)}."
         await reply(interaction, text, ephemeral=True)
 
+    @loot.command(name="remove", description="Take an item that hasn't dropped for us off the list: its posts and votes go")
+    @app_commands.describe(item="The item: start typing its name, or give its ID")
+    @app_commands.autocomplete(item=item_autocomplete)
+    @officer_only()
+    async def remove(self, interaction: discord.Interaction, item: app_commands.Range[str, 1, 100]) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        store = self.bot.store
+        item_id = int(item) if item.strip().isdigit() else next(iter(store.find_items(item, 1)), (None,))[0]
+        state = store.item_state(item_id) if item_id else None
+        if state is None:
+            raise UserError(f"`{item}` isn't on the list.")
+        if store.has_dropped(item_id):
+            raise UserError(f"**{render.md(state.name)}** has dropped for us, so it stays: it's part of the raids' record.")
+        if not await self.bot.remove_item(item_id, interaction.user.display_name):
+            raise UserError(f"I couldn't delete **{render.md(state.name)}**'s posts, so it's still on the list. "
+                            "Try again in a minute (see the bot's log).")
+        await reply(interaction, f"**{render.md(state.name)}** ({item_id}) is off the list: its posts, votes and "
+                                 "priority are gone, and the game forgets its decision at the next login. "
+                                 "`/loot add` puts it back.", ephemeral=True)
+
     @loot.command(name="status", description="What's decided: council items and their priorities")
     @app_commands.describe(item="One item (default: the whole list)")
     @app_commands.autocomplete(item=item_autocomplete)

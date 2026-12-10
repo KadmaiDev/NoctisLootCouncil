@@ -127,7 +127,7 @@ async def test_each_new_epic_gets_a_post_of_its_own_once(tmp_path, channels):
     assert text(first) == ("-# SEEN IN GAME BY OTHER PLAYERS · NOT ON THE LIST\n[image: Dreampiercer]\n"
                            "-# Epic · Item level 65 · Two-Hand\n"
                            "-# Picking its raid puts it up for the vote here and in <#11>, behind a spoiler until it "
-                           "drops for us. It can't be taken off the list again.\n"
+                           "drops for us. `/loot remove` takes it off again.\n"
                            f"-# Seen by other players' games, from [ForeverChanges]({revealed.URL}); "
                            "Wowhead doesn't say where it drops yet.")
     assert "[image: Starbreaker Gauntlets]" in text(second) and uploads(first) == ["title.png"]

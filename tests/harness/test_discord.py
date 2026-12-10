@@ -71,6 +71,25 @@ async def test_three_council_votes_decide_and_the_posts_follow(guild, running):
     assert running.bot.store.decisions()["items"]["18000"]["handling"] == "none"
 
 
+async def test_loot_remove_takes_an_item_off_the_list(guild, running):
+    officer, items = await add_sash(guild)
+    seren = guild.officers[0]
+    await guild.click(seren, officer, "Council")
+    r = await guild.slash(guild.raiders[0], "loot remove", item="18000")
+    assert r.ephemeral and guild.channel("loot-items").find("Sash of the Unseen")  # officers only
+    r = await guild.slash(seren, "loot remove", item="18000")
+    assert r.ephemeral and "**Sash of the Unseen** (18000) is off the list" in r.text
+    assert not guild.channel("loot-officers").find("Sash of the Unseen")
+    assert not guild.channel("loot-items").find("Sash of the Unseen")
+    assert running.bot.store.item_state(18000) is None
+    assert running.bot.store.decisions()["items"] == {"18000": {"handling": "none", "name": "Sash of the Unseen"}}
+    r = await guild.slash(seren, "loot remove", item="18000")
+    assert "isn't on the list" in r.text
+    # Added again, it starts over.
+    officer, items = await add_sash(guild)
+    assert running.bot.store.item_state(18000).tally.total == 0 and officer.button_labels[-1] == "Set priority"
+
+
 async def test_priority_form(guild, running):
     officer, items = await add_sash(guild)
     seren = guild.officers[0]

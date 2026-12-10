@@ -327,8 +327,49 @@ def test_button_custom_ids_round_trip():
         assert any(re.fullmatch(cls.__discord_ui_compiled_template__, cid) for cls in DYNAMIC_ITEMS)
 
 
+async def test_an_item_taken_off_the_list_stays_off(tmp_path, channels):
+    bot = make_bot(tmp_path, channels)
+    store = bot.store
+    store.add_item(873, "Staff of Jordan", by="Kadmai")
+    for officer in (1, 2, 3):
+        store.cast_vote(873, officer, f"Officer {officer}", "council")
+    store.set_priority(873, "Kadmai's staff", "Kadmai")
+    await bot.sync_pending()
+    assert channels[OFFICERS].sends == 1 and channels[ITEMS].sends == 1
+    at = store.decisions()["at"]
+    assert store.decisions()["items"] == {"873": {"handling": "council", "name": "Staff of Jordan",
+                                                  "note": "Kadmai's staff"}}
+    # An officer had deleted the public post by hand: removing copes, and both posts are gone.
+    channels[ITEMS].messages.clear()
+    assert await bot.remove_item(873, "Kadmai")
+    assert channels[OFFICERS].messages == {} and store.item_state(873) is None and store.item_posts(873) == []
+    assert store.find_items("staff") == [] and not await bot.remove_item(873, "Kadmai")
+    # The game is told to forget the decision...
+    assert store.decisions()["items"] == {"873": {"handling": "none", "name": "Staff of Jordan"}}
+    assert store.decisions()["at"] > at
+    # ...and its copy of it, uploaded from then on, doesn't bring the item back.
+    body = sample_body()
+    body["items"]["873"] = {"link": "item:873 [Staff of Jordan]", "first": body["items"]["16805"]["first"],
+                            "seen": 0, "handling": "council", "note": "Kadmai's staff"}
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    await bot.sync_pending()
+    assert store.item_state(873) is None and "Staff of Jordan" not in " ".join(
+        text(m) for ch in (OFFICERS, ITEMS) for m in channels[ch].messages.values())
+    # One that has dropped for us is part of the record: it stays.
+    dropped = 16805
+    assert store.has_dropped(dropped) and not await bot.remove_item(dropped, "Kadmai")
+    assert store.item_state(dropped) is not None
+    # /loot add puts a removed one back, undecided; so does the game once it has seen it drop.
+    store.add_item(873, "Staff of Jordan", by="Seren")
+    assert store.item_state(873).handling is None and "873" not in store.decisions()["items"]
+    assert await bot.remove_item(873, "Seren")
+    body["items"]["873"]["seen"] = 1
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    assert store.item_state(873) is not None and store.has_dropped(873)
+
+
 async def test_cog_loads_with_the_commands(tmp_path, channels):
     bot = make_bot(tmp_path, channels)
     await bot.load_extension("bot.cogs.loot")
     group = bot.tree.get_command("loot")
-    assert sorted(c.name for c in group.commands) == ["add", "import", "priorities", "status", "token", "wcl"]
+    assert sorted(c.name for c in group.commands) == ["add", "import", "priorities", "remove", "status", "token", "wcl"]

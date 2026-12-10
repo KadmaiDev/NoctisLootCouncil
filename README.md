@@ -194,6 +194,7 @@ Everything is in the one SQLite file. A consistent copy while the bot runs: `sql
 | **Set priority** button | officers | A short text such as "Warlock priority", shown in #loot-items, #loot-priorities and in game. Empty clears it. |
 | **Suggest for council** button | everyone | On roll and undecided items in #loot-items. Press again to take it back. |
 | `/loot priorities [raid] [day]` | officers | Posts the council items and priorities to #loot-priorities, then the paragraph about everything else being rolled. `day` is the heading ("Thursday 30 Oct"; default today). |
+| `/loot remove <item>` | officers | Takes an item that hasn't dropped for us off the list: its two posts, its votes, suggestions and priority go, and the game forgets its decision at the next login. The game's own copy of it doesn't bring it back; `/loot add`, an import or the item dropping does. An item that has dropped stays: it's part of the raids' record. |
 | `/loot status [item]` | everyone | Just for you: what's decided, or one item. |
 | `/loot token` | officers | Just for you: a token for the companion app. Running it again replaces the old one. |
 | `/milestones settings [guild] [channel] [levels] [announce]` | officers | Just for you: shows or changes the [level milestones](#level-milestones). |
@@ -211,7 +212,7 @@ Forever keeps raid loot out of the game files: an item's details reach a player'
 
 - **Import** (shown when Wowhead says where the item drops) puts it on the list. When Wowhead doesn't say yet, a menu takes its place: pick the raid it's from (`RAIDS` in `.env`) or "Raid not known". Either way that same post turns into the item's vote, with Council, Roll and Set priority, and the item appears in #loot-items behind a spoiler, marked "seen in game by other players".
 - **Not this one** leaves the item off the list and removes its post, for things that aren't raid loot or that we decide another way: a tier piece bought with a token, say, when the vote belongs on the token. `/loot import` with the item's ID still adds it later. An officer deleting the post by hand does the same.
-- Nothing goes on the list until an officer says so, and an item can't be taken off the list again. Each item is shown once, and one already on the list isn't shown at all.
+- Nothing goes on the list until an officer says so, and `/loot remove` takes one off again. Each item is shown once, and one already on the list isn't shown at all.
 - Only epics and legendaries are shown. A token of lower quality isn't; add it with `/loot add`.
 - A post that's waiting follows what's known: once Wowhead learns where the item drops, the menu gives way to **Import** and the source.
 - It's off unless you turn it on, and it's somebody else's site: its terms ask visitors not to overload it with automated requests and not to republish its data wholesale. The bot takes the ID, name, quality, item level and slot of the items on that page, for the officers' list. If the page's layout changes the bot logs a warning and shows nothing new until its reader (`bot/revealed.py`) is brought up to date.

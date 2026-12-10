@@ -91,7 +91,35 @@ class Store:
                 "INSERT INTO items(id, name, slot, source, quality, added_by, created_at, origin) "
                 "VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
                 (item_id, name, slot or None, source or None, quality, by, self.now(), origin))
+            self.conn.execute("DELETE FROM removed_items WHERE item_id = ?", (item_id,))
+            self._refresh_decisions_at()
             return True
+
+    def has_dropped(self, item_id: int) -> bool:
+        """It has dropped for us (seen in game, a drop or an award): part of the raids' record."""
+        state = self.item_state(item_id)
+        return bool(state and state.dropped)
+
+    def item_posts(self, item_id: int) -> list[Post]:
+        return [p for p in (self.get_post("officer", str(item_id)), self.get_post("items", str(item_id))) if p]
+
+    def remove_item(self, item_id: int, by: str | None = None) -> bool:
+        """/loot remove: an item that hasn't dropped for us is taken off the list, with its votes,
+        suggestions and priority. Its posts are the caller's to delete first (item_posts). The
+        game is told to forget its decision ('none' in the decisions), and a copy the game still
+        uploads doesn't bring it back. False if it isn't on the list or has dropped."""
+        row = self.conn.execute("SELECT name FROM items WHERE id = ?", (item_id,)).fetchone()
+        if row is None or self.has_dropped(item_id):
+            return False
+        with self.conn:
+            for table in ("votes", "suggestions", "item_sources"):
+                self.conn.execute(f"DELETE FROM {table} WHERE item_id = ?", (item_id,))
+            self.conn.execute("DELETE FROM posts WHERE kind IN ('officer', 'items') AND key = ?", (str(item_id),))
+            self.conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
+            self.conn.execute("INSERT OR REPLACE INTO removed_items(item_id, name, removed_at, removed_by) "
+                              "VALUES(?, ?, ?, ?)", (item_id, row["name"], self.now(), by))
+            self._refresh_decisions_at()
+        return True
 
     def import_items(self, found: list[tuple[int, str, str | None, int | None]], origin: str,
                      by: str | None = None) -> tuple[int, int]:
@@ -283,6 +311,9 @@ class Store:
             if note:
                 entry["note"] = note
             out[str(row["id"])] = entry
+        # One taken off the list: the game forgets what was decided about it.
+        for row in self.conn.execute("SELECT item_id, name FROM removed_items ORDER BY item_id"):
+            out.setdefault(str(row["item_id"]), {"handling": "none", "name": row["name"]})
         return out
 
     def _refresh_decisions_at(self) -> None:
@@ -308,6 +339,10 @@ class Store:
         """Merge one uploaded item; returns True if the bot had never seen it."""
         row = self.conn.execute("SELECT * FROM items WHERE id = ?", (it.id,)).fetchone()
         created = row is None
+        if created and self.conn.execute("SELECT 1 FROM removed_items WHERE item_id = ?", (it.id,)).fetchone():
+            if it.seen <= 0:  # an officer took it off the list, and this is the game's copy of the decision
+                return False
+            self.conn.execute("DELETE FROM removed_items WHERE item_id = ?", (it.id,))  # it has dropped since
         if created:
             self.conn.execute(
                 "INSERT INTO items(id, name, link, quality, inst, first_at, last_at, seen, created_at, new_in_raid) "
@@ -360,7 +395,7 @@ class Store:
                 new_items += self._merge_item(it, uploader, up.decisions_at)
             # An award for an item missing from the list still means it dropped for us.
             for aw in up.awards:
-                if aw.id not in listed and not self.item_exists(aw.id):
+                if not self.item_exists(aw.id):  # not listed, or listed as one an officer had removed
                     new_items += self._merge_item(UploadItem(id=aw.id, name=name_from_link(aw.link), link=aw.link,
                                                              seen=1, first=aw.at, last=aw.at), uploader)
                     listed.add(aw.id)
