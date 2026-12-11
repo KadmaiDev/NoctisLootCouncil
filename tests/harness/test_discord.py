@@ -90,6 +90,38 @@ async def test_loot_remove_takes_an_item_off_the_list(guild, running):
     assert running.bot.store.item_state(18000).tally.total == 0 and officer.button_labels[-1] == "Set priority"
 
 
+async def test_loot_otherguild_marks_a_raid_night_as_not_ours(guild, running):
+    store = running.bot.store
+    store.apply_upload(parse_upload(sample_body()), "discord:1", "Kadmai")
+    running.bot.notify()
+    items = await guild.wait_until(lambda: guild.channel("loot-items").find("Felheart Gloves"))
+    await guild.wait_until(lambda: guild.channel("loot-log").find("Molten Core"))
+    assert "||" not in items.text
+    seren = guild.officers[0]
+    choices = await guild.autocomplete(seren, "loot otherguild", "raid", raid="molten")
+    assert [(c["name"], c["value"]) for c in choices] == [("Molten Core · Monday 26 Oct", "409|2026-10-26")]
+    r = await guild.slash(guild.raiders[0], "loot otherguild", raid="409|2026-10-26")
+    assert r.ephemeral and store.has_dropped(16805)  # officers only
+    r = await guild.slash(seren, "loot otherguild", raid="last night")
+    assert r.ephemeral and "Pick the raid night from the list" in r.text
+    r = await guild.slash(seren, "loot otherguild", raid="409|2026-10-26")
+    assert r.ephemeral and "**Molten Core, Monday 26 Oct** was another guild's raid" in r.text
+    assert "(2 drops, 2 items)" in r.text
+    await guild.wait_until(lambda: "||" in items.text, what="the public post to go behind the spoiler")
+    await guild.wait_until(lambda: not guild.channel("loot-log").find("Molten Core"), what="the night's log post to go")
+    assert not store.has_dropped(16805) and store.item_state(16805).origin == "other_raid"
+    choices = await guild.autocomplete(seren, "loot otherguild", "raid", raid="")
+    assert [c["name"] for c in choices] == ["Molten Core · Monday 26 Oct · another guild's"]
+    r = await guild.slash(seren, "loot otherguild", raid="409|2026-10-26", ours=True)
+    assert "counts as our raid again" in r.text
+    # Its drops are back with the game's next upload; until then the night isn't on the list.
+    assert await guild.autocomplete(seren, "loot otherguild", "raid", raid="") == []
+    store.apply_upload(parse_upload(sample_body()), "discord:1", "Kadmai")
+    assert store.has_dropped(16805)
+    r = await guild.slash(seren, "loot otherguild", raid="409|2026-10-26", ours=True)
+    assert "isn't marked as another guild's raid" in r.text
+
+
 async def test_priority_form(guild, running):
     officer, items = await add_sash(guild)
     seren = guild.officers[0]

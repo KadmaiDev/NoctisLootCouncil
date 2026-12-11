@@ -16,7 +16,7 @@ from bot.rules import COUNCIL
 from bot.upload import parse_upload
 from bot.views import DYNAMIC_ITEMS, PriorityButton, RevealedButton, SuggestButton, VoteButton
 
-from .conftest import sample_body
+from .conftest import RAID, sample_body
 
 OFFICERS, ITEMS, PRIORITIES, LOG = 10, 11, 12, 13
 _ids = itertools.count(1000)
@@ -404,8 +404,51 @@ async def test_enchanting_materials_from_loot_chat_stay_off_the_list(tmp_path, c
     assert not await bot.remove_item(16805, "Seren", material=True)  # only materials go once they've dropped
 
 
+async def test_a_raid_with_another_guild_doesnt_count_as_our_drops(tmp_path, channels):
+    bot = make_bot(tmp_path, channels)
+    store = bot.store
+    body = sample_body()
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    await bot.sync_pending()
+    gloves = next(m for m in channels[ITEMS].messages.values() if "Felheart Gloves" in text(m))
+    assert store.has_dropped(16805) and "||" not in text(gloves) and channels[LOG].sends == 1
+    assert store.raid_nights() == [(409, "Molten Core", "2026-10-26", False)]
+    # The officer was there with another guild: nothing that dropped that night is ours.
+    assert store.set_other_raid(409, "2026-10-26", "Kadmai") == (2, 2)
+    await bot.sync_pending()
+    for item_id in (18000, 16805):
+        state = store.item_state(item_id)
+        assert not state.dropped and state.origin == "other_raid" and state.first_award is None
+        assert state.source_text == "Molten Core, Lucifron"  # where it drops is still worth knowing
+    assert "[spoiler image: Felheart Gloves]" in text(gloves) and "||Epic" in text(gloves)
+    assert "NOT DROPPED FOR US YET · SEEN IN ANOTHER GUILD'S RAID" in text(gloves)
+    assert channels[LOG].messages == {} and channels[ITEMS].sends == 3
+    assert store.raid_nights() == [(409, "Molten Core", "2026-10-26", True)]
+    # The game goes on uploading that night: still not ours.
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    await bot.sync_pending()
+    assert not store.has_dropped(16805) and not store.has_dropped(18000) and channels[LOG].messages == {}
+    assert store.conn.execute("SELECT COUNT(*) FROM drops").fetchone()[0] == 0
+    assert store.conn.execute("SELECT COUNT(*) FROM awards").fetchone()[0] == 0
+    # A week later the gloves drop in our own raid: that one counts, and the spoiler goes.
+    week = 7 * 86400
+    body["items"]["16805"].update(seen=2, last=RAID + week, **{"from": {"e663": 2}})
+    body["drops"].append({"id": 16805, "at": RAID + week, "src": "e663", "inst": 409, "n": 1})
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    await bot.sync_pending()
+    state = store.item_state(16805)
+    assert state.dropped and state.drops == 1 and "||" not in text(gloves)
+    assert not store.has_dropped(18000)
+    # It was our raid after all: the next upload brings its drops and awards back.
+    assert store.clear_other_raid(409, "2026-10-26") and not store.clear_other_raid(409, "2026-10-26")
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    await bot.sync_pending()
+    assert store.item_state(16805).drops == 2 and store.has_dropped(18000) and len(channels[LOG].messages) == 1
+
+
 async def test_cog_loads_with_the_commands(tmp_path, channels):
     bot = make_bot(tmp_path, channels)
     await bot.load_extension("bot.cogs.loot")
     group = bot.tree.get_command("loot")
-    assert sorted(c.name for c in group.commands) == ["add", "import", "priorities", "remove", "status", "token", "wcl"]
+    assert sorted(c.name for c in group.commands) == ["add", "import", "otherguild", "priorities", "remove", "status",
+                                                    "token", "wcl"]

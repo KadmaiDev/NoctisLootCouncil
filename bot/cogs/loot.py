@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
+import re
 
 import discord
 from discord import app_commands
@@ -89,6 +90,14 @@ class LootCog(commands.Cog):
     async def raid_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
         text = current.lower()
         return [app_commands.Choice(name=n, value=n) for n in self.bot.store.raid_names() if text in n.lower()][:25]
+
+    async def night_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        text, out = current.lower(), []
+        for inst, name, night, theirs in self.bot.store.raid_nights():
+            label = f"{name} · {rules.day_label(dt.date.fromisoformat(night))}" + (" · another guild's" if theirs else "")
+            if text in label.lower():
+                out.append(app_commands.Choice(name=label[:100], value=f"{inst}|{night}"))
+        return out[:25]
 
     # ---- commands ------------------------------------------------------------
 
@@ -225,6 +234,37 @@ class LootCog(commands.Cog):
         await reply(interaction, f"**{render.md(state.name)}** ({item_id}) is off the list: its posts, votes and "
                                  "priority are gone, and the game forgets its decision at the next login. "
                                  "`/loot add` puts it back.", ephemeral=True)
+
+    @loot.command(name="otherguild", description="A raid night was with another guild: its drops don't count as ours")
+    @app_commands.describe(raid="The raid night: pick it from the list",
+                           ours="True takes that back: it was our raid after all")
+    @app_commands.autocomplete(raid=night_autocomplete)
+    @officer_only()
+    async def otherguild(self, interaction: discord.Interaction, raid: app_commands.Range[str, 1, 100],
+                         ours: bool = False) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        store = self.bot.store
+        m = re.fullmatch(r"(\d{1,9})\|(\d{4}-\d{2}-\d{2})", raid.strip())
+        nights = {(inst, night): (name, theirs) for inst, name, night, theirs in store.raid_nights(500)}
+        key = (int(m[1]), m[2]) if m else None
+        if key not in nights:
+            raise UserError("Pick the raid night from the list that appears as you type: it has the nights "
+                            "with drops.")
+        name, theirs = nights[key]
+        label = f"**{render.md(name)}, {rules.day_label(dt.date.fromisoformat(key[1]))}**"
+        items_channel = self.bot.channel_mention(self.bot.config.ch_items)
+        if ours:
+            if not store.clear_other_raid(*key):
+                raise UserError(f"{label} isn't marked as another guild's raid.")
+            text = f"{label} counts as our raid again: its drops come back with the next upload from the game."
+        else:
+            copies, items = store.set_other_raid(*key, interaction.user.display_name)
+            text = (f"{label} was another guild's raid: what dropped there doesn't count as ours "
+                    f"({copies} drop{'s' if copies != 1 else ''}, {items} item{'s' if items != 1 else ''}), now or "
+                    f"in later uploads. The items stay on the list as seen in another guild's raid, behind the "
+                    f"spoiler in {items_channel} until they drop for us. `ours: True` takes this back.")
+        self.bot.notify()
+        await reply(interaction, text, ephemeral=True)
 
     @loot.command(name="status", description="What's decided: council items and their priorities")
     @app_commands.describe(item="One item (default: the whole list)")

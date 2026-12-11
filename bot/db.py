@@ -47,6 +47,17 @@ CREATE TABLE IF NOT EXISTS removed_items (
     removed_by TEXT
 );
 
+-- Raid nights that weren't ours (/loot otherguild): an officer raided with another guild, and their
+-- game uploaded what dropped there. Those drops and awards don't count; the items are on the list
+-- as seen in another guild's raid.
+CREATE TABLE IF NOT EXISTS other_raids (
+    inst      INTEGER NOT NULL,                  -- the instance's ID, as drops have it
+    night     TEXT NOT NULL,                     -- the raid night (rules.night_of), 2026-12-10
+    marked_at INTEGER NOT NULL,
+    marked_by TEXT,
+    PRIMARY KEY (inst, night)
+);
+
 CREATE TABLE IF NOT EXISTS item_sources (
     item_id INTEGER NOT NULL REFERENCES items(id),
     src     TEXT NOT NULL,                       -- e663 boss, n1234 trash, o5678 chest

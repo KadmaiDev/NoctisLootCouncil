@@ -13,6 +13,7 @@ from typing import Callable
 from zoneinfo import ZoneInfo
 
 from . import forecast, iteminfo, milestones, revealed, roster, rules, warcraftlogs
+from .importer import OTHER_RAID
 from .model import AwardInfo, ItemState, LogGroup, Post, RosterPost, UploadResult
 from .rules import COUNCIL, DISENCHANT, HANDLINGS, Vote
 from .upload import Upload, UploadDrop, UploadItem, UploadUndone, name_from_link
@@ -135,6 +136,91 @@ class Store:
             "SELECT i.id FROM items i JOIN item_info ii ON ii.item_id = i.id AND ii.material = 1 "
             "WHERE i.added_by IS NULL AND i.origin IS NULL AND i.decision IS NULL AND i.game_handling IS NULL "
             "AND NOT EXISTS(SELECT 1 FROM awards a WHERE a.item_id = i.id) ORDER BY i.id")]
+
+    # ---- raids with another guild (/loot otherguild) -------------------------
+
+    def _night(self, at: int) -> str:
+        return rules.night_of(at, self.tz).isoformat()
+
+    def _other_raids(self) -> set[tuple[int, str]]:
+        return {(r["inst"], r["night"]) for r in self.conn.execute("SELECT inst, night FROM other_raids")}
+
+    def raid_nights(self, limit: int = 25) -> list[tuple[int, str, str, bool]]:
+        """(instance ID, its name, night, whether it's marked as another guild's) for the raid nights
+        that have drops and those marked, newest first."""
+        nights = {(r["inst"], self._night(r["at"])): False
+                  for r in self.conn.execute("SELECT DISTINCT inst, at FROM drops WHERE inst IS NOT NULL")}
+        nights.update({key: True for key in self._other_raids()})
+        newest = sorted(nights, key=lambda k: (k[1], k[0]), reverse=True)[:limit]
+        return [(inst, self._instance_name(inst) or f"Instance {inst}", night, nights[(inst, night)])
+                for inst, night in newest]
+
+    def _seen_elsewhere(self, item_id: int) -> None:
+        """An item whose only sightings were in another guild's raid hasn't dropped for us: it's on the
+        list as seen there, behind #loot-items' spoiler. Where it dropped (its sources) is kept."""
+        self.conn.execute(
+            "UPDATE items SET origin = ?, new_in_raid = 0 WHERE id = ? AND seen = 0 "
+            "AND NOT EXISTS(SELECT 1 FROM drops d WHERE d.item_id = items.id) "
+            "AND NOT EXISTS(SELECT 1 FROM awards a WHERE a.item_id = items.id)", (OTHER_RAID, item_id))
+        self._mark_dirty(item_id)
+
+    def set_other_raid(self, inst: int, night: str, by: str | None = None) -> tuple[int, int]:
+        """/loot otherguild: the raid there that night was another guild's. Its drops and awards stop
+        counting as ours, now and in every later upload (the officers' games go on sending them).
+        Returns (copies that no longer count, items they were of or that were only noted there)."""
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO other_raids(inst, night, marked_at, marked_by) "
+                              "VALUES(?, ?, ?, ?)", (inst, night, self.now(), by))
+            theirs: dict[int, int] = {}
+            for r in self.conn.execute("SELECT id, item_id, at, n FROM drops WHERE inst = ?", (inst,)).fetchall():
+                if self._night(r["at"]) == night:
+                    theirs[r["item_id"]] = theirs.get(r["item_id"], 0) + r["n"]
+                    self.conn.execute("DELETE FROM drops WHERE id = ?", (r["id"],))
+            for item_id, n in theirs.items():
+                self.conn.execute("UPDATE items SET seen = MAX(seen - ?, 0) WHERE id = ?", (n, item_id))
+            name = self._instance_name(inst)
+            awarded = [r["item_id"] for r in self.conn.execute(
+                "SELECT item_id FROM awards WHERE inst = ? AND night = ?", (name, night))]
+            if awarded:
+                self.conn.execute("DELETE FROM awards WHERE inst = ? AND night = ?", (name, night))
+                self.conn.execute("UPDATE log_groups SET dirty = dirty + 1 WHERE inst = ? AND night = ?", (name, night))
+            # Those only noted there: seen in loot chat with no kill to count them under.
+            noted = [r["id"] for r in self.conn.execute(
+                "SELECT id, first_at FROM items WHERE inst = ? AND seen = 0 AND first_at IS NOT NULL", (inst,))
+                if self._night(r["first_at"]) == night]
+            for item_id in {*theirs, *awarded, *noted}:
+                self._seen_elsewhere(item_id)
+        return sum(theirs.values()), len({*theirs, *awarded, *noted})
+
+    def clear_other_raid(self, inst: int, night: str) -> bool:
+        """It was our raid after all: its drops count again from the next upload that has them."""
+        with self.conn:
+            return self.conn.execute("DELETE FROM other_raids WHERE inst = ? AND night = ?",
+                                     (inst, night)).rowcount > 0
+
+    def _without_other_raids(self, up: Upload) -> tuple[Upload, set[int]]:
+        """The upload without what dropped in raids marked as another guild's, and the items seen there:
+        an item's count goes down by its drops there, and awards made there are left out."""
+        others = self._other_raids()
+        if not others:
+            return up, set()
+        named = {(self._instance_name(inst), night) for inst, night in others}
+        theirs: dict[int, int] = {}
+        drops = []
+        for d in up.drops:
+            if (d.inst, self._night(d.at)) in others:
+                theirs[d.id] = theirs.get(d.id, 0) + d.n
+            else:
+                drops.append(d)
+        items = []
+        for it in up.items:
+            if it.id in theirs:
+                it = dataclasses.replace(it, seen=max(it.seen - theirs[it.id], 0))
+            elif it.seen == 0 and it.first is not None and (it.inst, self._night(it.first)) in others:
+                theirs[it.id] = 0  # only noted there
+            items.append(it)
+        awards = [aw for aw in up.awards if (aw.inst, self._night(aw.at)) not in named]
+        return dataclasses.replace(up, items=items, drops=drops, awards=awards), set(theirs)
 
     def import_items(self, found: list[tuple[int, str, str | None, int | None]], origin: str,
                      by: str | None = None) -> tuple[int, int]:
@@ -405,6 +491,7 @@ class Store:
                 self.conn.execute("INSERT INTO encounters(id, name, inst) VALUES(?, ?, ?) "
                                   "ON CONFLICT(id) DO UPDATE SET name = excluded.name, inst = COALESCE(excluded.inst, inst)",
                                   (eid, name, inst))
+            up, elsewhere = self._without_other_raids(up)
             # Enchanting materials a game noted from loot chat (someone disenchanted a drop) aren't
             # drops: left out, unless one is on the list (an officer's doing) or was awarded.
             awarded = {aw.id for aw in up.awards}
@@ -440,6 +527,8 @@ class Store:
                     self.conn.execute("INSERT INTO log_groups(inst, night) VALUES(?, ?) "
                                       "ON CONFLICT(inst, night) DO UPDATE SET dirty = dirty + 1", (aw.inst or "", night))
                     self._mark_dirty(item_id)
+            for item_id in elsewhere:
+                self._seen_elsewhere(item_id)
             self.conn.execute("INSERT INTO uploads(at, owner, uploader, new_items, new_awards) VALUES(?, ?, ?, ?, ?)",
                               (self.now(), owner, uploader, new_items, new_awards))
             self._refresh_decisions_at()
