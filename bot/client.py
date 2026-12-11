@@ -187,6 +187,7 @@ class LootBot(commands.Bot):
             await self.look_up_items()
         except Exception:  # noqa: BLE001 - icons are a nicety: post without them
             log.exception("Item lookup failed")
+        await self.drop_materials()
         for item_id, generation in self.store.dirty_items():
             if await self.sync_item(item_id):
                 self.store.clear_item_dirty(item_id, generation)
@@ -336,7 +337,7 @@ class LootBot(commands.Bot):
         asking = self.config.wowhead and time.monotonic() >= self._lookup_paused_until
         # Only our raids' loot is shown (RAIDS). One left out comes back if its raid is added.
         for item in self.store.revealed_set_aside():
-            if revealed.wanted(self.store.revealed_state(item).raid, raids):
+            if revealed.wanted(self.store.revealed_state(item).raid, raids) and not self.store.is_material(item.item_id):
                 self.store.bring_back_revealed(item.item_id)
         # The posts still waiting for an officer follow what's known: where Wowhead says the item
         # drops (it's asked again daily), its stats and icon, the raids on the menu.
@@ -345,7 +346,8 @@ class LootBot(commands.Bot):
             shown = self._text_channel(channel_id)
             if shown is None:
                 continue
-            if not revealed.wanted(state.raid, raids):  # Wowhead has placed it in a raid that isn't ours
+            # Wowhead has placed it in a raid that isn't ours, or calls it an enchanting material.
+            if not revealed.wanted(state.raid, raids) or self.store.is_material(item.item_id):
                 try:
                     await shown.get_partial_message(message_id).delete()
                 except discord.NotFound:
@@ -383,7 +385,7 @@ class LootBot(commands.Bot):
                     self.notify()
                 return
             state = self.store.revealed_state(item)
-            if not revealed.wanted(state.raid, raids):
+            if not revealed.wanted(state.raid, raids) or self.store.is_material(item.item_id):
                 self.store.set_aside_revealed(item.item_id)
                 continue
             posted += 1
@@ -545,11 +547,20 @@ class LootBot(commands.Bot):
                                           render.items_card(state, self.tz), item_id)
             return ok
 
-    async def remove_item(self, item_id: int, by: str | None = None) -> bool:
+    async def drop_materials(self) -> None:
+        """Enchanting materials that got on the list from a game's loot chat (someone disenchanted a
+        drop) are taken off again, before they're posted where Wowhead was asked in time."""
+        for item_id in self.store.materials_listed():
+            state = self.store.item_state(item_id)
+            if await self.remove_item(item_id, "the bot: an enchanting material", material=True):
+                log.info("%s (%s) is an enchanting material: taken off the list", state.name if state else "?", item_id)
+
+    async def remove_item(self, item_id: int, by: str | None = None, *, material: bool = False) -> bool:
         """Take an item off the list (/loot remove): its two posts are deleted, then it's forgotten.
-        False, with nothing forgotten, if a post couldn't be deleted or the item can't be removed."""
+        False, with nothing forgotten, if a post couldn't be deleted or the item can't be removed.
+        `material`: an enchanting material, which goes even if a game took it for a drop."""
         async with self._locks[f"item:{item_id}"]:
-            if not self.store.item_exists(item_id) or self.store.has_dropped(item_id):
+            if not self.store.item_exists(item_id) or (self.store.has_dropped(item_id) and not material):
                 return False
             for post in self.store.item_posts(item_id):
                 channel = self._text_channel(post.channel_id)
@@ -562,7 +573,7 @@ class LootBot(commands.Bot):
                 except discord.HTTPException as exc:
                     log.warning("Could not delete the %s post for %s: %s", post.kind, item_id, exc)
                     return False
-            return self.store.remove_item(item_id, by)
+            return self.store.remove_item(item_id, by, material=material)
 
     async def _upsert_card(self, kind: str, key: str, channel_id: int, card: render.Card,
                            item_id: int | None = None) -> bool:

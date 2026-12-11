@@ -166,6 +166,18 @@ FEED = ("""<?xml version="1.0" encoding="UTF-8"?><wowhead><item id="278209"><nam
 <jsonEquip><![CDATA["dps":31.54]]></jsonEquip></item></wowhead>""")
 
 
+def test_the_feed_says_which_items_are_enchanting_materials():
+    crystal = '<json><![CDATA["classs":7,"id":20725,"name":"Nexus Crystal","quality":4,"slot":0,"subclass":12]]></json>'
+    assert iteminfo.parse_material(crystal) is True
+    assert iteminfo.parse_material(FEED) is False  # a weapon
+    formula = '<json><![CDATA["classs":9,"id":18259,"subclass":8]]></json>'  # an enchanting formula is a drop
+    ore = '<json><![CDATA["classs":7,"id":18562,"subclass":7]]></json>'      # so are other professions' materials
+    assert iteminfo.parse_material(formula) is False and iteminfo.parse_material(ore) is False
+    for unknown in ("", "<wowhead><error>Item not found!</error></wowhead>", '<json><![CDATA["id":1]]></json>',
+                    '<json><![CDATA[not json]]></json>', '<json><![CDATA["classs":true,"subclass":12]]></json>'):
+        assert iteminfo.parse_material(unknown) is None
+
+
 def test_the_feed_says_what_drops_an_item_and_in_which_zone():
     assert iteminfo.parse_source(FEED) == ("Bandalar, Summit Guardian", 16597)
     only_zone = '<json><![CDATA["id":268967,"source":[2],"sourcemore":[{"z":616}]]]></json>'
@@ -223,14 +235,18 @@ def test_store_asks_again_daily_until_forever_has_it(store, clock):
     clock.t += iteminfo.RETRY_SECONDS
     # The staff is in Forever's database, but not where it drops: asked again while it has no source.
     assert store.items_to_look_up() == [873, 16805, 99999]
+    # (So is one the feed hasn't said the kind of: whether it's an enchanting material.)
     store.save_item_info(873, dataclasses.replace(iteminfo.parse(STAFF, FOREVER), zone="Stratholme"))
+    clock.t += iteminfo.RETRY_SECONDS
+    assert store.items_to_look_up() == [873, 16805, 99999]
+    store.save_item_info(873, dataclasses.replace(iteminfo.parse(STAFF, FOREVER), material=False))
     clock.t += iteminfo.RETRY_SECONDS
     assert store.items_to_look_up() == [16805, 99999]
     # One with a source of ours isn't asked about either, nor one first heard of long ago.
     store.add_item(5, "Typed in", source="Molten Core, Garr")
     store.add_item(6, "No source")
     for item_id in (5, 6):
-        store.save_item_info(item_id, iteminfo.parse(STAFF, FOREVER))
+        store.save_item_info(item_id, dataclasses.replace(iteminfo.parse(STAFF, FOREVER), material=False))
     clock.t += iteminfo.RETRY_SECONDS
     assert store.items_to_look_up() == [6, 16805, 99999]
     clock.t += 60 * 86400

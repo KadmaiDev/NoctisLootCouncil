@@ -3,6 +3,7 @@
 ## Noctis Loot Council 0.1.5
 
 - **Milestones: level-ups are no longer lost when the game doesn't give a realm name.** In such a session the addon started a second record of the guild, where everyone counted as new, so a level reached since the last session was never noted or sent to Discord. It now carries on in the guild's own record, and takes in what a second record noted: the level-ups it hid are noted at the next read of the roster.
+- **Enchanting materials are no longer taken for drops.** When someone disenchanted a drop in a raid, the Nexus Crystal or shard it gave was announced in loot chat and went on the list of raid drops, and from there to Discord. They're left out now, and ones already noted are forgotten at login.
 
 ## Noctis Loot Council 0.1.4
 

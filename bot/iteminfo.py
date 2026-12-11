@@ -10,6 +10,10 @@ Where an item drops comes from Wowhead's item feed for Forever (`item=<id>&xml`)
 zone its players' games have reported, which for a new raid's loot it learns over the first weeks.
 The zone's name is asked for once (`tooltip/zone/<id>`). An item it has no source for yet is asked
 about again a day later while that still matters (store.item_info_due).
+
+The feed also says what kind of thing an item is. Enchanting materials (a Nexus Crystal, a shard)
+are what disenchanting a drop gives, and the game announces them in loot chat like a drop: the bot
+keeps them off the list (store.materials_listed).
 """
 from __future__ import annotations
 
@@ -31,6 +35,7 @@ PAGE_URL = "https://www.wowhead.com/{env}/item={id}/{slug}"
 SOURCE_URL = "https://www.wowhead.com/forever/item={id}&xml"
 ZONE_URL = "https://nether.wowhead.com/forever/tooltip/zone/{id}"
 MAX_FEED = 512 * 1024
+TRADE_GOODS, ENCHANTING = 7, 12  # the feed's "classs" and "subclass" of an enchanting material
 RETRY_SECONDS = 86400
 TIMEOUT = aiohttp.ClientTimeout(total=15)
 
@@ -61,6 +66,7 @@ class ItemInfo:
     stats: str = ""
     boss: str | None = None  # Forever's only: what drops it, 'Bandalar, Summit Guardian'
     zone: str | None = None  # and where: 'Hyjal Summit'
+    material: bool | None = None  # Forever's only: an enchanting material; None when the feed didn't say
 
 
 def source_text(zone: str | None, boss: str | None) -> str | None:
@@ -133,16 +139,32 @@ async def _fetch_env(session: aiohttp.ClientSession, item_id: int, env: str) -> 
     return parse(data, env) if isinstance(data, dict) and data.get("name") else ItemInfo(found=False)
 
 
+def _feed_json(feed: str) -> dict | None:
+    m = _FEED_JSON.search(feed)
+    try:
+        data = json.loads("{" + m[1] + "}") if m else None
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def parse_material(feed: str) -> bool | None:
+    """Whether Wowhead's item feed calls the item an enchanting material (trade goods, enchanting:
+    what disenchanting gives, not a formula); None when it doesn't say what kind of thing it is."""
+    data = _feed_json(feed)
+    kind = data.get("classs") if data else None
+    if not isinstance(kind, int) or isinstance(kind, bool):
+        return None
+    return kind == TRADE_GOODS and data.get("subclass") == ENCHANTING
+
+
 def parse_source(feed: str) -> tuple[str | None, int | None]:
     """(what drops it, the zone's ID) from Wowhead's item feed; (None, None) when it names no source.
     Only a creature's name is taken: 'sourcemore' also lists quests, vendors and objects."""
-    m = _FEED_JSON.search(feed)
-    if not m:
+    data = _feed_json(feed)
+    if data is None:
         return None, None
-    try:
-        more = json.loads("{" + m[1] + "}").get("sourcemore")
-    except ValueError:
-        return None, None
+    more = data.get("sourcemore")
     for s in more if isinstance(more, list) else []:
         if not isinstance(s, dict):
             continue
@@ -164,25 +186,26 @@ async def _zone_name(session: aiohttp.ClientSession, zone_id: int) -> str | None
     return _zones[zone_id]
 
 
-async def _fetch_source(session: aiohttp.ClientSession, item_id: int) -> tuple[str | None, str | None]:
-    """(boss, zone name) for a Forever item; (None, None) when Wowhead doesn't say or can't be asked:
-    the item's icon and link don't wait on it."""
+async def _fetch_source(session: aiohttp.ClientSession,
+                        item_id: int) -> tuple[str | None, str | None, bool | None]:
+    """(boss, zone name, enchanting material) for a Forever item; each None when Wowhead doesn't say
+    or can't be asked: the item's icon and link don't wait on it."""
     try:
         async with session.get(SOURCE_URL.format(id=item_id), timeout=TIMEOUT) as r:
             if r.status != 200:
                 log.warning("Wowhead's item feed for %s: HTTP %s", item_id, r.status)
-                return None, None
+                return None, None, None
             raw = b""
             async for chunk in r.content.iter_chunked(65536):
                 raw += chunk
                 if len(raw) > MAX_FEED:
-                    return None, None
+                    return None, None, None
             feed = raw.decode("utf-8", errors="replace")
         boss, zone_id = parse_source(feed)
-        return boss, await _zone_name(session, zone_id) if zone_id else None
+        return boss, await _zone_name(session, zone_id) if zone_id else None, parse_material(feed)
     except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
         log.warning("Wowhead's item feed for %s failed: %s", item_id, exc)
-        return None, None
+        return None, None, None
 
 
 async def fetch(session: aiohttp.ClientSession, item_id: int) -> ItemInfo | None:
@@ -195,8 +218,8 @@ async def fetch(session: aiohttp.ClientSession, item_id: int) -> ItemInfo | None
         log.warning("Wowhead lookup for item %s failed: %s", item_id, exc)
         return None
     if info is not None and info.found and info.env == FOREVER:
-        boss, zone = await _fetch_source(session, item_id)
-        info = dataclasses.replace(info, boss=boss, zone=zone)
+        boss, zone, material = await _fetch_source(session, item_id)
+        info = dataclasses.replace(info, boss=boss, zone=zone, material=material)
     return info
 
 

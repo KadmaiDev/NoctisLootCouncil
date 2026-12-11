@@ -79,6 +79,36 @@ local function Kind(item, itemID)
     if Plain(sub) and type(sub) == "string" and sub ~= "" then item.sub = sub end
 end
 
+-- Enchanting materials (a Nexus Crystal, a shard) are what disenchanting a drop gives, and loot
+-- chat announces them like a drop: they're never recorded.
+local TRADE_GOODS = Enum and Enum.ItemClass and Enum.ItemClass.Tradegoods or 7
+local ENCHANTING = 12 -- the subclass, among trade goods
+local function Material(itemID)
+    if not (C_Item and C_Item.GetItemInfoInstant) then return false end
+    local _, _, _, _, _, class, sub = C_Item.GetItemInfoInstant(itemID)
+    return Plain(class) and Plain(sub) and class == TRADE_GOODS and sub == ENCHANTING
+end
+
+-- Those noted before they were left out are forgotten, unless someone decided how to hand them out.
+ns.On("PLAYER_LOGIN", function()
+    local db = ns.db
+    if not db then return end
+    local gone
+    for itemID, item in pairs(db.items) do
+        if not item.handling and Material(itemID) then
+            db.items[itemID] = nil
+            gone = gone or {}
+            gone[itemID] = true
+        end
+    end
+    if not gone then return end
+    local kept = {}
+    for _, drop in ipairs(db.drops) do
+        if not gone[drop.id] then kept[#kept + 1] = drop end
+    end
+    db.drops = kept
+end)
+
 -- Adds a sighting to the list. kind is "window" (n = copies in the window at once), "chat",
 -- "roll" or "encounter" (one copy each). Returns the item and whether it was new.
 local function Record(itemID, link, q, inst, src, killKey, kind, n)
@@ -220,7 +250,7 @@ local function ReadLootWindow()
             local itemID = ns.ItemID(link)
             local _, _, _, _, quality = GetLootSlotInfo(slot)
             local q = itemID and Quality(itemID, link, quality)
-            if q and q >= minQ then
+            if q and q >= minQ and not Material(itemID) then
                 local guid = GetLootSourceInfo(slot)
                 if not Plain(guid) or type(guid) ~= "string" then guid = "?" end
                 local list = found[guid] or {}
@@ -276,7 +306,7 @@ local function Sighting(link, kind, knownQuality, encounterID)
     local itemID = ns.ItemID(link)
     if not inst or not itemID then return end
     local q = Quality(itemID, link, knownQuality)
-    if not q or q < ns.MinQuality() then return end
+    if not q or q < ns.MinQuality() or Material(itemID) then return end
     local k = RecentKill()
     local src, killKey
     if encounterID then

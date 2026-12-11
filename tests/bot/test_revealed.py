@@ -236,9 +236,10 @@ async def test_items_wowhead_places_outside_our_raids_are_not_shown(tmp_path, ch
     bot.store._clock = clock
     bot.config = dataclasses.replace(bot.config, raids=("Hyjal Summit", "Onyxia's Lair"))
     deeps = ItemInfo(found=True, env="forever", name="Starbreaker Gauntlets", quality=4, stats="Item Level 75",
-                     boss="The Barrow King", zone="Barrow Deeps")
-    wowhead = FakeWowhead({GRASP.item_id: GRASP_INFO, GAUNTLETS.item_id: deeps,
-                           PIERCER.item_id: ItemInfo(found=True, env="forever", name="Dreampiercer", quality=4)})
+                     boss="The Barrow King", zone="Barrow Deeps", material=False)
+    wowhead = FakeWowhead({GRASP.item_id: dataclasses.replace(GRASP_INFO, material=False), GAUNTLETS.item_id: deeps,
+                           PIERCER.item_id: ItemInfo(found=True, env="forever", name="Dreampiercer", quality=4,
+                                                     material=False)})
     wowhead.install(bot)
     bot.store.note_revealed([GRASP, GAUNTLETS, PIERCER])
     await bot.sync_pending()
@@ -263,6 +264,24 @@ async def test_items_wowhead_places_outside_our_raids_are_not_shown(tmp_path, ch
     assert officers.sends == 4 and len(bot.store.revealed_open()) == 3 and bot.store.revealed_set_aside() == []
     assert all(buttons(m) == ["Import", "Not this one"] for m in officers.messages.values())
     await bot._http.close()
+
+
+async def test_enchanting_materials_other_players_saw_are_not_shown(tmp_path, channels):
+    bot = make_bot(tmp_path, channels)
+    essence = revealed.Revealed(274030, "Malleable Essence of Nature", 4, 60, None)
+    wowhead = FakeWowhead({GRASP.item_id: dataclasses.replace(GRASP_INFO, material=False),
+                           essence.item_id: ItemInfo(found=True, env="forever", name=essence.name, quality=4,
+                                                     material=True)})
+    wowhead.install(bot)
+    bot.store.note_revealed([GRASP, essence])
+    await bot.sync_pending()
+    await bot.sync_pending()
+    officers = channels[OFFICERS]
+    assert officers.sends == 1 and [o[0].item_id for o in bot.store.revealed_open()] == [GRASP.item_id]
+    assert [i.item_id for i in bot.store.revealed_set_aside()] == [essence.item_id]
+    assert "Malleable Essence" not in " ".join(text(m) for m in officers.messages.values())
+    await bot._http.close()
+
 
 
 async def test_a_post_of_several_items_is_replaced_by_one_each(tmp_path, channels):

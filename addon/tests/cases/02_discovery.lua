@@ -157,6 +157,43 @@ test("chat: roll and choice lines don't count, and nothing counts long after a k
     eq(ns.db.items[18870].from, nil)
 end)
 
+test("enchanting materials aren't recorded: a disenchanted drop's crystal is no drop", function()
+    local CRYSTAL = wow.link(20725, "Nexus Crystal", 4)
+    local ns = start()
+    wow.equip[20725] = { "Tradeskill", "Enchanting", "INVTYPE_NON_EQUIP_IGNORE", class = 7, sub = 12 }
+    wow.equip[18870] = { "Armor", "Cloth", "INVTYPE_HAND", class = 4, sub = 1 }
+    wow.equip[18259] = { "Recipe", "Enchanting", "INVTYPE_NON_EQUIP_IGNORE", class = 9, sub = 8 }
+    wow.kill(LUCIFRON, "Lucifron")
+    wow.receives("Tarnia Moonwhisper", BOOTS)
+    wow.receives("Tarnia Moonwhisper", CRYSTAL) -- the boots, disenchanted
+    wow.open({ { CRYSTAL, 4, "Item-4-0-0-0-18870-0000000001" } })
+    wow.close()
+    eq(ns.db.items[20725], nil)
+    eq(#ns.db.drops, 1)
+    eq(ns.db.items[18870].seen, 1)
+    wow.receives("Tarnia Moonwhisper", wow.link(18259, "Formula: Enchant Weapon - Spell Power", 4))
+    eq(ns.db.items[18259].seen, 1, "an enchanting formula is a drop")
+end)
+
+test("enchanting materials noted by an older version are forgotten at login, unless decided on", function()
+    local CRYSTAL = wow.link(20725, "Nexus Crystal", 4)
+    local saved = { items = {
+        [20725] = { link = CRYSTAL, q = 4, first = 1, last = 2, seen = 1, from = { e663 = 1 } },
+        [274030] = { link = wow.link(274030, "Malleable Essence of Nature", 4), q = 4, first = 1, last = 2, seen = 0, handling = "council" },
+        [17109] = { link = CHOKER, q = 4, first = 1, last = 2, seen = 1, from = { e663 = 1 } } },
+        drops = { { id = 20725, at = 2, src = "e663", inst = 409, n = 1 }, { id = 17109, at = 2, src = "e663", inst = 409, n = 1 } } }
+    wow.saved = saved
+    local ns = wow.load(FILES) -- the game knows its items before anyone logs in
+    wow.equip[20725] = { "Tradeskill", "Enchanting", "INVTYPE_NON_EQUIP_IGNORE", class = 7, sub = 12 }
+    wow.equip[274030] = { "Tradeskill", "Enchanting", "INVTYPE_NON_EQUIP_IGNORE", class = 7, sub = 12 }
+    wow.login()
+    eq(ns.db.items[20725], nil)
+    assert(ns.db.items[274030], "an officer chose how to hand it out: kept")
+    assert(ns.db.items[17109])
+    eq(#ns.db.drops, 1)
+    eq(ns.db.drops[1].id, 17109)
+end)
+
 test("chat: the receipt pattern comes from the client's own text, including %1$s forms", function()
     local ns = start()
     local p = ns.ChatPattern("%1$s erhält Beute: %2$s.")

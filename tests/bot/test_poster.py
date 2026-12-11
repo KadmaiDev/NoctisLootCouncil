@@ -368,6 +368,42 @@ async def test_an_item_taken_off_the_list_stays_off(tmp_path, channels):
     assert store.item_state(873) is not None and store.has_dropped(873)
 
 
+async def test_enchanting_materials_from_loot_chat_stay_off_the_list(tmp_path, channels):
+    bot = make_bot(tmp_path, channels)
+    store = bot.store
+    crystal = {"link": "|cnIQ4:|Hitem:20725::::::::60:1485|h[Nexus Crystal]|h|r", "q": 4, "first": 1761600000,
+               "last": 1761600000, "seen": 1, "from": {"e663": 1}, "inst": 409,
+               "slot": "INVTYPE_NON_EQUIP_IGNORE", "sub": "Enchanting"}
+    body = sample_body()
+    body["items"]["20725"] = crystal
+    body["drops"].append({"id": 20725, "at": 1761600000, "src": "e663", "inst": 409, "n": 1})
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    # Someone disenchanted a drop, and the game took the crystal in loot chat for the boss's.
+    assert store.has_dropped(20725)
+    # Wowhead says what it is before it's posted: it's taken off, with its drop, and nothing is posted.
+    store.save_item_info(20725, ItemInfo(found=True, env="forever", name="Nexus Crystal", quality=4, material=True))
+    store.save_item_info(16805, ItemInfo(found=True, env="forever", name="Felheart Gloves", quality=4, material=False))
+    await bot.sync_pending()
+    assert store.item_state(20725) is None and store.item_state(16805) is not None
+    assert store.conn.execute("SELECT COUNT(*) FROM drops WHERE item_id = 20725").fetchone()[0] == 0
+    posted = " ".join(text(m) for ch in (OFFICERS, ITEMS) for m in channels[ch].messages.values())
+    assert "Nexus Crystal" not in posted and "Felheart Gloves" in posted
+    # The game goes on uploading it: it stays off, however often it was "seen".
+    crystal["seen"] = 2
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    await bot.sync_pending()
+    assert store.item_state(20725) is None
+    assert store.conn.execute("SELECT COUNT(*) FROM drops WHERE item_id = 20725").fetchone()[0] == 0
+    # A lookup that couldn't read the feed doesn't forget what it is.
+    store.save_item_info(20725, ItemInfo(found=True, env="forever", name="Nexus Crystal", quality=4))
+    assert store.is_material(20725)
+    # One an officer puts on the list is theirs to keep, and so is one the loot master handed out.
+    store.add_item(20725, "Nexus Crystal", by="Seren")
+    await bot.sync_pending()
+    assert store.item_state(20725) is not None and store.materials_listed() == []
+    assert not await bot.remove_item(16805, "Seren", material=True)  # only materials go once they've dropped
+
+
 async def test_cog_loads_with_the_commands(tmp_path, channels):
     bot = make_bot(tmp_path, channels)
     await bot.load_extension("bot.cogs.loot")

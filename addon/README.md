@@ -12,6 +12,7 @@ Forever hides its raid loot from data miners at launch, so nobody knows the drop
 - **When it drops again**, they're told what was decided last time, with any note ("Priest priority").
 - Drops are seen in the loot window, in "receives loot" chat lines and in group loot roll windows, so raiders without the loot window still fill in the list. A drop seen several ways counts once.
 - The boss is learned from the first corpse or chest opened after a kill, so later kills are recognised from the corpse alone.
+- Enchanting materials (a Nexus Crystal, a shard) are never listed: they're what disenchanting a drop gives, not a drop.
 
 | Command | |
 |---|---|

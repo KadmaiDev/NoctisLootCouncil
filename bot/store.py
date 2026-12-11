@@ -103,16 +103,18 @@ class Store:
     def item_posts(self, item_id: int) -> list[Post]:
         return [p for p in (self.get_post("officer", str(item_id)), self.get_post("items", str(item_id))) if p]
 
-    def remove_item(self, item_id: int, by: str | None = None) -> bool:
+    def remove_item(self, item_id: int, by: str | None = None, *, material: bool = False) -> bool:
         """/loot remove: an item that hasn't dropped for us is taken off the list, with its votes,
         suggestions and priority. Its posts are the caller's to delete first (item_posts). The
         game is told to forget its decision ('none' in the decisions), and a copy the game still
-        uploads doesn't bring it back. False if it isn't on the list or has dropped."""
+        uploads doesn't bring it back. False if it isn't on the list or has dropped.
+        `material`: an enchanting material (materials_listed) goes with the drops the game took
+        it for."""
         row = self.conn.execute("SELECT name FROM items WHERE id = ?", (item_id,)).fetchone()
-        if row is None or self.has_dropped(item_id):
+        if row is None or (self.has_dropped(item_id) and not (material and item_id in self.materials_listed())):
             return False
         with self.conn:
-            for table in ("votes", "suggestions", "item_sources"):
+            for table in ("votes", "suggestions", "item_sources", "drops"):
                 self.conn.execute(f"DELETE FROM {table} WHERE item_id = ?", (item_id,))
             self.conn.execute("DELETE FROM posts WHERE kind IN ('officer', 'items') AND key = ?", (str(item_id),))
             self.conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
@@ -120,6 +122,19 @@ class Store:
                               "VALUES(?, ?, ?, ?)", (item_id, row["name"], self.now(), by))
             self._refresh_decisions_at()
         return True
+
+    def is_material(self, item_id: int) -> bool:
+        """Wowhead calls it an enchanting material: what disenchanting a drop gives, not a drop."""
+        return self.conn.execute("SELECT 1 FROM item_info WHERE item_id = ? AND material = 1",
+                                 (item_id,)).fetchone() is not None
+
+    def materials_listed(self) -> list[int]:
+        """Enchanting materials on the list only because a game saw one in loot chat: nobody added
+        them, decided how they're handed out or was awarded one. They're taken off (LootBot.drop_materials)."""
+        return [r["id"] for r in self.conn.execute(
+            "SELECT i.id FROM items i JOIN item_info ii ON ii.item_id = i.id AND ii.material = 1 "
+            "WHERE i.added_by IS NULL AND i.origin IS NULL AND i.decision IS NULL AND i.game_handling IS NULL "
+            "AND NOT EXISTS(SELECT 1 FROM awards a WHERE a.item_id = i.id) ORDER BY i.id")]
 
     def import_items(self, found: list[tuple[int, str, str | None, int | None]], origin: str,
                      by: str | None = None) -> tuple[int, int]:
@@ -390,6 +405,13 @@ class Store:
                 self.conn.execute("INSERT INTO encounters(id, name, inst) VALUES(?, ?, ?) "
                                   "ON CONFLICT(id) DO UPDATE SET name = excluded.name, inst = COALESCE(excluded.inst, inst)",
                                   (eid, name, inst))
+            # Enchanting materials a game noted from loot chat (someone disenchanted a drop) aren't
+            # drops: left out, unless one is on the list (an officer's doing) or was awarded.
+            awarded = {aw.id for aw in up.awards}
+            materials = {it.id for it in up.items if it.id not in awarded and self.is_material(it.id)
+                         and not self.item_exists(it.id)}
+            up = dataclasses.replace(up, items=[it for it in up.items if it.id not in materials],
+                                     drops=[d for d in up.drops if d.id not in materials])
             listed = {it.id for it in up.items}
             for it in up.items:
                 new_items += self._merge_item(it, uploader, up.decisions_at)
@@ -598,15 +620,17 @@ class Store:
 
     def item_info_due(self, item_id: int) -> bool:
         """Never looked up; or, a day or more ago, not in Wowhead's Forever database, or in it without
-        where the item drops while that still matters: it's on the list with no source of ours, or
+        what kind of thing it is, or without where the item drops while that still matters: it's on the list with no source of ours, or
         waiting for the officers' answer, and has been for under SOURCE_WANTED_SECONDS."""
-        r = self.conn.execute("SELECT env, fetched_at, boss, zone, stats FROM item_info WHERE item_id = ?",
+        r = self.conn.execute("SELECT env, fetched_at, boss, zone, stats, material FROM item_info WHERE item_id = ?",
                               (item_id,)).fetchone()
         if r is None or (r["env"] == iteminfo.FOREVER and r["stats"] is None):  # looked up before stats were kept
             return True
         if self.now() - r["fetched_at"] < iteminfo.RETRY_SECONDS:
             return False
-        if r["env"] != iteminfo.FOREVER:
+        # Not in Forever's database; or what kind of thing it is isn't known (looked up before that
+        # was kept, or the feed didn't answer).
+        if r["env"] != iteminfo.FOREVER or r["material"] is None:
             return True
         if r["boss"] or r["zone"]:
             return False
@@ -619,15 +643,16 @@ class Store:
     def save_item_info(self, item_id: int, info: iteminfo.ItemInfo) -> None:
         with self.conn:
             self.conn.execute(
-                "INSERT INTO item_info(item_id, found, icon, slot, fetched_at, env, name, quality, boss, zone, stats) "
-                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "INSERT INTO item_info(item_id, found, icon, slot, fetched_at, env, name, quality, boss, zone, stats, "
+                "material) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(item_id) DO UPDATE SET found = excluded.found, icon = excluded.icon, "
                 "slot = excluded.slot, fetched_at = excluded.fetched_at, env = excluded.env, "
                 "name = excluded.name, quality = excluded.quality, stats = excluded.stats, "
                 # A source once known stays if the feed can't be asked the next time.
-                "boss = COALESCE(excluded.boss, boss), zone = COALESCE(excluded.zone, zone)",
+                "boss = COALESCE(excluded.boss, boss), zone = COALESCE(excluded.zone, zone), "
+                "material = COALESCE(excluded.material, material)",
                 (item_id, int(info.found), info.icon, info.slot, self.now(), info.env, info.name, info.quality,
-                 info.boss, info.zone, info.stats))
+                 info.boss, info.zone, info.stats, None if info.material is None else int(info.material)))
             self._mark_dirty(item_id)
             self.conn.execute(
                 "UPDATE log_groups SET dirty = dirty + 1 WHERE EXISTS (SELECT 1 FROM awards a WHERE a.item_id = ? "
