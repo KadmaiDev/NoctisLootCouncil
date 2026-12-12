@@ -23,6 +23,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from html.parser import HTMLParser
 
 import aiohttp
 
@@ -50,6 +51,10 @@ _BREAK = re.compile(r"<br\s*/?>|</?(?:table|tr|td|th|div)\b[^>]*>", re.I)
 _COMMENT = re.compile(r"<!--.*?-->", re.S)
 _DROPPED = re.compile(r'<div class="whtt-(?:sellprice|extra)[^"]*">.*?</div>', re.S)
 STATS_MAX = 900
+TIP_LINES, TIP_TEXT = 60, 400  # the most lines of a tooltip kept, and characters of one
+_COLOUR = re.compile(r"^q\d{0,2}$")  # Wowhead's text colours: q0..q8 the qualities (q2 green), q the game's gold
+_COINS = {"moneygold": 0, "moneysilver": 1, "moneycopper": 2}
+_SET_BONUS = re.compile(r"^\((\d+)\) Set ?: ?")
 _FEED_JSON = re.compile(r"<json><!\[CDATA\[(.*?)\]\]></json>", re.S)
 _zones: dict[int, str | None] = {}  # zone names asked for so far, while the bot runs
 
@@ -65,6 +70,8 @@ class ItemInfo:
     # Forever's only: the tooltip's lines ('Item Level 75 · Binds when picked up', '529 Armor', '+24 Strength',
     # 'Equip: ...'), one a line; '' when there are none. Other people's text: escaped where it's shown.
     stats: str = ""
+    # Forever's only: the whole tooltip as the game lays it out (parse_tooltip), as JSON; '' when there is none.
+    tooltip: str = ""
     boss: str | None = None  # Forever's only: what drops it, 'Bandalar, Summit Guardian'
     zone: str | None = None  # and where: 'Hyjal Summit'
     material: bool | None = None  # Forever's only: an enchanting material; None when the feed didn't say
@@ -118,6 +125,108 @@ def parse_stats(tooltip: str) -> str:
     return "\n".join(line[:300] for line in lines if line)[:STATS_MAX]
 
 
+class _Tip(HTMLParser):
+    """Reads Wowhead's tooltip into lines. Text is taken as text: no markup of theirs is kept."""
+    VOID = {"br", "img", "hr", "input", "meta", "link"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.lines: list[dict] = []
+        self.open: list[tuple[str, str | None, bool, int | None, bool]] = []  # tag, colour, indent, coin, skipped
+        self.column = "t"
+        self._start()
+
+    def _start(self) -> None:
+        self.left: list[str] = []
+        self.right: list[str] = []
+        self.line: dict = {}
+
+    def _now(self, index: int):
+        return next((o[index] for o in reversed(self.open) if o[index]), None)
+
+    def flush(self) -> None:
+        left, right = " ".join("".join(self.left).split()), " ".join("".join(self.right).split())
+        line = self.line
+        self._start()
+        if not left and not right and "m" not in line:
+            return
+        bonus = _SET_BONUS.match(left)
+        if bonus:  # "(3) Set : ..." is "(3) Set: ..." in the game, after a gap
+            left = f"({bonus[1]}) Set: {left[bonus.end():]}"
+            if not (self.lines and self.lines[-1]["t"].startswith("(") and ") Set: " in self.lines[-1]["t"]):
+                line["g"] = 1
+        line["t"] = left[:TIP_TEXT]
+        if right:
+            line["r"] = right[:TIP_TEXT]
+        if len(self.lines) < TIP_LINES:
+            self.lines.append(line)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in self.VOID:
+            if tag == "br":
+                self.flush()
+            return
+        given = dict(attrs)
+        classes = (given.get("class") or "").split()
+        if tag in ("table", "tr", "div"):
+            self.flush()
+        if tag in ("td", "th"):
+            self.column = "t" if tag == "td" else "r"
+        if tag == "a" and "item-set=" in (given.get("href") or ""):
+            self.line["g"] = 1  # a set's name stands apart from what's above it
+        self.open.append((tag, next((c for c in classes if _COLOUR.match(c)), None), "indent" in classes,
+                          next((_COINS[c] + 1 for c in classes if c in _COINS), None),
+                          tag in ("script", "style")
+                          or tag == "div" and any(c.startswith("whtt-") and c != "whtt-sellprice" for c in classes)))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.VOID:
+            return
+        for i in range(len(self.open) - 1, -1, -1):
+            if self.open[i][0] == tag:
+                if tag in ("table", "tr", "div"):
+                    self.flush()
+                del self.open[i:]
+                break
+        if tag in ("table", "tr", "div", "th"):
+            self.column = "t"
+
+    def handle_data(self, data: str) -> None:
+        if self._now(4):  # Wowhead's own notes (dropped by, drop chance) and anything that isn't text
+            return
+        coin = self._now(3)
+        if coin:
+            if data.strip().isdigit():
+                self.line.setdefault("m", [0, 0, 0])[coin - 1] = int(data)
+            return
+        (self.left if self.column == "t" else self.right).append(data)
+        if data.strip():
+            if self.column == "t" and "c" not in self.line and self._now(1):
+                self.line["c"] = self._now(1)
+            if self._now(2):
+                self.line["i"] = 1
+
+
+def parse_tooltip(tooltip: str) -> list[dict]:
+    """Wowhead's tooltip as the game's lines, top to bottom. Each is {"t": text} with, where they apply,
+    "r" (the right-hand column: 'Polearm', 'Speed 3.00'), "c" (its colour: 'q4' the name's quality, 'q2'
+    green, 'q' gold, 'q0' grey), "i" (indented: a set's pieces), "g" (a gap above it) and "m"
+    ([gold, silver, copper] after the text). The name comes first. [] when there is nothing to show."""
+    reader = _Tip()
+    try:
+        reader.feed(tooltip)
+        reader.close()
+    except (ValueError, AssertionError):  # nothing Wowhead sends should; a broken one is no tooltip
+        return []
+    reader.flush()
+    return reader.lines
+
+
+def tooltip_json(tooltip: str) -> str:
+    lines = parse_tooltip(tooltip)
+    return json.dumps(lines, separators=(",", ":"), ensure_ascii=False) if lines else ""
+
+
 def parse(data: dict, env: str) -> ItemInfo:
     icon = str(data.get("icon") or "").lower()
     tooltip = str(data.get("tooltip") or "")
@@ -126,7 +235,8 @@ def parse(data: dict, env: str) -> ItemInfo:
     quality = data.get("quality") if env == FOREVER and isinstance(data.get("quality"), int) else None
     return ItemInfo(found=True, env=env, name=str(data.get("name") or "") or None, quality=quality,
                     icon=icon if _ICON.match(icon) else None, slot=slot or None,
-                    stats=parse_stats(tooltip) if env == FOREVER else "")
+                    stats=parse_stats(tooltip) if env == FOREVER else "",
+                    tooltip=tooltip_json(tooltip) if env == FOREVER else "")
 
 
 async def _fetch_env(session: aiohttp.ClientSession, item_id: int, env: str) -> ItemInfo | None:

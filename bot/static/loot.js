@@ -223,8 +223,8 @@
   // ---- one row ----------------------------------------------------------------------
 
   function icon(it) {
-    if (!it.icon) return el("span", "icon");
-    var img = el("img", "icon");
+    if (!it.icon) return el("span", "icon tipped");
+    var img = el("img", "icon tipped");
     img.src = "icon/" + it.icon + ".jpg";
     img.alt = "";
     img.width = 40; img.height = 40;
@@ -242,7 +242,8 @@
 
   function title(it, extra) {
     var box = el("div", "title");
-    box.appendChild(el("div", "name" + (it.quality ? " q" + it.quality : ""), it.name));
+    var name = el("span", "tipped", it.name);
+    box.appendChild(el("div", "name" + (it.quality ? " q" + it.quality : ""))).appendChild(name);
     var sub = [it.kind, extra].filter(Boolean).join(" · ");
     if (sub) box.appendChild(el("div", "sub", sub));
     return box;
@@ -276,18 +277,72 @@
     return seg;
   }
 
+  // The item's tooltip, laid out as the game draws it: the name in its quality's colour, then a line
+  // each, two-column rows (slot and type, damage and speed) pushed to the edges, effects in green.
+  var TIP_COLOURS = { q: 1, q0: 1, q1: 1, q2: 1, q3: 1, q4: 1, q5: 1, q6: 1, q7: 1, q8: 1 };
+  var COINS = ["gold", "silver", "copper"];
+
+  function tooltip(it) {
+    var box = el("div", "tt");
+    it.tip.forEach(function (line, n) {
+      var row = el("div", "tt-line" + (n === 0 ? " tt-name" : "") + (TIP_COLOURS[line.c] ? " tt-" + line.c : "") +
+        (line.i ? " tt-in" : "") + (line.g ? " tt-gap" : "") + (line.r ? " tt-two" : ""));
+      row.appendChild(el("span", null, line.t));
+      if (line.r) row.appendChild(el("span", null, line.r));
+      if (line.m) {
+        line.m.forEach(function (amount, coin) {
+          if (!amount && coin < 2) return;
+          var money = el("span", "tt-coin tt-" + COINS[coin], String(amount));
+          money.setAttribute("aria-label", amount + " " + COINS[coin]);
+          row.appendChild(money);
+        });
+      }
+      box.appendChild(row);
+    });
+    return box;
+  }
+
+  var hover = { box: null, id: null };
+
+  function hideTip() {
+    if (hover.box) hover.box.hidden = true;
+    hover.id = null;
+  }
+
+  function placeTip(e) {
+    var box = hover.box, gap = 14, w = box.offsetWidth, h = box.offsetHeight;
+    var x = e.clientX + gap, y = e.clientY + gap;
+    if (x + w > window.innerWidth - 6) x = Math.max(6, e.clientX - gap - w);
+    if (y + h > window.innerHeight - 6) y = Math.max(6, window.innerHeight - 6 - h);
+    box.style.left = x + "px";
+    box.style.top = y + "px";
+  }
+
+  // Over an item's picture or name the tooltip follows the mouse, as in game. Not on touch screens,
+  // where a tap opens the row and the same tooltip is in it.
+  function overItem(e) {
+    var on = e.target.closest ? e.target.closest(".tipped") : null;
+    if (!on || !window.matchMedia("(hover: hover)").matches) { hideTip(); return; }
+    var card = on.closest(".item"), id = card ? Number(card.dataset.id) : 0, it = id ? find(id) : null;
+    if (!it) { hideTip(); return; }
+    if (!hover.box) {
+      hover.box = el("div", "tt-float");
+      hover.box.setAttribute("aria-hidden", "true");
+      document.body.appendChild(hover.box);
+    }
+    if (hover.id !== id) {
+      hover.box.textContent = "";
+      hover.box.appendChild(tooltip(it));
+      hover.id = id;
+    }
+    hover.box.hidden = false;
+    placeTip(e);
+  }
+
   function stats(it) {
     var box = el("div");
-    box.appendChild(el("h3", null, "Stats"));
-    if (it.stats.length) {
-      var list = el("ul", "stats");
-      it.stats.forEach(function (line) {
-        list.appendChild(el("li", /^(Equip|Use|Chance on hit):|^\(\d+\) Set/.test(line) ? "effect" : null, line));
-      });
-      box.appendChild(list);
-    } else {
-      box.appendChild(el("p", "muted", "Wowhead doesn't have this item's stats yet."));
-    }
+    box.appendChild(tooltip(it));
+    if (it.tip.length < 3) box.appendChild(el("p", "muted gap", "Wowhead doesn't have this item's stats yet."));
     if (it.url) {
       var p = el("p", "gap"), a = el("a", null, "Open on Wowhead");
       a.href = it.url; a.target = "_blank"; a.rel = "noopener noreferrer";
@@ -464,6 +519,7 @@
   }
 
   function drawList() {
+    hideTip();
     var all = source(), matching = all.filter(matches);
     var shown = order(matching.filter(function (i) { return !hides(i); }));
     var hidden = matching.length - shown.length;
@@ -601,6 +657,10 @@
       var b = e.target.closest("[data-act]");
       if (b) act(b.dataset.act, b);
     });
+    $("list").addEventListener("mouseover", overItem);
+    $("list").addEventListener("mousemove", function (e) { if (hover.id !== null) placeTip(e); });
+    $("list").addEventListener("mouseleave", hideTip);
+    window.addEventListener("scroll", hideTip, { passive: true });
     $("list").addEventListener("keydown", function (e) {
       if (e.key === "Enter" && e.target.closest(".prio input")) act("priority", e.target);
     });

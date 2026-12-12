@@ -114,9 +114,25 @@ button { cursor: pointer; }
 
 .detail { border-top: 1px solid var(--line); padding: 10px 12px 12px 62px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 24px; }
 .detail h3 { font: 600 12px "Segoe UI", system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
-.stats { margin: 0; padding: 0 0 0 10px; border-left: 3px solid var(--line-strong); list-style: none; font-size: 14px; }
-.stats li:first-child { color: var(--muted); }
-.stats li.effect { color: var(--good); }
+/* An item's tooltip, as the game draws it: its colours, not the page's. */
+.tt { width: max-content; max-width: min(320px, 100%); padding: 8px 11px 9px; border: 1px solid #8E8E8E; border-radius: 6px;
+      background: rgba(6, 8, 18, 0.96); box-shadow: inset 0 0 0 1px #000, 0 6px 22px rgba(0,0,0,.55);
+      color: #fff; font-size: 13px; line-height: 1.38; overflow-wrap: anywhere; }
+.tt-line.tt-name { font-size: 15px; line-height: 1.3; margin-bottom: 1px; }
+.tt-two { display: flex; justify-content: space-between; gap: 22px; }
+.tt-two > :last-child { text-align: right; }
+.tt-in { padding-left: 12px; }
+.tt-gap { margin-top: 10px; }
+.tt-q { color: #FFD100; } .tt-q0 { color: #9D9D9D; } .tt-q1 { color: #fff; } .tt-q2 { color: #1EFF00; }
+.tt-q3 { color: #0070DD; } .tt-q4 { color: #A335EE; } .tt-q5 { color: #FF8000; } .tt-q6, .tt-q7 { color: #E6CC80; }
+.tt-q8 { color: #00CCFF; }
+.tt-coin { margin-left: 5px; white-space: nowrap; }
+.tt-coin::after { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-left: 3px;
+                  vertical-align: -1px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.45); }
+.tt-gold::after { background: #F2C230; } .tt-silver::after { background: #C4C8CE; } .tt-copper::after { background: #C9773A; }
+.tt-float { position: fixed; left: 0; top: 0; z-index: 20; pointer-events: none; }
+.tt-float .tt { max-width: 320px; }
+.tipped { cursor: default; }
 .detail p { margin: 0 0 6px; font-size: 14px; }
 .detail p.gap { margin-top: 8px; }
 .voters { font-size: 14px; }

@@ -54,6 +54,7 @@ class ItemState:
     wowhead: tuple[str, str] | None = None  # (database, name) when Wowhead has the item: link to it
     origin: str | None = None          # where it was found before it dropped for us: wowhead, other_raid, revealed
     stats: str = ""                    # Wowhead's Forever tooltip as a few lines (iteminfo.parse_stats)
+    tooltip: str = ""                  # and whole, as the game lays it out (iteminfo.parse_tooltip), as JSON
 
     @property
     def dropped(self) -> bool:

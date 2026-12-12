@@ -333,7 +333,7 @@ class Store:
             first_drop_at=min(firsts) if firsts else None, last_drop_at=max(lasts) if lasts else None,
             new_in_raid=bool(row["new_in_raid"]), created_at=row["created_at"], origin=row["origin"],
             first_award=self._award_info(first_award, row["name"]) if first_award else None,
-            stats=(info and info["stats"]) or "",
+            stats=(info and info["stats"]) or "", tooltip=(info and info["tooltip"]) or "",
         )
 
     def _info(self, item_id: int) -> sqlite3.Row | None:
@@ -720,9 +720,10 @@ class Store:
         """Never looked up; or, a day or more ago, not in Wowhead's Forever database, or in it without
         what kind of thing it is, or without where the item drops while that still matters: it's on the list with no source of ours, or
         waiting for the officers' answer, and has been for under SOURCE_WANTED_SECONDS."""
-        r = self.conn.execute("SELECT env, fetched_at, boss, zone, stats, material FROM item_info WHERE item_id = ?",
+        r = self.conn.execute("SELECT env, fetched_at, boss, zone, stats, material, tooltip FROM item_info WHERE item_id = ?",
                               (item_id,)).fetchone()
-        if r is None or (r["env"] == iteminfo.FOREVER and r["stats"] is None):  # looked up before stats were kept
+        # Looked up before its stats, or the whole tooltip, were kept.
+        if r is None or (r["env"] == iteminfo.FOREVER and (r["stats"] is None or r["tooltip"] is None)):
             return True
         if self.now() - r["fetched_at"] < iteminfo.RETRY_SECONDS:
             return False
@@ -742,15 +743,15 @@ class Store:
         with self.conn:
             self.conn.execute(
                 "INSERT INTO item_info(item_id, found, icon, slot, fetched_at, env, name, quality, boss, zone, stats, "
-                "material) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "material, tooltip) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(item_id) DO UPDATE SET found = excluded.found, icon = excluded.icon, "
                 "slot = excluded.slot, fetched_at = excluded.fetched_at, env = excluded.env, "
-                "name = excluded.name, quality = excluded.quality, stats = excluded.stats, "
+                "name = excluded.name, quality = excluded.quality, stats = excluded.stats, tooltip = excluded.tooltip, "
                 # A source once known stays if the feed can't be asked the next time.
                 "boss = COALESCE(excluded.boss, boss), zone = COALESCE(excluded.zone, zone), "
                 "material = COALESCE(excluded.material, material)",
                 (item_id, int(info.found), info.icon, info.slot, self.now(), info.env, info.name, info.quality,
-                 info.boss, info.zone, info.stats, None if info.material is None else int(info.material)))
+                 info.boss, info.zone, info.stats, None if info.material is None else int(info.material), info.tooltip))
             self._mark_dirty(item_id)
             self.conn.execute(
                 "UPDATE log_groups SET dirty = dirty + 1 WHERE EXISTS (SELECT 1 FROM awards a WHERE a.item_id = ? "
@@ -923,7 +924,8 @@ class Store:
             icon=info and info["icon"], emoji=info and info["emoji"], icon_image=bool(info and info["has_image"]),
             wowhead=(info["env"], info["name"] or item.name) if info and info["found"] and info["env"] else None,
             source_text=iteminfo.source_text(info["zone"], info["boss"]) if info else None,
-            raid=info and info["zone"], origin="revealed", stats=(info and info["stats"]) or "")
+            raid=info and info["zone"], origin="revealed", stats=(info and info["stats"]) or "",
+            tooltip=(info and info["tooltip"]) or "")
 
     def revealed_grouped(self) -> list[tuple[int, int]]:
         """(channel, message) of unanswered posts that list several items: the first version's, which

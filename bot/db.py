@@ -96,7 +96,8 @@ CREATE TABLE IF NOT EXISTS item_info (
     boss       TEXT,                             -- Forever's: what drops it and in which zone, shown
     zone       TEXT,                             -- until it drops for us or an officer says otherwise
     stats      TEXT,                             -- Forever's: the tooltip's lines ('' none; NULL: from before they were kept)
-    material   INTEGER                           -- Forever's: 1 an enchanting material, kept off the list (NULL: not known)
+    material   INTEGER,                          -- Forever's: 1 an enchanting material, kept off the list (NULL: not known)
+    tooltip    TEXT                              -- Forever's: the whole tooltip as the game's lines, JSON ('' none; NULL: from before it was kept)
 );
 
 -- The bot's own emoji for each icon, '<:inv_staff_13:123>', for item lines in lists.
@@ -318,7 +319,8 @@ ADDED_COLUMNS = {("suggestions", "user_name"): "TEXT", ("item_info", "env"): "TE
                  ("ms_characters", "born"): "INTEGER",  # 2026-11-23, characters made again
                  ("item_info", "boss"): "TEXT", ("item_info", "zone"): "TEXT",  # 2026-12-10, where Wowhead says it drops
                  ("revealed", "digest"): "TEXT", ("item_info", "stats"): "TEXT",
-                 ("item_info", "material"): "INTEGER"}  # 2026-12-11, enchanting materials stay off the list
+                 ("item_info", "material"): "INTEGER",  # 2026-12-11, enchanting materials stay off the list
+                 ("item_info", "tooltip"): "TEXT"}  # 2026-12-12, the loot page's tooltips
 
 
 def connect(path: pathlib.Path | str) -> sqlite3.Connection:

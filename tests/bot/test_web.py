@@ -104,7 +104,11 @@ async def test_a_raider_sees_the_list_without_the_officers_part(page):
     assert (gloves["slot"], gloves["type"], gloves["kind"]) == ("Hands", "Mail", "Hands · Mail")
     assert gloves["classes"] == ["Hunter", "Paladin", "Shaman", "Warrior"] and gloves["own"] == ["Hunter", "Shaman"]
     assert (gloves["raid"], gloves["boss"]) == ("Hyjal Summit", "Bandalar, Summit Guardian")
-    assert gloves["stats"] == ["Item Level 65 · Binds when picked up", "260 Armor", "+27 Agility"]
+    # No whole tooltip kept for it yet: one is put together from what is.
+    assert gloves["tip"] == [{"t": "Longwatch Handguards", "c": "q4"}, {"t": "Item Level 65", "c": "q"},
+                             {"t": "Binds when picked up"}, {"t": "Hands", "r": "Mail"}, {"t": "260 Armor"},
+                             {"t": "+27 Agility"}]
+    assert rows[EYE]["tip"] == [{"t": "Old Gloomlurker Eye", "c": "q4"}, {"t": "Trinket"}]
     assert gloves["url"] == "https://www.wowhead.com/forever/item=278205/longwatch-handguards"
     assert gloves["icon"] == "inv_gauntlets_26"
     assert gloves["dropped"] is False and gloves["found"] == "seen in game by other players"

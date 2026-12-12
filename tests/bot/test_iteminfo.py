@@ -1,4 +1,5 @@
 import dataclasses
+import json
 
 from bot import iteminfo, render
 from bot.iteminfo import CLASSIC, FOREVER, ItemInfo
@@ -24,7 +25,8 @@ GLOVES = {"name": "Felheart Gloves", "quality": 4, "icon": "inv_gauntlets_19",
 def test_parse_takes_quality_from_forever_only():
     assert iteminfo.parse(STAFF, FOREVER) == ItemInfo(
         found=True, env=FOREVER, name="Staff of Jordan", quality=4, icon="inv_staff_13", slot="Two-Hand · Staff",
-        stats="Item Level 40 · Binds when equipped\n88 - 133 Damage · Speed 3.70")
+        stats="Item Level 40 · Binds when equipped\n88 - 133 Damage · Speed 3.70",
+        tooltip=iteminfo.tooltip_json(STAFF["tooltip"]))
     gloves = iteminfo.parse(GLOVES, CLASSIC)
     assert gloves.quality is None and gloves.stats == ""  # Classic's may be Season of Discovery's
     assert iteminfo.parse({"name": "Ring", "icon": "../evil"}, FOREVER).icon is None
@@ -130,6 +132,61 @@ def test_stats_kept_several_to_a_line_are_forgotten_once(tmp_path):
     assert store.item_state(873).stats.splitlines()[1] == "88 - 133 Damage · Speed 3.70"
     assert store.items_to_look_up() == []
     store.conn.close()
+
+
+SET_PIECE = ('<table><tr><td><b class="q4">Helm of Might</b><span class="q"><br>Item Level <!--ilvl-->66</span><br>'
+             'Binds when picked up<table width="100%"><tr><td>Head</td><th><span class="q1">Plate</span></th></tr>'
+             '</table><span><!--amr-->608 Armor</span><br>Durability 100 / 100<div class="wowhead-tooltip-item-classes">'
+             'Classes: <a href="/classic/class=1/warrior" class="c1">Warrior</a></div></td></tr></table><table><tr><td>'
+             'Requires Level 60<br><span class="q2">Equip: <a href="/x" class="q2">Increased Defense +7.</a></span>'
+             '<br /><br /><span class="q"><a href="/classic/item-set=209/battlegear-of-might" class="q">Battlegear of '
+             'Might</a> (0/8)</span><div class="q0 indent"><span><a href="/a">Belt of Might</a></span><br /><span>'
+             '<a href="/b">Helm of Might</a></span></div><br /><span class="q0"><span>(3) Set : <a href="/c">More '
+             'block.</a></span><br /><span>(5) Set : <a href="/d">More &lt;rage&gt;.</a></span></span><br>'
+             '<div class="whtt-sellprice">Sell Price: <span class="moneygold">2</span> <span class="moneysilver">71'
+             '</span> <span class="moneycopper">70</span></div><script>alert(1)</script></td></tr></table>')
+WEAPON = ('<table><tr><td><b class="q5">Thunderfury</b><span class="q"><br>Item Level 80</span><br>Unique'
+          '<table width="100%"><tr><td>One-Hand</td><th><span class="q1">Sword</span></th></tr></table>'
+          '<table width="100%"><tr>\n    <td><span><!--dmg-->44 - 115 Damage</span></td>\n    <th>Speed <!--spd-->1.90'
+          '</th>\n</tr></table><!--dps-->(41.84 damage per second)<br><span>+5 Agility</span></td></tr></table>')
+
+
+def test_the_whole_tooltip_is_kept_as_the_games_lines():
+    assert iteminfo.parse_tooltip(SEED) == [
+        {"t": "Seed of Eternity", "c": "q4"}, {"t": "Item Level 65", "c": "q"}, {"t": "Binds when picked up"},
+        {"t": "Unique-Equipped"}, {"t": "Trinket"}, {"t": "529 Armor"}, {"t": "+10 Stamina"},
+        {"t": "Durability 120 / 120"}, {"t": "Requires Level 60"},
+        {"t": "Equip: Increased Defense +10.", "c": "q2"},
+        {"t": "Use: Increases healing received by up to 252 for 20 sec. (6 Min Cooldown)", "c": "q2"},
+        {"t": "Sell Price:", "m": [3, 53, 0]}]  # and not Wowhead's own "Dropped by" note
+    # Two-column rows keep their sides: the slot and the type, a weapon's damage and its speed.
+    assert iteminfo.parse_tooltip(WEAPON)[3:] == [
+        {"t": "One-Hand", "r": "Sword"}, {"t": "44 - 115 Damage", "r": "Speed 1.90"},
+        {"t": "(41.84 damage per second)"}, {"t": "+5 Agility"}]
+    # A set: its name after a gap, its pieces indented and grey, its bonuses after another gap.
+    lines = iteminfo.parse_tooltip(SET_PIECE)
+    assert lines[6:] == [
+        {"t": "Classes: Warrior"}, {"t": "Requires Level 60"}, {"t": "Equip: Increased Defense +7.", "c": "q2"},
+        {"t": "Battlegear of Might (0/8)", "c": "q", "g": 1},
+        {"t": "Belt of Might", "c": "q0", "i": 1}, {"t": "Helm of Might", "c": "q0", "i": 1},
+        {"t": "(3) Set: More block.", "c": "q0", "g": 1}, {"t": "(5) Set: More <rage>.", "c": "q0"},
+        {"t": "Sell Price:", "m": [2, 71, 70]}]  # text only: a script's isn't, and no markup is kept
+    assert iteminfo.parse_tooltip("") == [] and iteminfo.tooltip_json("") == ""
+    long = iteminfo.parse_tooltip("<br>".join("x" * 900 for _ in range(200)))
+    assert len(long) == iteminfo.TIP_LINES and all(len(line["t"]) == iteminfo.TIP_TEXT for line in long)
+    info = iteminfo.parse({"name": "Seed of Eternity", "quality": 4, "icon": "x", "tooltip": SEED}, FOREVER)
+    assert json.loads(info.tooltip) == iteminfo.parse_tooltip(SEED)
+    assert iteminfo.parse({"name": "Seed", "icon": "x", "tooltip": SEED}, CLASSIC).tooltip == ""
+
+
+def test_items_looked_up_before_the_tooltip_was_kept_are_asked_about_again(store):
+    store.add_item(873, "Staff of Jordan", source="Stratholme")
+    store.save_item_info(873, iteminfo.parse(STAFF, FOREVER))
+    assert store.items_to_look_up() == [] and json.loads(store.item_state(873).tooltip)[0]["t"] == "Staff of Jordan"
+    store.conn.execute("UPDATE item_info SET tooltip = NULL")  # as a database from before the column has them
+    assert store.items_to_look_up() == [873] and store.item_state(873).tooltip == ""
+    store.save_item_info(873, ItemInfo(found=True, env=FOREVER, name="Staff of Jordan"))  # none: asked once
+    assert store.items_to_look_up() == []
 
 
 def test_items_looked_up_before_stats_were_kept_are_asked_about_again(store):

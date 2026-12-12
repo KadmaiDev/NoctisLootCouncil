@@ -66,6 +66,33 @@ def _place(state: ItemState) -> tuple[str | None, str | None]:
     return None, source  # Wowhead knows the boss and not the raid
 
 
+_EFFECT = re.compile(r"^(?:Equip|Use|Chance on hit):")
+_TIP_KEYS = {"t": str, "r": str, "c": str, "i": int, "g": int, "m": list}
+
+
+def _tip(state: ItemState) -> list[dict]:
+    """The item's tooltip for the page, laid out as the game's (iteminfo.parse_tooltip). For an item whose
+    whole tooltip isn't kept (yet), one put together from what is: name, slot and the stats' lines."""
+    try:
+        kept = json.loads(state.tooltip) if state.tooltip else None
+    except ValueError:
+        kept = None
+    if isinstance(kept, list) and kept and all(isinstance(line, dict) and isinstance(line.get("t"), str) and all(
+            isinstance(v, _TIP_KEYS.get(k, type(None))) for k, v in line.items()) for line in kept):
+        return kept
+    lines: list[dict] = [{"t": state.name, "c": f"q{state.quality}"} if state.quality is not None else {"t": state.name}]
+    kind, *rest = state.stats.split("\n") if state.stats else [""]
+    for part in filter(None, kind.split(" · ")):  # 'Item Level 65 · Binds when picked up'
+        lines.append({"t": part, "c": "q"} if part.startswith("Item Level ") else {"t": part})
+    if state.slot:
+        slot, _, what = state.slot.partition(" · ")
+        lines.append({"t": slot, "r": what} if what else {"t": slot})
+    for line in filter(None, rest):
+        left, _, right = line.partition(" · ")  # a weapon's damage and speed
+        lines.append({"t": line, "c": "q2"} if _EFFECT.match(line) else {"t": left, "r": right} if right else {"t": line})
+    return lines
+
+
 def _described(state: ItemState) -> dict:
     """What an item is: the part of its row that is the same for an item on the list and one only seen."""
     slot, what = wearable.kind(state.slot)
@@ -77,7 +104,7 @@ def _described(state: ItemState) -> dict:
         # Who can equip it, and who it is made for (armour of their own kind); null when it can't be told.
         "classes": list(usable) if usable is not None else None, "own": list(own) if own is not None else None,
         "raid": raid, "boss": boss,
-        "stats": [line for line in state.stats.split("\n") if line],
+        "tip": _tip(state),
         "url": iteminfo.page_url(state.id, state.wowhead[1], state.wowhead[0]) if state.wowhead else None,
         "icon": state.icon if state.icon and state.icon_image else None,
     }
