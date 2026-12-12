@@ -327,4 +327,10 @@ def connect(path: pathlib.Path | str) -> sqlite3.Connection:
         conn.execute("UPDATE item_info SET stats = NULL WHERE stats <> ''")
         conn.execute("INSERT INTO meta(key, value) VALUES('stats_lines', '1')")
         conn.commit()
+    # 2026-12-12: a cloak's tooltip names its slot in a row of one column, which wasn't read: no slot,
+    # and "Back" and the numbers on the kind's line. Items without a slot are asked about once more.
+    if conn.execute("SELECT 1 FROM meta WHERE key = 'slot_rows'").fetchone() is None:
+        conn.execute("UPDATE item_info SET stats = NULL WHERE found = 1 AND slot IS NULL")
+        conn.execute("INSERT INTO meta(key, value) VALUES('slot_rows', '1')")
+        conn.commit()
     return conn

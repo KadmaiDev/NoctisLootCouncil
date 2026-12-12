@@ -40,11 +40,12 @@ RETRY_SECONDS = 86400
 TIMEOUT = aiohttp.ClientTimeout(total=15)
 
 # '<table width="100%"><tr><td>Two-Hand</td><th>...Staff...</th>': the slot and the armour or weapon type.
-_SLOT = re.compile(r'<table width="100%"><tr><td>(.*?)</td><th>(.*?)</th>', re.S)
+# A cloak's row has the slot alone ('<td>Back</td></tr>').
+_SLOT = re.compile(r'<table width="100%"><tr><td>(.*?)</td>(?:<th>(.*?)</th>)?', re.S)
 _TAG = re.compile(r"<[^>]+>")
 _ICON = re.compile(r"^[a-z0-9_]{1,64}$")
 # A two-column row of the tooltip: the slot and type, a weapon's damage and speed.
-_ROW = re.compile(r'<table width="100%">\s*<tr>\s*<td>(.*?)</td>\s*<th>(.*?)</th>\s*</tr>\s*</table>', re.S)
+_ROW = re.compile(r'<table width="100%">\s*<tr>\s*<td>(.*?)</td>\s*(?:<th>(.*?)</th>\s*)?</tr>\s*</table>', re.S)
 _BREAK = re.compile(r"<br\s*/?>|</?(?:table|tr|td|th|div)\b[^>]*>", re.I)
 _COMMENT = re.compile(r"<!--.*?-->", re.S)
 _DROPPED = re.compile(r'<div class="whtt-(?:sellprice|extra)[^"]*">.*?</div>', re.S)
@@ -94,7 +95,7 @@ def _text(fragment: str) -> str:
 def _lines(fragment: str) -> list[str]:
     """A piece of the tooltip as its lines of text. A two-column row ('147 - 222 Damage' | 'Speed 3.00')
     is one line."""
-    fragment = _ROW.sub(lambda m: "\n" + " · ".join(p for p in (_text(m[1]), _text(m[2])) if p) + "\n", fragment)
+    fragment = _ROW.sub(lambda m: "\n" + " · ".join(p for p in (_text(m[1]), _text(m[2] or "")) if p) + "\n", fragment)
     fragment = _BREAK.sub("\n", fragment)
     return [line for line in (" ".join(_text(raw).split()) for raw in fragment.split("\n")) if line]
 
@@ -121,7 +122,7 @@ def parse(data: dict, env: str) -> ItemInfo:
     icon = str(data.get("icon") or "").lower()
     tooltip = str(data.get("tooltip") or "")
     m = _SLOT.search(tooltip)
-    slot = " · ".join(p for p in (_text(m[1]), _text(m[2])) if p) if m else ""
+    slot = " · ".join(p for p in (_text(m[1]), _text(m[2] or "")) if p) if m else ""
     quality = data.get("quality") if env == FOREVER and isinstance(data.get("quality"), int) else None
     return ItemInfo(found=True, env=env, name=str(data.get("name") or "") or None, quality=quality,
                     icon=icon if _ICON.match(icon) else None, slot=slot or None,

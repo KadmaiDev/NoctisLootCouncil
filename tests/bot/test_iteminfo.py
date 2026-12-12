@@ -73,6 +73,44 @@ def test_stats_are_on_the_posts_quoted_or_behind_the_spoiler(store):
     assert render.officer_card(dataclasses.replace(state, stats=""), TZ).stats_text() == ""
 
 
+# A cloak's tooltip (shortened): the slot is a row of one column.
+CLOAK = ('<table><tr><td><!--nstart--><b class="q4">Decayer\'s Drape</b><!--nend--><span class="q"><br>Item Level '
+         '<!--ilvl-->65</span><!--bo--><br>Binds when picked up<table width="100%"><tr><td>Back</td></tr></table>'
+         '<!--rf--><span><!--amr-->50 Armor</span><br><span><!--stat7-->+8 Stamina</span></td></tr></table><table>'
+         '<tr><td>Requires Level <!--rlvl-->60<br><span class="q2">Equip: Improves your chance to hit by 1.0%.</span>'
+         '</td></tr></table>')
+
+
+def test_a_cloaks_slot_is_read_though_it_names_no_type():
+    info = iteminfo.parse({"name": "Decayer's Drape", "quality": 4, "icon": "inv_misc_cape_01", "tooltip": CLOAK},
+                          FOREVER)
+    assert info.slot == "Back"
+    assert info.stats == ("Item Level 65 · Binds when picked up\n50 Armor\n+8 Stamina\n"
+                          "Equip: Improves your chance to hit by 1.0%.")
+
+
+def test_items_read_without_a_slot_are_asked_about_once_more(tmp_path):
+    conn = connect(tmp_path / "old.db")
+    store = Store(conn, TZ, votes_to_decide=3)
+    store.add_item(278270, "Decayer's Drape")
+    store.save_item_info(278270, ItemInfo(found=True, env=FOREVER, name="Decayer's Drape", material=False,
+                                          stats="Item Level 65 · Binds when picked up · Back · 50 Armor"))
+    store.add_item(873, "Staff of Jordan")
+    store.save_item_info(873, ItemInfo(found=True, env=FOREVER, name="Staff of Jordan", slot="Two-Hand · Staff",
+                                       material=False, stats="Item Level 40"))
+    assert store.items_to_look_up() == []
+    conn.execute("DELETE FROM meta WHERE key = 'slot_rows'")  # as the database was on 12 Dec 2026
+    conn.commit()
+    conn.close()
+    store = Store(connect(tmp_path / "old.db"), TZ, votes_to_decide=3)
+    assert store.items_to_look_up() == [278270]  # the one whose slot was read isn't
+    store.save_item_info(278270, iteminfo.parse({"name": "Decayer's Drape", "quality": 4, "tooltip": CLOAK}, FOREVER))
+    store.conn.close()
+    store = Store(connect(tmp_path / "old.db"), TZ, votes_to_decide=3)
+    assert store.item_state(278270).slot == "Back" and store.items_to_look_up() == []
+    store.conn.close()
+
+
 def test_stats_kept_several_to_a_line_are_forgotten_once(tmp_path):
     conn = connect(tmp_path / "old.db")
     store = Store(conn, TZ, votes_to_decide=3)
