@@ -96,6 +96,18 @@ class Store:
             self._refresh_decisions_at()
             return True
 
+    def game_raid(self, item_id: int) -> str | None:
+        """The raid the game saw an item drop in: not an officer's to change."""
+        row = self.conn.execute("SELECT inst FROM items WHERE id = ?", (item_id,)).fetchone()
+        return self._instance_name(row["inst"]) if row else None
+
+    def set_source(self, item_id: int, source: str | None) -> None:
+        """An officer says where an item drops ('Hyjal Summit, Old Gloomlurker'), which is shown in
+        place of what the game or Wowhead say; None goes back to those."""
+        with self.conn:
+            self.conn.execute("UPDATE items SET source = ? WHERE id = ?", (source or None, item_id))
+            self._mark_dirty(item_id)
+
     def has_dropped(self, item_id: int) -> bool:
         """It has dropped for us (seen in game, a drop or an award): part of the raids' record."""
         state = self.item_state(item_id)

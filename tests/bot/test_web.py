@@ -221,6 +221,73 @@ async def test_officers_answer_the_newly_seen(page):
     assert body["seen"] == [] and {i["id"] for i in body["items"]} == {GLOVES, CLOAK, EYE, STAFF, 17078}
 
 
+async def test_an_officer_says_where_an_item_drops(page):
+    def place(item, viewer=OFFICERS[0], **where):
+        return page.post(f"/loot/api/items/{item}/place", json=where, headers=as_(viewer))
+
+    rows = await items(page, OFFICERS[0])
+    assert (rows[GLOVES]["raid"], rows[GLOVES]["boss"], rows[GLOVES]["raid_fixed"]) == (
+        "Hyjal Summit", "Bandalar, Summit Guardian", False)
+    assert "raid_fixed" not in (await items(page, RAIDER))[GLOVES]
+    assert (await place(GLOVES, RAIDER, raid="Hyjal Summit", boss="Kathris")).status == 403
+    # The officer knows better than Wowhead: theirs is shown from then on.
+    r = await place(GLOVES, raid="Hyjal Summit", boss="  Old   Gloomlurker ")
+    row = (await r.json())["item"]
+    assert r.status == 200 and (row["raid"], row["boss"]) == ("Hyjal Summit", "Old Gloomlurker")
+    assert page.changed == [GLOVES] and page.store.item_state(GLOVES).source_text == "Hyjal Summit, Old Gloomlurker"
+    # A raid alone, a boss with a comma in its name, and both empty: back to what Wowhead says.
+    row = (await (await place(GLOVES, raid="Onyxia's Lair", boss="")).json())["item"]
+    assert (row["raid"], row["boss"]) == ("Onyxia's Lair", None)
+    row = (await (await place(GLOVES, raid="Hyjal Summit", boss="Bandalar, Summit Guardian")).json())["item"]
+    assert (row["raid"], row["boss"]) == ("Hyjal Summit", "Bandalar, Summit Guardian")
+    row = (await (await place(GLOVES, raid=None, boss="")).json())["item"]
+    assert (row["raid"], row["boss"]) == ("Hyjal Summit", "Bandalar, Summit Guardian")
+    assert page.store.conn.execute("SELECT source FROM items WHERE id = ?", (GLOVES,)).fetchone()[0] is None
+    # Not just anything.
+    assert (await place(GLOVES, raid="Molten Core", boss="Lucifron")).status == 400
+    r = await place(GLOVES, raid=None, boss="Kathris")
+    assert r.status == 400 and "raid" in (await r.json())["error"]
+    assert (await place(GLOVES, raid="Hyjal Summit", boss=7)).status == 400
+    assert (await place(1, raid="Hyjal Summit", boss="Kathris")).status == 404
+    assert len((await (await place(GLOVES, raid="Hyjal Summit", boss="x" * 500)).json())["item"]["boss"]) == 80
+
+
+async def test_the_raid_the_game_saw_a_drop_in_stays(page):
+    store = page.store
+    store.conn.execute("INSERT INTO instances(id, name) VALUES(2981, 'Hyjal Summit')")
+    store.conn.execute("UPDATE items SET inst = 2981, source = NULL WHERE id = ?", (EYE,))
+    store.conn.commit()
+    assert (await items(page, OFFICERS[0]))[EYE]["raid_fixed"] is True
+    r = await page.post(f"/loot/api/items/{EYE}/place", json={"raid": "Onyxia's Lair", "boss": "Old Gloomlurker"},
+                        headers=as_(OFFICERS[0]))
+    row = (await r.json())["item"]
+    assert r.status == 200 and (row["raid"], row["boss"]) == ("Hyjal Summit", "Old Gloomlurker")
+    r = await page.post(f"/loot/api/items/{EYE}/place", json={"raid": None, "boss": "Kathris"}, headers=as_(OFFICERS[0]))
+    assert (await r.json())["item"]["boss"] == "Kathris"  # the raid is known: the boss alone will do
+
+
+async def test_an_officer_names_the_boss_of_a_newly_seen_item(page):
+    store = page.store
+    store.note_revealed([Revealed(555, "Mystery Band", 4, 65, "Finger")])
+    store.revealed_shown([555], 900, 9100)
+
+    def answer(item, **body):
+        return page.post(f"/loot/api/seen/{item}", json=dict(body, action="import"), headers=as_(OFFICERS[0]))
+
+    # Wowhead knows nothing of the band: a boss needs its raid, and a refused answer leaves it waiting.
+    r = await answer(555, boss="Kathris")
+    assert r.status == 400 and "raid" in (await r.json())["error"]
+    assert (await answer(555, raid="Hyjal Summit", boss=["Kathris"])).status == 400
+    row = (await (await answer(555, raid="Hyjal Summit", boss=" Kathris ")).json())["item"]
+    assert (row["raid"], row["boss"]) == ("Hyjal Summit", "Kathris")
+    # Wowhead names the cloak's boss: that one is kept, whatever is typed.
+    row = (await (await answer(17078, raid="Onyxia's Lair", boss="Somebody Else")).json())["item"]
+    assert (row["raid"], row["boss"]) == ("Onyxia's Lair", "Onyxia")
+    # Wowhead places the staff entirely: nothing of ours is kept, so what it learns later still shows.
+    await answer(STAFF, raid="Onyxia's Lair", boss="Somebody Else")
+    assert store.conn.execute("SELECT source FROM items WHERE id = ?", (STAFF,)).fetchone()[0] is None
+
+
 async def test_not_this_one_leaves_it_off_the_list(page):
     r = await page.post(f"/loot/api/seen/{STAFF}", json={"action": "skip"}, headers=as_(OFFICERS[0]))
     assert r.status == 200 and (await r.json())["item"] is None

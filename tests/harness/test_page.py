@@ -106,6 +106,18 @@ async def test_votes_on_the_page_decide_as_the_buttons_do(guild, paged, browser)
     await guild.wait_until(lambda: post.button_labels == ["Suggest for council · 1"], what="the suggestion's count")
 
 
+async def test_where_an_item_drops_set_on_the_page_reaches_the_posts(guild, paged, browser):
+    officer, items = await add_sash(guild)
+    assert "Molten Core, Lucifron" in officer.text
+    seren = browser()
+    await seren.sign_in(guild.officers[0])
+    assert (await seren.items())["raids"] == ["Barrow Deeps", "Hyjal Summit", "Onyxia's Lair"]
+    r = await seren.post("items/18000/place", raid="Molten Core", boss="Gehennas")  # its own raid may stay
+    assert r.status == 200 and (await r.json())["item"]["boss"] == "Gehennas"
+    await guild.wait_until(lambda: "Molten Core, Gehennas" in officer.text and "Molten Core, Gehennas" in items.text,
+                           what="the new boss on both posts")
+
+
 async def test_an_officer_opens_a_discussion_from_the_page(guild, paged, browser):
     await add_sash(guild)
     channel = guild.channel("loot-officers")

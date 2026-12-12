@@ -352,6 +352,43 @@
     return box;
   }
 
+  function raidMenu(it, current) {
+    var pick = el("select", "raid");
+    pick.setAttribute("aria-label", "Raid for " + it.name);
+    var raids = S.data.raids.slice();
+    if (current && raids.indexOf(current) < 0) raids.push(current);
+    [["", "Raid not known"]].concat(raids.map(function (r) { return [r, r]; })).forEach(function (r) {
+      var o = el("option", null, r[1]);
+      o.value = r[0];
+      pick.appendChild(o);
+    });
+    pick.value = current || "";
+    return pick;
+  }
+
+  function bossBox(it, current) {
+    var box = el("input", "boss");
+    box.type = "text"; box.maxLength = 80; box.value = current || "";
+    box.placeholder = "Boss, if you know it";
+    box.setAttribute("list", "bosses");  // the bosses already on the list, so one is spelt one way
+    box.setAttribute("aria-label", "Boss that drops " + it.name);
+    return box;
+  }
+
+  // Officers: where the item drops, when they know better than Wowhead (or Wowhead doesn't say).
+  function placeForm(it) {
+    var form = el("div", "place");
+    var pick = raidMenu(it, it.raid);
+    if (it.raid_fixed) {
+      pick.disabled = true;
+      pick.title = "The game saw it drop there";
+    }
+    form.appendChild(pick);
+    form.appendChild(bossBox(it, it.boss));
+    form.appendChild(button("Save", "place"));
+    return form;
+  }
+
   function names(list) { return list.length ? list.join(", ") : "nobody yet"; }
 
   function itemDetail(it, officer) {
@@ -383,6 +420,8 @@
       form.appendChild(input);
       form.appendChild(button("Save", "priority"));
       side.appendChild(form);
+      side.appendChild(el("h3", "gap", "Where it drops"));
+      side.appendChild(placeForm(it));
       if (it.thread) {
         var talk = el("p", "gap"), link = el("a", null, "Discussion in the officers' channel");
         link.href = it.thread; link.target = "_blank"; link.rel = "noopener noreferrer";
@@ -450,19 +489,10 @@
     row.appendChild(icon(it));
     row.appendChild(title(it, it.level ? "item level " + it.level : null));
     var state = el("div", "state");
-    if (!it.raid && !it.boss) state.appendChild(el("span", "sub", "Wowhead doesn't say where it drops yet"));
+    if (!it.boss) state.appendChild(bossBox(it, ""));
     row.appendChild(state);
     var act = el("div", "act answer");
-    if (!it.raid) {
-      var pick = el("select");
-      pick.setAttribute("aria-label", "Raid for " + it.name);
-      [["", "Raid not known"]].concat(S.data.raids.map(function (r) { return [r, r]; })).forEach(function (r) {
-        var o = el("option", null, r[1]);
-        o.value = r[0];
-        pick.appendChild(o);
-      });
-      act.appendChild(pick);
-    }
+    if (!it.raid) act.appendChild(raidMenu(it, ""));
     act.appendChild(button("Add to the list", "add"));
     act.appendChild(button("Not this one", "skip"));
     row.appendChild(act);
@@ -489,6 +519,11 @@
 
   function draw() {
     var d = S.data, officer = d.viewer.officer;
+    var known = $("bosses");
+    known.textContent = "";
+    distinct(d.items.concat(d.seen || []), "boss").forEach(function (boss) {
+      known.appendChild(el("option")).value = boss;
+    });
     $("signin").hidden = true;
     $("main").hidden = false;
     $("preview").hidden = !d.preview;
@@ -619,6 +654,13 @@
         toast(r.item.priority ? "Priority set." : "Priority cleared.");
         draw();
       });
+    } else if (what === "place") {
+      var where = { raid: card.querySelector(".place .raid").value || null, boss: card.querySelector(".place .boss").value };
+      send("items/" + id + "/place", where, function (r) {
+        replace(r.item);
+        toast(r.item.boss ? "Drops from " + r.item.boss + "." : "Saved.");
+        draw();
+      });
     } else if (what === "discuss") {
       send("items/" + id + "/discuss", {}, function (r) {
         replace(r.item);
@@ -626,8 +668,9 @@
         draw();
       });
     } else if (what === "add" || what === "skip") {
-      var pick = card.querySelector(".answer select");
-      var body = { action: what === "add" ? "import" : "skip", raid: pick && pick.value ? pick.value : null };
+      var pick = card.querySelector(".answer select"), named = card.querySelector(".state .boss");
+      var body = { action: what === "add" ? "import" : "skip", raid: pick && pick.value ? pick.value : null,
+                   boss: named ? named.value : "" };
       send("seen/" + id, body, function (r) {
         S.data.seen = S.data.seen.filter(function (i) { return i.id !== id; });
         if (r.item) S.data.items.push(r.item);
@@ -663,6 +706,7 @@
     window.addEventListener("scroll", hideTip, { passive: true });
     $("list").addEventListener("keydown", function (e) {
       if (e.key === "Enter" && e.target.closest(".prio input")) act("priority", e.target);
+      if (e.key === "Enter" && e.target.closest(".place .boss")) act("place", e.target);
     });
     $("empty").addEventListener("click", function (e) {
       var b = e.target.closest("[data-act]");

@@ -42,6 +42,7 @@ HEADERS = {
     "Referrer-Policy": "no-referrer",
 }
 PRIORITY_MAX = 100  # as the Discord form's
+BOSS_MAX = 80
 _ICON = re.compile(r"^[a-z0-9_]{1,80}$")
 
 
@@ -150,7 +151,9 @@ class Site:
             t = state.tally
             row.update({"council": t.council, "roll": t.roll, "vote": votes.get(state.id),
                         "suggested_by": list(state.suggested_by), "priority_by": state.priority_by,
-                        "thread": self.thread_of(state.id)})
+                        "thread": self.thread_of(state.id),
+                        # The raid the game saw it drop in stays; the boss an officer can always say.
+                        "raid_fixed": self.store.game_raid(state.id) is not None})
         return row
 
     def listing(self, viewer: Viewer) -> dict:
@@ -247,6 +250,26 @@ class Site:
         self.changed(item_id)
         return self._row(item_id, viewer)
 
+    async def place(self, request: web.Request) -> web.Response:
+        """An officer says where an item drops: its raid (unless the game has seen it drop in one) and
+        its boss. That is shown from then on, whatever Wowhead says; both empty goes back to what the
+        game or Wowhead say."""
+        viewer, item_id, body = await self._change(request, officer=True)
+        state = self.store.item_state(item_id)
+        if state is None:
+            return _gone()
+        raid, boss = body.get("raid") or None, _boss(body.get("boss"))
+        if boss is None or not (raid is None or isinstance(raid, str)):
+            return web.json_response({"ok": False, "error": "raid and boss"}, status=400)
+        raid = self.store.game_raid(item_id) or raid
+        if raid is not None and raid not in self.raids and raid != state.raid:
+            return web.json_response({"ok": False, "error": "That isn't one of our raids."}, status=400)
+        if boss and not raid:
+            return web.json_response({"ok": False, "error": "Pick the raid as well as the boss."}, status=400)
+        self.store.set_source(item_id, ", ".join(p for p in (raid, boss) if p) or None)
+        self.changed(item_id)
+        return self._row(item_id, viewer)
+
     async def discussion(self, request: web.Request) -> web.Response:
         """An officer wants an item talked over: its thread in the officers' channel, made if there is none."""
         viewer, item_id, _ = await self._change(request, officer=True)
@@ -260,22 +283,25 @@ class Site:
         """An officer's answer to a newly seen item: on the list (under a raid, or where Wowhead says
         it drops), or not this one. The first answer stands, here as in Discord."""
         viewer, item_id, body = await self._change(request, officer=True)
-        action, raid = body.get("action"), body.get("raid")
-        if action not in ("import", "skip") or not (raid is None or raid in self.raids):
+        action, raid, boss = body.get("action"), body.get("raid") or None, _boss(body.get("boss"))
+        if action not in ("import", "skip") or not (raid is None or raid in self.raids) or boss is None:
             return web.json_response({"ok": False, "error": "import or skip, and one of our raids"}, status=400)
         waiting = [(found, channel, message) for found, channel, message, _ in self.store.revealed_open()
                    if found.item_id == item_id]
         if not waiting:
             return _gone("Another officer has answered that one already.")
         found, channel, message = waiting[0]
+        known = self.store.revealed_state(found)
+        theirs = _place(known)[1]  # the boss Wowhead names
+        if action == "import" and boss and not (known.raid or raid):
+            return web.json_response({"ok": False, "error": "Pick the raid as well as the boss."}, status=400)
         if not self.store.close_revealed(message, "imported" if action == "import" else "skipped", viewer.name):
             return _gone("Another officer has answered that one already.")
         if action == "import" and not self.store.item_exists(item_id):
-            # Where it drops is Wowhead's to say. The officer's raid counts only while Wowhead names
-            # none, and keeps the boss if Wowhead knows that much.
-            known = self.store.revealed_state(found)
-            _, boss = _place(known)
-            source = None if known.raid or not raid else f"{raid}, {boss}" if boss else raid
+            # Where it drops is Wowhead's to say, unless the officer says more: a raid while Wowhead
+            # names none, a boss while Wowhead names none. What Wowhead does know is kept beside it.
+            said = (raid and not known.raid) or (boss and not theirs)
+            source = ", ".join(p for p in (known.raid or raid, theirs or boss) if p) if said else None
             self.store.import_items([(item_id, found.name, source, found.quality)], importer.REVEALED, by=viewer.name)
             self.changed(item_id)
         self.answered(channel, message)
@@ -290,6 +316,13 @@ class Site:
         kind = "image/png" if image.startswith(b"\x89PNG") else "image/jpeg"
         return web.Response(body=image, content_type=kind,
                             headers={"Cache-Control": "private, max-age=2592000, immutable"})
+
+
+def _boss(given: object) -> str | None:
+    """A boss's name as typed, tidied ('' for none); None if it isn't text."""
+    if given is None:
+        return ""
+    return " ".join(given.split())[:BOSS_MAX] if isinstance(given, str) else None
 
 
 def _gone(message: str = "That item isn't on the list any more.") -> web.Response:
@@ -336,4 +369,5 @@ def add_routes(app: web.Application, site: Site) -> None:
     app.router.add_post("/loot/api/items/{item:\\d+}/vote", site.vote)
     app.router.add_post("/loot/api/items/{item:\\d+}/priority", site.priority)
     app.router.add_post("/loot/api/items/{item:\\d+}/discuss", site.discussion)
+    app.router.add_post("/loot/api/items/{item:\\d+}/place", site.place)
     app.router.add_post("/loot/api/seen/{item:\\d+}", site.answer)
