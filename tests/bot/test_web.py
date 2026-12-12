@@ -7,7 +7,7 @@ from aiohttp import web
 from bot import importer
 from bot.iteminfo import FOREVER, ItemInfo
 from bot.revealed import Revealed
-from bot.web import HEADERS, Site, Viewer, add_routes
+from bot.web import HEADERS, Site, Viewer, _settle_raids, add_routes
 
 RAIDER = Viewer(50, "Bibble")
 OFFICERS = [Viewer(1, "Seren", officer=True), Viewer(2, "Doran", officer=True), Viewer(3, "Kadmai", officer=True)]
@@ -243,6 +243,15 @@ async def test_an_officer_says_where_an_item_drops(page):
     row = (await (await place(GLOVES, raid=None, boss="")).json())["item"]
     assert (row["raid"], row["boss"]) == ("Hyjal Summit", "Bandalar, Summit Guardian")
     assert page.store.conn.execute("SELECT source FROM items WHERE id = ?", (GLOVES,)).fetchone()[0] is None
+    # Trash, however it's typed: kept as the game's uploads word it, and "Trash" on the page.
+    row = (await (await place(CLOAK, raid="Onyxia's Lair", boss=" TRASH ")).json())["item"]
+    assert (row["raid"], row["boss"]) == ("Onyxia's Lair", "Trash")
+    assert page.store.item_state(CLOAK).source_text == "Onyxia's Lair, trash"
+    # Every raid has trash: one raid's doesn't place another's items.
+    rows = [{"boss": "Trash", "raid": "Onyxia's Lair"}, {"boss": "Trash", "raid": None},
+            {"boss": "Kathris", "raid": "Hyjal Summit"}, {"boss": "Kathris", "raid": None}]
+    _settle_raids(rows)
+    assert [r["raid"] for r in rows] == ["Onyxia's Lair", None, "Hyjal Summit", "Hyjal Summit"]
     # Not just anything.
     assert (await place(GLOVES, raid="Molten Core", boss="Lucifron")).status == 400
     r = await place(GLOVES, raid=None, boss="Kathris")
@@ -278,8 +287,8 @@ async def test_an_officer_names_the_boss_of_a_newly_seen_item(page):
     r = await answer(555, boss="Kathris")
     assert r.status == 400 and "raid" in (await r.json())["error"]
     assert (await answer(555, raid="Hyjal Summit", boss=["Kathris"])).status == 400
-    row = (await (await answer(555, raid="Hyjal Summit", boss=" Kathris ")).json())["item"]
-    assert (row["raid"], row["boss"]) == ("Hyjal Summit", "Kathris")
+    row = (await (await answer(555, raid="Hyjal Summit", boss=" trash ")).json())["item"]
+    assert (row["raid"], row["boss"]) == ("Hyjal Summit", "Trash")
     # Wowhead names the cloak's boss: that one is kept, whatever is typed.
     row = (await (await answer(17078, raid="Onyxia's Lair", boss="Somebody Else")).json())["item"]
     assert (row["raid"], row["boss"]) == ("Onyxia's Lair", "Onyxia")

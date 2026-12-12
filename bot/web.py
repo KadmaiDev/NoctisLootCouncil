@@ -43,6 +43,7 @@ HEADERS = {
 }
 PRIORITY_MAX = 100  # as the Discord form's
 BOSS_MAX = 80
+TRASH = "Trash"  # the page's name for what no boss drops; kept as the game's upload words it, 'trash'
 _ICON = re.compile(r"^[a-z0-9_]{1,80}$")
 
 
@@ -61,7 +62,8 @@ def _place(state: ItemState) -> tuple[str | None, str | None]:
     """(raid, boss) from the text the posts show, 'Hyjal Summit, Old Gloomlurker'."""
     source, raid = state.source_text or "", state.raid
     if raid and source.startswith(raid + ", "):
-        return raid, source[len(raid) + 2:]
+        boss = source[len(raid) + 2:]
+        return raid, TRASH if boss.casefold() == TRASH.casefold() else boss
     if raid or not source:
         return raid, None
     return None, source  # Wowhead knows the boss and not the raid
@@ -115,7 +117,7 @@ def _settle_raids(rows: list[dict]) -> None:
     """A boss whose raid one item knows is in that raid for the others too."""
     raid_of = {r["boss"]: r["raid"] for r in rows if r["boss"] and r["raid"]}
     for r in rows:
-        if r["boss"] and not r["raid"]:
+        if r["boss"] and not r["raid"] and r["boss"] != TRASH:  # every raid has trash
             r["raid"] = raid_of.get(r["boss"])
 
 
@@ -319,10 +321,14 @@ class Site:
 
 
 def _boss(given: object) -> str | None:
-    """A boss's name as typed, tidied ('' for none); None if it isn't text."""
+    """A boss's name as typed, tidied ('' for none); None if it isn't text. Trash, however it's
+    typed, is 'trash', as the game's own uploads call it."""
     if given is None:
         return ""
-    return " ".join(given.split())[:BOSS_MAX] if isinstance(given, str) else None
+    if not isinstance(given, str):
+        return None
+    boss = " ".join(given.split())[:BOSS_MAX]
+    return "trash" if boss.casefold() == TRASH.casefold() else boss
 
 
 def _gone(message: str = "That item isn't on the list any more.") -> web.Response:

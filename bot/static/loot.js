@@ -6,6 +6,7 @@
 
   var SLOTS = ["Head", "Neck", "Shoulder", "Back", "Chest", "Wrist", "Hands", "Waist", "Legs", "Feet", "Finger",
     "Trinket", "Main hand", "One-hand", "Two-hand", "Off hand", "Held in off hand", "Ranged", "Relic"];
+  var TRASH = "Trash";  // the boss of an item that drops from trash
   var KEPT = "noctis.loot";  // what this browser remembers: the class, the order, the spoiler switch
   var LEADS = {
     items: "Every item on the guild's list. Suggest the ones you think the loot council should decide; the rest are rolled for.",
@@ -166,8 +167,12 @@
     if (sort === "wanted") return rows.sort(function (a, b) { return (b.suggestions || 0) - (a.suggestions || 0) || byName(a, b); });
     if (sort === "recent") return rows.sort(function (a, b) { return (b.last_at || 0) - (a.last_at || 0) || byName(a, b); });
     return rows.sort(function (a, b) {
-      return place(a.raid, b.raid) || place(a.boss, b.boss) || slotOf(a) - slotOf(b) || byName(a, b);
+      return place(a.raid, b.raid) || trashLast(a, b) || place(a.boss, b.boss) || slotOf(a) - slotOf(b) || byName(a, b);
     });
+  }
+  // Within a raid: its bosses, then what its trash drops, then the items nobody has placed.
+  function trashLast(a, b) {
+    return a.boss && b.boss ? (a.boss === TRASH) - (b.boss === TRASH) : 0;
   }
   function place(a, b) { return a === b ? 0 : a === null ? 1 : b === null ? -1 : a.localeCompare(b); }
   function slotOf(it) { var i = SLOTS.indexOf(it.slot); return i < 0 ? SLOTS.length : i; }
@@ -369,7 +374,7 @@
   function bossBox(it, current) {
     var box = el("input", "boss");
     box.type = "text"; box.maxLength = 80; box.value = current || "";
-    box.placeholder = "Boss, if you know it";
+    box.placeholder = "Boss, or Trash";
     box.setAttribute("list", "bosses");  // the bosses already on the list, so one is spelt one way
     box.setAttribute("aria-label", "Boss that drops " + it.name);
     return box;
@@ -521,9 +526,9 @@
     var d = S.data, officer = d.viewer.officer;
     var known = $("bosses");
     known.textContent = "";
-    distinct(d.items.concat(d.seen || []), "boss").forEach(function (boss) {
-      known.appendChild(el("option")).value = boss;
-    });
+    // Trash first: what drops from no boss. Then the bosses already on the page.
+    [TRASH].concat(distinct(d.items.concat(d.seen || []), "boss").filter(function (b) { return b !== TRASH; }))
+      .forEach(function (boss) { known.appendChild(el("option")).value = boss; });
     $("signin").hidden = true;
     $("main").hidden = false;
     $("preview").hidden = !d.preview;
@@ -658,7 +663,7 @@
       var where = { raid: card.querySelector(".place .raid").value || null, boss: card.querySelector(".place .boss").value };
       send("items/" + id + "/place", where, function (r) {
         replace(r.item);
-        toast(r.item.boss ? "Drops from " + r.item.boss + "." : "Saved.");
+        toast(r.item.boss === TRASH ? "Drops from trash." : r.item.boss ? "Drops from " + r.item.boss + "." : "Saved.");
         draw();
       });
     } else if (what === "discuss") {
