@@ -35,6 +35,7 @@ class ItemState:
     raid: str | None = None
     tally: Tally = field(default_factory=Tally)
     decision: str | None = None        # from the officers' votes
+    decided_at: int | None = None      # when the votes decided it
     game_handling: str | None = None   # from an upload, only used without a Discord decision
     game_note: str | None = None
     game_by: str | None = None

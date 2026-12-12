@@ -33,10 +33,17 @@ class Config:
     web_url: str = ""                  # e.g. https://loot.example.org, as people type it
     client_secret: str = ""            # the Discord application's, for "Sign in with Discord"
     viewer_role_ids: tuple[int, ...] = ()  # who may open the page besides the officers
+    # Discord says something happened and links to the page, instead of a post per item (notices.py).
+    notices: bool = False
 
     @property
     def page_on(self) -> bool:
         return bool(self.web_url and self.client_secret)
+
+    @property
+    def notices_on(self) -> bool:
+        """Only with the page: without it the posts are the list."""
+        return self.notices and self.page_on
 
 
 def _int(name: str, default: int = 0) -> int:
@@ -81,9 +88,13 @@ def load(require_discord: bool = True) -> Config:
         web_url=os.getenv("WEB_URL", "").strip().rstrip("/"),
         client_secret=os.getenv("DISCORD_CLIENT_SECRET", "").strip(),
         viewer_role_ids=_ids("VIEWER_ROLE_IDS"),
+        notices=os.getenv("DISCORD_NOTICES", "0").strip().lower() in ("1", "yes", "on", "true"),
     )
     if cfg.web_url and not cfg.web_url.startswith(("https://", "http://")):
         raise SystemExit("WEB_URL in .env must start with https:// (the address of the loot page).")
+    if cfg.notices and not cfg.page_on:
+        raise SystemExit("DISCORD_NOTICES in .env needs the loot page (WEB_URL and DISCORD_CLIENT_SECRET): "
+                         "without it the posts in Discord are the list.")
     if require_discord:
         missing = [name for name, value in (
             ("DISCORD_TOKEN", cfg.token), ("GUILD_ID", cfg.guild_id), ("OFFICER_ROLE_ID", cfg.officer_role_id),

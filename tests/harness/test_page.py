@@ -2,6 +2,7 @@
 Discord and the game as a button press would."""
 from __future__ import annotations
 
+import asyncio
 from urllib.parse import parse_qs, urlsplit
 
 import aiohttp
@@ -162,3 +163,61 @@ async def test_a_newly_seen_epic_answered_on_the_page_loses_its_post(guild, page
     assert r.status == 200
     await guild.wait_until(lambda: post.deleted, what="the officers' post to go")
     assert (await seren.items())["seen"] == []
+
+
+async def test_with_notices_on_discord_holds_lines_that_link_to_the_page(guild, tmp_path):
+    """DISCORD_NOTICES: the posts per item go, and the channels say where the list is and what waits."""
+    role = guild.fake.add_role("Raider")
+    settings = {"web_url": "http://loot.test", "client_secret": guild.fake.client_secret, "viewer_role_ids": (role,)}
+    officers, items = guild.channel("loot-officers"), guild.channel("loot-items")
+    rb = await start_bot(guild.fake, tmp_path / "bot.db", **settings)
+    try:
+        officer, public = await add_sash(guild)
+        rb.bot.store.note_revealed([Revealed(278000, "Crown of the Summit", 4, 75, "Head")])
+        rb.bot.notify()
+        seen = await guild.wait_until(lambda: officers.find("Crown of the Summit"), what="the newly seen post")
+        for _ in range(200):  # the bot notes the post once Discord has answered
+            if rb.bot.store.revealed_open():
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        await stop_bot(rb)
+
+    rb = await start_bot(guild.fake, tmp_path / "bot.db", notices=True, **settings)
+    seren = Browser(guild, rb.api_url)
+    try:
+        await guild.wait_until(lambda: officer.deleted and public.deleted and seen.deleted, what="the posts to go")
+        await guild.wait_until(lambda: len(officers.posts) == 2 and len(items.posts) == 1, what="the notices")
+        assert items.posts[0].content.startswith("**The loot list is on the loot page:** <http://loot.test/loot/>")
+        assert sorted(p.content for p in officers.posts) == [
+            "**1 epic seen by other players** is waiting to go on the list or be dismissed: <http://loot.test/loot/#seen>",
+            "**1 item** has no decision yet. Vote on the loot page: <http://loot.test/loot/#vote>"]
+        # The page still has the epic for the officers, and answering it there takes its line away.
+        await seren.sign_in(guild.officers[0])
+        assert [s["name"] for s in (await seren.items())["seen"]] == ["Crown of the Summit"]
+        assert (await seren.post("seen/278000", action="skip")).status == 200
+        await guild.wait_until(lambda: [p.content[:10] for p in officers.posts] == ["**1 item**"],
+                               what="the newly seen line to go")
+        assert (await seren.items())["seen"] == []
+        # A new item gets no posts: the command's reply and the vote line point at the page.
+        r = await guild.slash(guild.officers[0], "loot add", item="18001", name="Band of the Tide", slot="Finger")
+        assert "<http://loot.test/loot/#item=18001>" in r.text
+        await guild.wait_until(lambda: [p.content[:11] for p in officers.posts] == ["**2 items**"],
+                               what="the vote line to count the new item")
+        assert len(items.posts) == 1
+        # Decided on the page: said in #loot-items without naming what hasn't dropped for us.
+        for member in guild.officers:
+            b = Browser(guild, rb.api_url)
+            try:
+                await b.sign_in(member)
+                assert (await b.post("items/18000/vote", choice="council")).status == 200
+            finally:
+                await b.http.close()
+        news = await guild.wait_until(lambda: items.find("Decided by the officers"), what="the day's decisions")
+        assert "1 item that hasn't dropped for us yet" in news.content and "Sash" not in news.content
+        await guild.wait_until(lambda: [p.content[:10] for p in officers.posts] == ["**1 item**"],
+                               what="the vote line to count one fewer")
+    finally:
+        await seren.http.close()
+        await stop_bot(rb)
+    assert guild.unknown_routes == [], guild.unknown_routes

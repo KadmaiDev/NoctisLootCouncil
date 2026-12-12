@@ -9,7 +9,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from .. import importer, render, rules
+from .. import importer, notices, render, rules
 from ..checks import officer_only
 from ..client import ImportPlan, LootBot, UserError, reply
 
@@ -19,8 +19,9 @@ MAX_FILE = 2 * 1024 * 1024
 NAMES_SHOWN = 10
 
 
-def import_preview(plan: ImportPlan, items_channel: str) -> str:
-    """'**31 new items**, seen in another guild's raid: Staff of Jordan, ...', then what's left out."""
+def import_preview(plan: ImportPlan, items_channel: str, page: str | None = None) -> str:
+    """'**31 new items**, seen in another guild's raid: Staff of Jordan, ...', then what's left out.
+    `page`: the loot page's link, when the list is there and not in posts (DISCORD_NOTICES)."""
     found = render.ORIGIN_TEXT[plan.origin]
     lines = []
     if plan.new:
@@ -39,7 +40,10 @@ def import_preview(plan: ImportPlan, items_channel: str) -> str:
         lines.append(f"Left out, no name ({why}): {ids}. `/loot add` with `name:` adds one.")
     if plan.unread:
         lines.append(f"{render.plural(plan.unread, 'piece')} of the text weren't items.")
-    if plan.new:
+    if plan.new and page:
+        lines.append(f"New items go on the loot page for the officers to decide ({page}), hidden from raiders "
+                     "who haven't asked to see what hasn't dropped for us.")
+    elif plan.new:
         lines.append(f"New items are posted for the officers to decide, and in {items_channel} behind a spoiler "
                      "until they drop for us.")
     return "\n".join(lines)
@@ -64,7 +68,8 @@ class ImportView(discord.ui.View):
         added, filled = self.bot.store.import_items(self.plan.new + self.plan.known, self.plan.origin,
                                                     by=interaction.user.display_name)
         self.bot.notify()
-        text = f"Imported {render.plural(added, 'new item')}; they're being posted now."
+        where = "they're on the loot page" if self.bot.config.notices_on else "they're being posted now"
+        text = f"Imported {render.plural(added, 'new item')}; {where}."
         if filled:
             text += f" {render.plural(filled, 'item')} already on the list got a source."
         await interaction.response.edit_message(content=text, view=None)
@@ -101,7 +106,7 @@ class LootCog(commands.Cog):
 
     # ---- commands ------------------------------------------------------------
 
-    @loot.command(name="add", description="Put an item up for the officers to decide (posts to #loot-officers and #loot-items)")
+    @loot.command(name="add", description="Put an item on the list for the officers to decide")
     @app_commands.describe(item="Its Wowhead link, in-game link or item ID",
                            name="Its name as in game (default: Wowhead's)",
                            slot="Optional, e.g. Waist · Cloth", source="Optional, e.g. Molten Core, Gehennas",
@@ -134,11 +139,11 @@ class LootCog(commands.Cog):
                                           origin=found.value if found else None)
         ok = await self.bot.sync_item(item_id)
         self.bot.notify()  # in case a post failed: the poster retries it
-        links = " · ".join(u for u in (self.bot.jump_url("officer", str(item_id)), self.bot.jump_url("items", str(item_id))) if u)
+        links = self.bot.item_links(item_id)
         verb = "Added" if created else "Updated"
         text = f"{verb} **{render.md(name)}** ({item_id})." + (f" {links}" if links else "")
         if not ok:
-            text += " Some posts couldn't be made yet; I'll keep trying (see the bot's log)."
+            text += " Discord wasn't brought up to date yet; I'll keep trying (see the bot's log)."
         await reply(interaction, text, ephemeral=True)
 
     @loot.command(name="token", description="Get a token for the companion app (replaces your old one)")
@@ -187,7 +192,9 @@ class LootCog(commands.Cog):
             raise UserError("I couldn't find any items in that: paste Wowhead links (wowhead.com/forever/item=873/...), "
                             "in-game links or item IDs, or attach an RCLootCouncil CSV.")
         plan = await self.bot.plan_import(parsed)
-        text = import_preview(plan, self.bot.channel_mention(self.bot.config.ch_items))
+        cfg = self.bot.config
+        text = import_preview(plan, self.bot.channel_mention(cfg.ch_items),
+                              notices.link(cfg.web_url, "#vote") if cfg.notices_on else None)
         if not plan.new and not any(source for _, _, source, _ in plan.known):
             await reply(interaction, text, ephemeral=True)
             return
@@ -252,7 +259,10 @@ class LootCog(commands.Cog):
                             "with drops.")
         name, theirs = nights[key]
         label = f"**{render.md(name)}, {rules.day_label(dt.date.fromisoformat(key[1]))}**"
-        items_channel = self.bot.channel_mention(self.bot.config.ch_items)
+        if self.bot.config.notices_on:
+            hidden = "hidden on the loot page from raiders who haven't asked to see what hasn't dropped for us"
+        else:
+            hidden = f"behind the spoiler in {self.bot.channel_mention(self.bot.config.ch_items)} until they drop for us"
         if ours:
             if not store.clear_other_raid(*key):
                 raise UserError(f"{label} isn't marked as another guild's raid.")
@@ -261,8 +271,8 @@ class LootCog(commands.Cog):
             copies, items = store.set_other_raid(*key, interaction.user.display_name)
             text = (f"{label} was another guild's raid: what dropped there doesn't count as ours "
                     f"({copies} drop{'s' if copies != 1 else ''}, {items} item{'s' if items != 1 else ''}), now or "
-                    f"in later uploads. The items stay on the list as seen in another guild's raid, behind the "
-                    f"spoiler in {items_channel} until they drop for us. `ours: True` takes this back.")
+                    f"in later uploads. The items stay on the list as seen in another guild's raid, {hidden}. "
+                    "`ours: True` takes this back.")
         self.bot.notify()
         await reply(interaction, text, ephemeral=True)
 

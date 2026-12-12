@@ -300,10 +300,27 @@ async def test_an_officer_names_the_boss_of_a_newly_seen_item(page):
 async def test_not_this_one_leaves_it_off_the_list(page):
     r = await page.post(f"/loot/api/seen/{STAFF}", json={"action": "skip"}, headers=as_(OFFICERS[0]))
     assert r.status == 200 and (await r.json())["item"] is None
-    assert page.answered == [(900, 9000)] and page.changed == []
+    # Its post can go, and the bot hears of it: one fewer waits for the officers.
+    assert page.answered == [(900, 9000)] and page.changed == [STAFF]
     assert STAFF not in await items(page, OFFICERS[0])
     r = await page.post(f"/loot/api/seen/{STAFF}", json={"action": "bin"}, headers=as_(OFFICERS[0]))
     assert r.status == 400
+
+
+async def test_a_newly_seen_item_with_no_post_of_its_own_is_answered_the_same(page):
+    """With Discord as notices the newly seen wait on the page alone."""
+    store = page.store
+    store.note_revealed([Revealed(555, "Mystery Band", 4, 65, "Finger"), Revealed(556, "Not Shown Yet", 4, 65, "Finger")])
+    store.show_revealed_on_page(555)
+    r = await page.get("/loot/api/items", headers=as_(OFFICERS[0]))
+    seen = [s["name"] for s in (await r.json())["seen"]]
+    assert "Mystery Band" in seen and "Not Shown Yet" not in seen
+    r = await page.post("/loot/api/seen/555", json={"action": "import", "raid": "Hyjal Summit"}, headers=as_(OFFICERS[0]))
+    assert r.status == 200 and (await r.json())["item"]["raid"] == "Hyjal Summit"
+    assert page.answered == [] and page.changed == [555]  # no post to delete
+    r = await page.post("/loot/api/seen/555", json={"action": "skip"}, headers=as_(OFFICERS[1]))
+    assert r.status == 404
+    assert (await page.post("/loot/api/seen/556", json={"action": "skip"}, headers=as_(OFFICERS[0]))).status == 404
 
 
 async def test_icons_are_the_bots_own_copies(page):

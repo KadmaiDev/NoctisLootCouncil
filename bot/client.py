@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import hashlib
 import io
 import logging
 import time
@@ -22,7 +23,7 @@ from aiohttp import web
 from discord import app_commands
 from discord.ext import commands
 
-from . import (forecast, importer, iteminfo, milestones, releases, render, revealed, roster, titleimage,
+from . import (forecast, importer, iteminfo, milestones, notices, releases, render, revealed, roster, titleimage,
                warcraftlogs)
 from . import web as page
 from .api import create_app
@@ -291,6 +292,7 @@ class LootBot(commands.Bot):
                 self.store.clear_log_dirty(inst, night, generation)
         await self.post_milestones()
         await self.post_revealed()
+        await self.sync_notices()
         generation = self.store.roster_dirty()
         if generation:
             done = await self.sync_roster()
@@ -416,7 +418,13 @@ class LootBot(commands.Bot):
         """Show the officers each epic other players' games have seen that they haven't been shown, in a
         post of its own: Import where Wowhead says where it drops, else a menu to pick its raid, and
         Not this one. Not those Wowhead places outside our raids (RAIDS). A few each pass, once Wowhead has been asked about them (look_up_items), so
-        they go out with icon, link and source. A failed send stays waiting for the next pass."""
+        they go out with icon, link and source. A failed send stays waiting for the next pass.
+        With notices on they wait on the loot page instead (page_revealed)."""
+        if self.config.notices_on:
+            await self.page_revealed()
+            return
+        if self.store.revealed_off_page():  # notices were on: back to a post each
+            log.info("Newly seen epics get a post each again")
         for channel_id, message_id in self.store.revealed_grouped():
             old = self._text_channel(channel_id)
             if old is not None:
@@ -492,6 +500,117 @@ class LootBot(commands.Bot):
                 log.warning("Could not post newly seen %s: %s", item.name, exc)
                 return
             self.store.revealed_shown([item.item_id], channel.id, msg.id, card.digest())
+
+    async def page_revealed(self) -> None:
+        """With notices on, the epics other players' games have seen wait for the officers on the loot
+        page, with no post each: the posts from before go, and new ones join the page once Wowhead has
+        been asked about them. As with posts, not those Wowhead places outside our raids, nor
+        enchanting materials."""
+        store, raids = self.store, self.raid_choices()
+        asking = self.config.wowhead and time.monotonic() >= self._lookup_paused_until
+
+        def ours(item: revealed.Revealed) -> bool:
+            return revealed.wanted(store.revealed_state(item).raid, raids) and not store.is_material(item.item_id)
+
+        for item in store.revealed_set_aside():
+            if ours(item):
+                store.bring_back_revealed(item.item_id)
+        gone: set[int] = set()
+        for item, channel_id, message_id, _ in store.revealed_open():
+            if message_id not in gone:
+                shown = self._text_channel(channel_id)
+                if shown is None:
+                    continue
+                try:
+                    await shown.get_partial_message(message_id).delete()
+                except discord.NotFound:
+                    pass
+                except discord.HTTPException as exc:
+                    log.warning("Could not delete the post of newly seen %s: %s", item.name, exc)
+                    continue
+                gone.add(message_id)
+            store.show_revealed_on_page(item.item_id)
+        for item in store.revealed_on_page():
+            if not ours(item):
+                store.set_aside_revealed(item.item_id)
+        for item in store.revealed_waiting():
+            if asking and store.item_info_due(item.item_id):
+                continue  # shown with its icon, stats and source, once Wowhead has been asked
+            if ours(item):
+                store.show_revealed_on_page(item.item_id)
+            else:
+                store.set_aside_revealed(item.item_id)
+
+    # ---- notices (notices.py) ---------------------------------------------------
+
+    async def sync_notices(self) -> bool:
+        """With notices on (DISCORD_NOTICES), Discord's loot channels hold short lines that link to the
+        loot page: where the list is, what waits for the officers, a night's first drops, a day's
+        decisions. Brings them up to date; turned off again, they go. False if something is to retry."""
+        store = self.store
+        async with self._locks["notices"]:
+            if not self.config.notices_on:
+                ok = True
+                for post in store.posts_of("notice"):
+                    ok &= await self._delete_post("notice", post.key)
+                if ok and store.notices_since(start=False) is not None:
+                    store.end_notices()
+                return ok
+            wanted = notices.build(store.item_states(), [i.item_id for i in store.revealed_on_page()],
+                                   store.notices_since(), self.tz, self.config.web_url)
+            channels = {notices.ITEMS: self.config.ch_items, notices.OFFICERS: self.config.ch_officers}
+            ok = True
+            for notice in wanted:
+                ok &= await self._upsert_notice(notice, channels[notice.channel])
+            standing = {n.key for n in wanted}
+            for post in store.posts_of("notice"):
+                if post.key not in standing:  # nothing waits any more; a decision or a night was taken back
+                    if await self._delete_post("notice", post.key):
+                        store.set_notice_sent(post.key, None)
+                    else:
+                        ok = False
+            return ok
+
+    async def _upsert_notice(self, notice: notices.Notice, channel_id: int) -> bool:
+        store, waiting = self.store, notice.waiting
+        digest = hashlib.sha256(repr((notice.text, sorted(waiting or ()))).encode()).hexdigest()
+        post = store.get_post("notice", notice.key)
+        here = post is not None and post.channel_id == channel_id
+        if here and post.digest == digest:
+            return True
+        channel = self._text_channel(channel_id)
+        if channel is None:
+            return False
+        now = store.now()
+        counted, sent_at = store.notice_sent(notice.key)
+        # More is waiting than when the line was sent, and that was a while ago: said afresh, so the
+        # channel shows something new. Otherwise the line is edited where it stands.
+        afresh = here and waiting is not None and bool(waiting - counted) and now - sent_at >= notices.QUIET_SECONDS
+        if here and not afresh:
+            try:
+                await channel.get_partial_message(post.message_id).edit(content=notice.text, allowed_mentions=NO_MENTIONS)
+            except discord.NotFound:
+                log.info("The %s notice was deleted; posting it again", notice.key)
+                post = None
+            except discord.HTTPException as exc:
+                log.warning("Could not edit the %s notice: %s", notice.key, exc)
+                return False
+            else:
+                store.save_post(dataclasses.replace(post, digest=digest))
+                if waiting is not None:
+                    store.set_notice_sent(notice.key, waiting, sent_at)
+                return True
+        try:
+            msg = await channel.send(notice.text, allowed_mentions=NO_MENTIONS)
+        except discord.HTTPException as exc:
+            log.warning("Could not post the %s notice: %s", notice.key, exc)
+            return False
+        store.save_post(Post("notice", notice.key, channel.id, msg.id, None, digest))
+        if waiting is not None:
+            store.set_notice_sent(notice.key, waiting, now)
+        if post is not None:  # the line it replaces, or one in a channel that isn't its any more
+            await self._delete_message(post.channel_id, post.message_id)
+        return True
 
     def _session(self) -> aiohttp.ClientSession:
         """The bot's own web session (Wowhead, Warcraft Logs), made when first needed."""
@@ -624,6 +743,13 @@ class LootBot(commands.Bot):
     def channel_mention(self, channel_id: int) -> str:
         return f"<#{channel_id}>"
 
+    def item_links(self, item_id: int) -> str:
+        """Where to look at an item: the loot page with notices on, else its two posts."""
+        if self.config.notices_on:
+            return notices.link(self.config.web_url, f"#item={item_id}")
+        return " · ".join(u for u in (self.jump_url("officer", str(item_id)),
+                                      self.jump_url("items", str(item_id))) if u)
+
     def jump_url(self, kind: str, key: str) -> str | None:
         post = self.store.get_post(kind, key)
         if post is None:
@@ -633,6 +759,10 @@ class LootBot(commands.Bot):
     async def sync_item(self, item_id: int) -> bool:
         """Bring an item's two posts up to date. Returns False if something has to be retried."""
         async with self._locks[f"item:{item_id}"]:
+            if self.config.notices_on:
+                # The list is on the loot page: an item has no posts of its own, and those from before go.
+                gone = await self._delete_post("officer", str(item_id))
+                return await self._delete_post("items", str(item_id)) and gone
             state = self.store.item_state(item_id)
             if state is None:
                 return True

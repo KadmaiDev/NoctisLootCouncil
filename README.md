@@ -108,6 +108,7 @@ Copy `.env.example` to `.env` and fill it in. Turn on Developer Mode in Discord 
 | `RELEASE_CHECK` | `0` turns off the companion's update notice (the bot asks GitHub for the newest companion release about once an hour; default on) |
 | `REVEALED_WATCH` | `1` turns on [epics seen by other players](#epics-seen-by-other-players): the bot reads one page of foreverchanges.pro every six hours (default off) |
 | `WEB_URL`, `DISCORD_CLIENT_SECRET`, `VIEWER_ROLE_IDS` | optional, for [the loot page](#the-loot-page): its public address, the application's client secret, and the roles that may open it (IDs separated by commas; officers always can). The page is off until the first two are set |
+| `DISCORD_NOTICES` | optional, `1` once the page is where people look: [Discord only says that something happened](#discord-as-notices), with no post per item |
 | `RAIDS` | your raids, separated by commas (default `Barrow Deeps, Hyjal Summit, Onyxia's Lair`): the ones an officer can put such an item under, and an item Wowhead places anywhere else isn't shown |
 
 ### 4. Run it
@@ -223,6 +224,16 @@ To turn it on:
 1. In the Discord application, **OAuth2**: add the redirect `https://loot.example.org/auth/callback` (your address), and copy the **Client Secret**.
 2. In `.env`: `WEB_URL=https://loot.example.org`, `DISCORD_CLIENT_SECRET=` the secret, and `VIEWER_ROLE_IDS=` the roles that may read #loot-items (officers are let in by `OFFICER_ROLE_ID`).
 3. In the reverse proxy, forward `/loot/*` and `/auth/*` to the bot as well as `/api/*`.
+
+#### Discord as notices
+
+With the page on, the posts per item are the same list twice. `DISCORD_NOTICES=1` in `.env` hands the list to the page and leaves Discord to say that something happened:
+
+- **#loot-items** keeps one line saying where the list is. After a raid it gets one line for the night's **first drops** (each name links to its row on the page), and one a day for what the officers **decided**. An item that hasn't dropped for us is never named there, only counted.
+- **#loot-officers** has at most two lines: how many items have **no decision yet**, and how many [epics seen by other players](#epics-seen-by-other-players) **wait to go on the list or be dismissed**, each with a link to that tab of the page. A line follows its count and goes when nothing waits. When more arrives after a quiet hour the line is sent afresh, so the channel shows something new; within the hour it is edited where it stands. Discussion threads opened from the page are there too.
+- **#loot-log** and `/loot priorities` are as before.
+
+The posts per item already in the two channels are deleted when it is turned on, and the newly seen epics wait on the page's Newly seen tab with no post each. Nothing is lost: votes, suggestions and priorities are in the bot's database, not in the posts. Drops and decisions from before it was turned on aren't announced. Take the setting out again and the notices go and every item gets its posts back.
 
 **What the page knows about you.** "Sign in with Discord" asks Discord for one thing: who you are (the `identify` scope: your account's ID and name; no email, no list of your servers, no messages). The bot then looks that account up in its own server, as it can any member, to read its roles, and hands Discord's token straight back; it is never stored. What's kept is a session: a random token in a cookie in your browser and its hash in the bot's database, for 30 days or until you press **Sign out**. Roles are read again as you use the page, at most once a minute, so a role taken away in Discord closes the page. The page loads nothing from anywhere but the bot (no fonts, scripts or trackers from elsewhere), and your votes and suggestions are stored under your Discord ID and server name, as the buttons' are.
 

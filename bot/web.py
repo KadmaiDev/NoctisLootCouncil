@@ -131,8 +131,9 @@ class Site:
         self.store = store
         self.viewer_of = viewer_of
         self.raids = raids          # the raids an officer can put a newly seen item under
-        self.changed = changed      # an item's votes, suggestions or priority changed: its posts are stale
-        self.answered = answered    # a newly seen item was answered here: its officers' post can go
+        self.changed = changed      # an item's votes, suggestions or priority changed, or a newly seen one was
+                                    # answered: what Discord shows is stale
+        self.answered = answered    # a newly seen item was answered here: its officers' post, if it has one, can go
         self.thread_of = thread_of  # the officers' Discord thread about an item, if one is open
         self.discuss = discuss      # opens that thread (item, by whom) and returns its address
         self.preview = preview      # the preview tool's page: it shows a raider/officer switch
@@ -166,7 +167,7 @@ class Site:
                "discussion": self.discuss is not None}
         seen: list[dict] = []
         if viewer.officer:
-            for found, _, _, _ in self.store.revealed_open():
+            for found, _, _ in self.store.revealed_pending():
                 row = _described(self.store.revealed_state(found))
                 row["level"] = found.item_level
                 seen.append(row)
@@ -288,8 +289,7 @@ class Site:
         action, raid, boss = body.get("action"), body.get("raid") or None, _boss(body.get("boss"))
         if action not in ("import", "skip") or not (raid is None or raid in self.raids) or boss is None:
             return web.json_response({"ok": False, "error": "import or skip, and one of our raids"}, status=400)
-        waiting = [(found, channel, message) for found, channel, message, _ in self.store.revealed_open()
-                   if found.item_id == item_id]
+        waiting = [w for w in self.store.revealed_pending() if w[0].item_id == item_id]
         if not waiting:
             return _gone("Another officer has answered that one already.")
         found, channel, message = waiting[0]
@@ -297,7 +297,7 @@ class Site:
         theirs = _place(known)[1]  # the boss Wowhead names
         if action == "import" and boss and not (known.raid or raid):
             return web.json_response({"ok": False, "error": "Pick the raid as well as the boss."}, status=400)
-        if not self.store.close_revealed(message, "imported" if action == "import" else "skipped", viewer.name):
+        if not self.store.answer_revealed(item_id, "imported" if action == "import" else "skipped", viewer.name):
             return _gone("Another officer has answered that one already.")
         if action == "import" and not self.store.item_exists(item_id):
             # Where it drops is Wowhead's to say, unless the officer says more: a raid while Wowhead
@@ -305,8 +305,9 @@ class Site:
             said = (raid and not known.raid) or (boss and not theirs)
             source = ", ".join(p for p in (known.raid or raid, theirs or boss) if p) if said else None
             self.store.import_items([(item_id, found.name, source, found.quality)], importer.REVEALED, by=viewer.name)
-            self.changed(item_id)
-        self.answered(channel, message)
+        self.changed(item_id)  # on the list or not, one fewer waits for the officers
+        if message > 0:  # it had a post of its own in the officers' channel
+            self.answered(channel, message)
         return web.json_response({"ok": True, "item": self.one(item_id, viewer)})
 
     async def icon(self, request: web.Request) -> web.Response:

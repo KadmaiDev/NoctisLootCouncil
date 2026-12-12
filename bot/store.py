@@ -31,6 +31,8 @@ ROSTER_SLACK = 300
 # learns a new raid's loot within weeks, and what it doesn't know by then it may never.
 SOURCE_WANTED_SECONDS = 45 * 86400
 REMADE_DROP = 3  # levels below the last read: a character made again, not officers' clocks out of step
+# revealed.message_id of an epic shown to the officers on the loot page alone (notices.py): no post to edit.
+ON_PAGE = -1
 
 
 def _boss_key(name: str) -> str:
@@ -338,7 +340,8 @@ class Store:
             source_text=self._source_text(row) or (iteminfo.source_text(info["zone"], info["boss"]) if info else None),
             raid=self._raid_name(row) or (info and info["zone"]),
             tally=rules.tally(self._votes(item_id), self.votes_to_decide),
-            decision=row["decision"], game_handling=row["game_handling"], game_note=row["game_note"],
+            decision=row["decision"], decided_at=row["decided_at"],
+            game_handling=row["game_handling"], game_note=row["game_note"],
             game_by=row["game_by"], priority=row["priority"], priority_by=row["priority_by"],
             suggestions=len(suggesters), suggested_by=tuple(n for n in suggesters if n),
             drops=max(drops["n"], row["seen"]),
@@ -865,6 +868,42 @@ class Store:
         with self.conn:
             self.conn.execute("DELETE FROM posts WHERE kind = ? AND key = ?", (kind, key))
 
+    def posts_of(self, kind: str) -> list[Post]:
+        rows = self.conn.execute("SELECT * FROM posts WHERE kind = ? ORDER BY key", (kind,))
+        return [Post(r["kind"], r["key"], r["channel_id"], r["message_id"], r["thread_id"], r["digest"]) for r in rows]
+
+    # ---- notices (notices.py) ------------------------------------------------
+
+    def notices_since(self, start: bool = True) -> int | None:
+        """When Discord went over to notices: what happened before isn't news. Noted the first time
+        it is asked (`start`)."""
+        since = self._meta("notices_since")
+        if since is None and start:
+            since = str(self.now())
+            with self.conn:
+                self._set_meta("notices_since", since)
+        return int(since) if since is not None else None
+
+    def end_notices(self) -> None:
+        """Notices were turned off: turned on again, they start from then."""
+        with self.conn:
+            self.conn.execute("DELETE FROM meta WHERE key = 'notices_since' OR key LIKE 'notice:%'")
+
+    def notice_sent(self, key: str) -> tuple[frozenset[int], int]:
+        """What a to-do line counted as it stands, and when it was sent."""
+        try:
+            kept = json.loads(self._meta(f"notice:{key}") or "")
+            return frozenset(int(i) for i in kept["ids"]), int(kept["at"])
+        except (ValueError, KeyError, TypeError):
+            return frozenset(), 0
+
+    def set_notice_sent(self, key: str, ids: Iterable[int] | None, at: int = 0) -> None:
+        with self.conn:
+            if ids is None:
+                self.conn.execute("DELETE FROM meta WHERE key = ?", (f"notice:{key}",))
+            else:
+                self._set_meta(f"notice:{key}", json.dumps({"ids": sorted(ids), "at": at}))
+
     # ---- lists for #loot-priorities and /loot status ----------------------
 
     def item_states(self) -> list[ItemState]:
@@ -923,6 +962,44 @@ class Store:
         """The posts still waiting for an officer: (item, channel, message, digest as last sent)."""
         rows = self.conn.execute("SELECT * FROM revealed WHERE message_id > 0 AND outcome IS NULL ORDER BY item_id").fetchall()
         return [(item, r["channel_id"], r["message_id"], r["digest"]) for item, r in zip(self._revealed(rows), rows)]
+
+    def revealed_pending(self) -> list[tuple[revealed.Revealed, int | None, int]]:
+        """Those an officer can answer on the loot page: (item, channel, message) of its post, or
+        (item, None, ON_PAGE) for one shown on the page alone."""
+        rows = self.conn.execute(
+            "SELECT * FROM revealed WHERE outcome IS NULL AND (message_id > 0 OR (message_id = ? "
+            "AND item_id NOT IN (SELECT id FROM items))) ORDER BY item_id", (ON_PAGE,)).fetchall()
+        return [(item, r["channel_id"], r["message_id"]) for item, r in zip(self._revealed(rows), rows)]
+
+    def revealed_on_page(self) -> list[revealed.Revealed]:
+        """Those shown on the loot page alone, waiting for an officer. One that got on the list
+        meanwhile isn't waiting any more."""
+        with self.conn:
+            self.conn.execute("UPDATE revealed SET message_id = 0 WHERE message_id = ? AND outcome IS NULL "
+                              "AND item_id IN (SELECT id FROM items)", (ON_PAGE,))
+        return self._revealed(self.conn.execute(
+            "SELECT * FROM revealed WHERE message_id = ? AND outcome IS NULL ORDER BY item_id", (ON_PAGE,)))
+
+    def show_revealed_on_page(self, item_id: int) -> None:
+        """It is on the loot page for the officers from now on, with no post of its own (or no longer)."""
+        with self.conn:
+            self.conn.execute("UPDATE revealed SET channel_id = NULL, message_id = ?, digest = NULL "
+                              "WHERE item_id = ? AND outcome IS NULL", (ON_PAGE, item_id))
+
+    def revealed_off_page(self) -> int:
+        """Those shown on the page alone wait for a post again (DISCORD_NOTICES was turned off)."""
+        with self.conn:
+            cur = self.conn.execute("UPDATE revealed SET message_id = NULL WHERE message_id = ? "
+                                    "AND outcome IS NULL", (ON_PAGE,))
+        return cur.rowcount
+
+    def answer_revealed(self, item_id: int, outcome: str, by: str) -> bool:
+        """An officer's answer to an item on the loot page, once: False if it has had one."""
+        with self.conn:
+            cur = self.conn.execute("UPDATE revealed SET outcome = ?, closed_by = ? WHERE item_id = ? "
+                                    "AND outcome IS NULL AND (message_id > 0 OR message_id = ?)",
+                                    (outcome, by, item_id, ON_PAGE))
+        return cur.rowcount > 0
 
     def set_revealed_digest(self, message_id: int, digest: str) -> None:
         with self.conn:
