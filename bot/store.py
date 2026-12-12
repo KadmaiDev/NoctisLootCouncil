@@ -391,6 +391,14 @@ class Store:
         n = self.conn.execute("SELECT COUNT(*) AS n FROM suggestions WHERE item_id = ?", (item_id,)).fetchone()["n"]
         return on, n
 
+    def marks_of(self, user_id: int) -> tuple[set[int], dict[int, str]]:
+        """One person's own input, for the loot page: the items they suggested, and their votes."""
+        suggested = {r["item_id"] for r in self.conn.execute(
+            "SELECT item_id FROM suggestions WHERE user_id = ?", (user_id,))}
+        votes = {r["item_id"]: r["choice"] for r in self.conn.execute(
+            "SELECT item_id, choice FROM votes WHERE user_id = ?", (user_id,))}
+        return suggested, votes
+
     def set_priority(self, item_id: int, text: str | None, by: str) -> None:
         text = (text or "").strip() or None
         with self.conn:

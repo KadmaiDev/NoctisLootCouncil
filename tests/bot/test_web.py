@@ -1,0 +1,234 @@
+"""The loot page's web layer (bot/web.py): what a raider and an officer are shown and may do."""
+from __future__ import annotations
+
+import pytest
+from aiohttp import web
+
+from bot import importer
+from bot.iteminfo import FOREVER, ItemInfo
+from bot.revealed import Revealed
+from bot.web import HEADERS, Site, Viewer, add_routes
+
+RAIDER = Viewer(50, "Bibble")
+OFFICERS = [Viewer(1, "Seren", officer=True), Viewer(2, "Doran", officer=True), Viewer(3, "Kadmai", officer=True)]
+PEOPLE = {str(v.user_id): v for v in [RAIDER, *OFFICERS]}
+
+GLOVES, EYE, CLOAK, STAFF = 278205, 278419, 278270, 278229
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 20
+
+
+def as_(viewer: Viewer) -> dict:
+    return {"X-As": str(viewer.user_id)}
+
+
+@pytest.fixture
+def listed(store):
+    """Three items on the list, one of which has dropped for us, and two seen by other players."""
+    store.add_item(GLOVES, "Longwatch Handguards", quality=4, origin=importer.REVEALED)
+    store.save_item_info(GLOVES, ItemInfo(found=True, env=FOREVER, name="Longwatch Handguards", quality=4,
+                                          icon="inv_gauntlets_26", slot="Hands · Mail", zone="Hyjal Summit",
+                                          boss="Bandalar, Summit Guardian", material=False,
+                                          stats="Item Level 65 · Binds when picked up\n260 Armor\n+27 Agility"))
+    store.save_icon_image("inv_gauntlets_26", JPEG)
+    store.add_item(CLOAK, "Decayer's Drape", quality=4, origin=importer.REVEALED)
+    store.save_item_info(CLOAK, ItemInfo(found=True, env=FOREVER, name="Decayer's Drape", quality=4, slot="Back",
+                                         boss="Ancient of Decay", material=False))
+    store.add_item(EYE, "Old Gloomlurker Eye", slot="Trinket", source="Hyjal Summit, Ancient of Decay", quality=4)
+    store.conn.execute("INSERT INTO drops(item_id, src, at, n) VALUES(?, 'e3344', ?, 2)", (EYE, store.now() - 3600))
+    store.conn.commit()
+    found = [Revealed(STAFF, "Soulrip Staff", 4, 65, "Two-Hand"), Revealed(17078, "Sapphiron Drape", 4, 65, "Back")]
+    store.note_revealed(found)
+    store.save_item_info(STAFF, ItemInfo(found=True, env=FOREVER, name="Soulrip Staff", quality=4,
+                                         slot="Two-Hand · Staff", zone="Hyjal Summit", boss="Kathris", material=False))
+    store.save_item_info(17078, ItemInfo(found=True, env=FOREVER, name="Sapphiron Drape", quality=4, slot="Back",
+                                         boss="Onyxia", material=False))
+    for n, item in enumerate(found):
+        store.revealed_shown([item.item_id], 900, 9000 + n)
+    return store
+
+
+@pytest.fixture
+async def page(aiohttp_client, listed):
+    async def viewer_of(request: web.Request) -> Viewer | None:
+        return PEOPLE.get(request.headers.get("X-As", ""))
+
+    changed: list[int] = []
+    answered: list[tuple[int, int]] = []
+    app = web.Application()
+    add_routes(app, Site(listed, viewer_of, raids=("Hyjal Summit", "Onyxia's Lair"), changed=changed.append,
+                         answered=lambda channel, message: answered.append((channel, message))))
+    client = await aiohttp_client(app)
+    client.changed, client.answered, client.store = changed, answered, listed
+    return client
+
+
+async def items(page, viewer: Viewer) -> dict[int, dict]:
+    r = await page.get("/loot/api/items", headers=as_(viewer))
+    assert r.status == 200
+    return {i["id"]: i for i in (await r.json())["items"]}
+
+
+async def test_the_pages_files_are_public_and_the_list_is_not(page):
+    for name, kind in (("", "text/html"), ("loot.css", "text/css"), ("loot.js", "text/javascript"),
+                       ("owl.png", "image/png"), ("Philosopher-Bold.ttf", "font/ttf")):
+        r = await page.get("/loot/" + name)
+        assert r.status == 200 and r.content_type == kind, name
+        assert r.headers["Content-Security-Policy"] == HEADERS["Content-Security-Policy"]
+        assert r.headers["X-Content-Type-Options"] == "nosniff"
+    r = await page.get("/loot", allow_redirects=False)
+    assert r.status == 308 and r.headers["Location"] == "/loot/"
+    for path in ("/loot/api/items", "/loot/icon/inv_gauntlets_26.jpg"):
+        r = await page.get(path)
+        assert r.status == 401 and "Content-Security-Policy" in r.headers, path
+    r = await page.post(f"/loot/api/items/{GLOVES}/suggest", json={})
+    assert r.status == 401
+    assert (await page.get("/loot/loot.py")).status == 404 and (await page.get("/loot/../bot/web.py")).status == 404
+
+
+async def test_the_page_loads_nothing_from_elsewhere(page):
+    html = await (await page.get("/loot/")).text()
+    script = await (await page.get("/loot/loot.js")).text()
+    assert "http://" not in html and "https://" not in html and "<style" not in html and "onclick" not in html
+    assert "innerHTML" not in script and "eval(" not in script and "https://" not in script
+
+
+async def test_a_raider_sees_the_list_without_the_officers_part(page):
+    r = await page.get("/loot/api/items", headers=as_(RAIDER))
+    body = await r.json()
+    assert r.headers["Cache-Control"] == "no-store"
+    assert body["viewer"] == {"name": "Bibble", "officer": False} and body["preview"] is False
+    assert "seen" not in body and "raids" not in body
+    rows = {i["id"]: i for i in body["items"]}
+    gloves = rows[GLOVES]
+    assert gloves["name"] == "Longwatch Handguards" and gloves["quality"] == 4
+    assert (gloves["slot"], gloves["type"], gloves["kind"]) == ("Hands", "Mail", "Hands · Mail")
+    assert gloves["classes"] == ["Hunter", "Paladin", "Shaman", "Warrior"] and gloves["own"] == ["Hunter", "Shaman"]
+    assert (gloves["raid"], gloves["boss"]) == ("Hyjal Summit", "Bandalar, Summit Guardian")
+    assert gloves["stats"] == ["Item Level 65 · Binds when picked up", "260 Armor", "+27 Agility"]
+    assert gloves["url"] == "https://www.wowhead.com/forever/item=278205/longwatch-handguards"
+    assert gloves["icon"] == "inv_gauntlets_26"
+    assert gloves["dropped"] is False and gloves["found"] == "seen in game by other players"
+    assert gloves["handling"] is None and gloves["suggestions"] == 0 and gloves["suggested"] is False
+    for hidden in ("council", "roll", "vote", "suggested_by", "priority_by"):
+        assert hidden not in gloves
+    eye = rows[EYE]
+    assert eye["dropped"] is True and eye["drops"] == 2 and eye["last"] == "Mon 26 Oct" and eye["found"] is None
+    assert (eye["raid"], eye["boss"]) == ("Hyjal Summit", "Ancient of Decay")
+    # Wowhead knows the cloak's boss and not its raid; another item of that boss says which raid.
+    assert (rows[CLOAK]["raid"], rows[CLOAK]["boss"]) == ("Hyjal Summit", "Ancient of Decay")
+    assert rows[CLOAK]["classes"] == body["classes"] and rows[CLOAK]["icon"] is None
+
+
+async def test_a_raider_suggests_an_item_and_takes_it_back(page):
+    r = await page.post(f"/loot/api/items/{GLOVES}/suggest", json={}, headers=as_(RAIDER))
+    row = (await r.json())["item"]
+    assert r.status == 200 and row["suggested"] is True and row["suggestions"] == 1
+    assert page.changed == [GLOVES]
+    assert (await items(page, OFFICERS[0]))[GLOVES]["suggested_by"] == ["Bibble"]
+    assert (await items(page, OFFICERS[0]))[GLOVES]["suggested"] is False  # the officer's own didn't
+    r = await page.post(f"/loot/api/items/{GLOVES}/suggest", json={}, headers=as_(RAIDER))
+    assert (await r.json())["item"]["suggestions"] == 0
+    r = await page.post("/loot/api/items/999/suggest", json={}, headers=as_(RAIDER))
+    assert r.status == 404
+
+
+async def test_only_officers_vote_set_priorities_and_answer(page):
+    for path, body in ((f"items/{GLOVES}/vote", {"choice": "council"}), (f"items/{GLOVES}/priority", {"text": "x"}),
+                       (f"seen/{STAFF}", {"action": "import"})):
+        r = await page.post("/loot/api/" + path, json=body, headers=as_(RAIDER))
+        assert r.status == 403, path
+    assert page.changed == [] and (await items(page, RAIDER))[GLOVES]["priority"] is None
+
+
+async def test_three_officers_votes_decide_and_the_game_is_told(page):
+    for officer in OFFICERS[:2]:
+        r = await page.post(f"/loot/api/items/{GLOVES}/vote", json={"choice": "council"}, headers=as_(officer))
+        assert (await r.json())["item"]["handling"] is None
+    r = await page.post(f"/loot/api/items/{GLOVES}/vote", json={"choice": "council"}, headers=as_(OFFICERS[2]))
+    row = (await r.json())["item"]
+    assert row["handling"] == "council" and row["council"] == ["Seren", "Doran", "Kadmai"] and row["vote"] == "council"
+    assert page.changed == [GLOVES] * 3
+    assert page.store.decisions()["items"][str(GLOVES)]["handling"] == "council"
+    # A council item takes no more suggestions; a vote changed takes the decision back.
+    r = await page.post(f"/loot/api/items/{GLOVES}/suggest", json={}, headers=as_(RAIDER))
+    assert r.status == 409
+    r = await page.post(f"/loot/api/items/{GLOVES}/vote", json={"choice": "roll"}, headers=as_(OFFICERS[0]))
+    row = (await r.json())["item"]
+    assert row["handling"] is None and row["roll"] == ["Seren"] and row["vote"] == "roll"
+    r = await page.post(f"/loot/api/items/{GLOVES}/vote", json={"choice": "everyone"}, headers=as_(OFFICERS[0]))
+    assert r.status == 400
+
+
+async def test_an_officer_sets_and_clears_a_priority(page):
+    r = await page.post(f"/loot/api/items/{EYE}/priority", json={"text": "  Healer   priority " + "x" * 200},
+                        headers=as_(OFFICERS[0]))
+    row = (await r.json())["item"]
+    assert row["priority"].startswith("Healer priority x") and len(row["priority"]) == 100
+    assert row["priority_by"] == "Seren"
+    assert (await items(page, RAIDER))[EYE]["priority"] == row["priority"]
+    r = await page.post(f"/loot/api/items/{EYE}/priority", json={"text": ""}, headers=as_(OFFICERS[0]))
+    assert (await r.json())["item"]["priority"] is None
+    r = await page.post(f"/loot/api/items/{EYE}/priority", json={"text": 5}, headers=as_(OFFICERS[0]))
+    assert r.status == 400
+
+
+async def test_only_the_page_itself_may_change_things(page):
+    headers = as_(OFFICERS[0])
+    r = await page.post(f"/loot/api/items/{GLOVES}/vote", json={"choice": "roll"},
+                        headers={**headers, "Origin": "https://elsewhere.example"})
+    assert r.status == 403
+    r = await page.post(f"/loot/api/items/{GLOVES}/vote", data={"choice": "roll"}, headers=headers)  # a form
+    assert r.status == 415
+    r = await page.post(f"/loot/api/items/{GLOVES}/vote", data=b"[1]", headers={**headers, "Content-Type": "application/json"})
+    assert r.status == 400
+    assert (await items(page, OFFICERS[0]))[GLOVES]["roll"] == [] and page.changed == []
+    origin = f"http://{page.host}:{page.port}"
+    r = await page.post(f"/loot/api/items/{GLOVES}/vote", json={"choice": "roll"}, headers={**headers, "Origin": origin})
+    assert r.status == 200
+
+
+async def test_officers_answer_the_newly_seen(page):
+    body = await (await page.get("/loot/api/items", headers=as_(OFFICERS[0]))).json()
+    assert body["raids"] == ["Hyjal Summit", "Onyxia's Lair"]
+    seen = {i["id"]: i for i in body["seen"]}
+    assert set(seen) == {STAFF, 17078}
+    assert (seen[STAFF]["raid"], seen[STAFF]["boss"], seen[STAFF]["level"]) == ("Hyjal Summit", "Kathris", 65)
+    assert (seen[17078]["raid"], seen[17078]["boss"], seen[17078]["slot"]) == (None, "Onyxia", "Back")
+
+    # Wowhead places the staff: the officer's raid is beside the point.
+    r = await page.post(f"/loot/api/seen/{STAFF}", json={"action": "import", "raid": "Onyxia's Lair"},
+                        headers=as_(OFFICERS[0]))
+    row = (await r.json())["item"]
+    assert r.status == 200 and (row["raid"], row["boss"]) == ("Hyjal Summit", "Kathris")
+    assert row["found"] == "seen in game by other players" and row["dropped"] is False
+    assert page.changed == [STAFF] and page.answered == [(900, 9000)]
+    r = await page.post(f"/loot/api/seen/{STAFF}", json={"action": "skip"}, headers=as_(OFFICERS[1]))
+    assert r.status == 404  # the first answer stands
+
+    # Wowhead knows the cloak's boss only: the officer says which raid, and the boss is kept.
+    r = await page.post(f"/loot/api/seen/17078", json={"action": "import", "raid": "Molten Core"},
+                        headers=as_(OFFICERS[1]))
+    assert r.status == 400  # not one of our raids
+    r = await page.post(f"/loot/api/seen/17078", json={"action": "import", "raid": "Onyxia's Lair"},
+                        headers=as_(OFFICERS[1]))
+    row = (await r.json())["item"]
+    assert (row["raid"], row["boss"]) == ("Onyxia's Lair", "Onyxia")
+    body = await (await page.get("/loot/api/items", headers=as_(OFFICERS[0]))).json()
+    assert body["seen"] == [] and {i["id"] for i in body["items"]} == {GLOVES, CLOAK, EYE, STAFF, 17078}
+
+
+async def test_not_this_one_leaves_it_off_the_list(page):
+    r = await page.post(f"/loot/api/seen/{STAFF}", json={"action": "skip"}, headers=as_(OFFICERS[0]))
+    assert r.status == 200 and (await r.json())["item"] is None
+    assert page.answered == [(900, 9000)] and page.changed == []
+    assert STAFF not in await items(page, OFFICERS[0])
+    r = await page.post(f"/loot/api/seen/{STAFF}", json={"action": "bin"}, headers=as_(OFFICERS[0]))
+    assert r.status == 400
+
+
+async def test_icons_are_the_bots_own_copies(page):
+    r = await page.get("/loot/icon/inv_gauntlets_26.jpg", headers=as_(RAIDER))
+    assert r.status == 200 and r.content_type == "image/jpeg" and await r.read() == JPEG
+    assert "max-age" in r.headers["Cache-Control"]
+    assert (await page.get("/loot/icon/inv_nothing.jpg", headers=as_(RAIDER))).status == 404
+    assert (await page.get("/loot/icon/..%2Fx.jpg", headers=as_(RAIDER))).status == 404

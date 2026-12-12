@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noctis Loot</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="owl.png">
+<link rel="stylesheet" href="loot.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap bar">
+    <a class="brand" href="./"><img src="owl.png" alt="" width="36" height="36"><span>Noctis Loot</span></a>
+    <nav id="tabs" class="tabs" aria-label="Sections" hidden>
+      <button type="button" class="tab" data-tab="items" aria-pressed="true">Items</button>
+      <button type="button" class="tab" data-tab="vote" aria-pressed="false">Needs my vote <span class="n" id="n-vote"></span></button>
+      <button type="button" class="tab" data-tab="seen" aria-pressed="false">Newly seen <span class="n" id="n-seen"></span></button>
+    </nav>
+    <div class="who" id="who"></div>
+  </div>
+</header>
+
+<div class="preview" id="preview" hidden>
+  <div class="wrap">
+    <span>Preview on a copy of the list. Nothing here reaches Discord or the game. Viewing as</span>
+    <span class="seg" id="as">
+      <button type="button" data-as="raider" aria-pressed="true">Raider</button>
+      <button type="button" data-as="officer" aria-pressed="false">Officer</button>
+    </span>
+  </div>
+</div>
+
+<main class="wrap" id="main" hidden>
+  <p class="lead" id="lead"></p>
+
+  <form class="filters" id="filters" autocomplete="off">
+    <input type="search" id="q" placeholder="Search by name" aria-label="Search by name">
+    <select id="f-raid" aria-label="Raid"></select>
+    <select id="f-boss" aria-label="Boss"></select>
+    <select id="f-slot" aria-label="Slot"></select>
+    <select id="f-type" aria-label="Armour or weapon type"></select>
+    <select id="f-class" aria-label="For a class" title="By Classic's rules for who can equip what"></select>
+    <label class="tick" id="lighter-label" hidden title="Armour lighter than the class's own, which it can also wear"><input type="checkbox" id="f-lighter"> and lighter armour</label>
+    <span class="chips" id="f-status" role="group" aria-label="Status">
+      <button type="button" class="chip" data-status="none" aria-pressed="false">Undecided</button>
+      <button type="button" class="chip council" data-status="council" aria-pressed="false">Council</button>
+      <button type="button" class="chip roll" data-status="roll" aria-pressed="false">Roll</button>
+    </span>
+    <label class="tick" id="mine-label"><input type="checkbox" id="f-mine"> My suggestions</label>
+    <select id="sort" aria-label="Order">
+      <option value="boss">By boss</option>
+      <option value="name">By name</option>
+      <option value="wanted">Most suggested</option>
+      <option value="recent">Dropped most recently</option>
+    </select>
+    <button type="button" class="link" id="clear" hidden>Clear filters</button>
+  </form>
+
+  <div class="spoiler" id="spoiler">
+    <label class="switch">
+      <input type="checkbox" id="spoilers">
+      <span class="track" aria-hidden="true"></span>
+      <span id="spoiler-text">Show items that haven't dropped for us yet</span>
+    </label>
+  </div>
+
+  <p class="count" id="count" aria-live="polite"></p>
+  <div id="list"></div>
+  <div class="empty" id="empty" hidden></div>
+</main>
+
+<div class="signin wrap" id="signin" hidden>
+  <img src="owl.png" alt="" width="88" height="88">
+  <h1>Noctis Loot</h1>
+  <p id="signin-text">Sign in with Discord to see the guild's loot list.</p>
+  <a class="button primary" href="/auth/login">Sign in with Discord</a>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="loot.js"></script>
+</body>
+</html>

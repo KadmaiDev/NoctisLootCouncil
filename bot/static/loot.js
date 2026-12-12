@@ -1,0 +1,602 @@
+// The loot page. It asks the bot for the list (api/items) and draws it; every row is built with
+// createElement and textContent, never from markup, so nothing an item or a person is called can
+// become part of the page.
+(function () {
+  "use strict";
+
+  var SLOTS = ["Head", "Neck", "Shoulder", "Back", "Chest", "Wrist", "Hands", "Waist", "Legs", "Feet", "Finger",
+    "Trinket", "Main hand", "One-hand", "Two-hand", "Off hand", "Held in off hand", "Ranged", "Relic"];
+  var KEPT = "noctis.loot";  // what this browser remembers: the class, the order, the spoiler switch
+  var LEADS = {
+    items: "Every item on the guild's list. Suggest the ones you think the loot council should decide; the rest are rolled for.",
+    vote: "Undecided items you haven't voted on, the most suggested first.",
+    seen: "Epics other players' games have seen that aren't on our list. Add the ones from our raids and leave the rest off."
+  };
+
+  var S = {
+    data: null, tab: "items", open: {}, target: null, busy: false,
+    f: { q: "", raid: "", boss: "", slot: "", type: "", cls: "", lighter: false, status: {}, mine: false, sort: "boss" },
+    spoilers: false
+  };
+
+  function $(id) { return document.getElementById(id); }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function plural(n, one, many) { return n + " " + (n === 1 ? one : (many || one + "s")); }
+
+  // ---- what this browser remembers ------------------------------------------
+
+  function recall() {
+    try {
+      var kept = JSON.parse(localStorage.getItem(KEPT) || "{}");
+      if (typeof kept.cls === "string") S.f.cls = kept.cls;
+      S.f.lighter = kept.lighter === true;
+      if (typeof kept.sort === "string") S.f.sort = kept.sort;
+      S.spoilers = kept.spoilers === true;
+    } catch (e) { /* a browser that keeps nothing still works */ }
+  }
+
+  function remember() {
+    try {
+      localStorage.setItem(KEPT, JSON.stringify({ cls: S.f.cls, lighter: S.f.lighter, sort: S.f.sort, spoilers: S.spoilers }));
+    } catch (e) { /* as above */ }
+  }
+
+  // ---- talking to the bot -----------------------------------------------------
+
+  function api(path, body) {
+    var options = { credentials: "same-origin", cache: "no-store" };
+    if (body !== undefined) {
+      options.method = "POST";
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify(body);
+    }
+    return fetch("api/" + path, options).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (json) {
+        if (r.status === 401) { signedOut(); throw new Error("signed out"); }
+        if (!r.ok) throw new Error(json.error || "That didn't work (" + r.status + ").");
+        return json;
+      });
+    });
+  }
+
+  function toast(text, bad) {
+    var t = $("toast");
+    t.textContent = text;
+    t.className = "toast" + (bad ? " bad" : "");
+    t.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(function () { t.hidden = true; }, bad ? 6000 : 2500);
+  }
+
+  function signedOut() {
+    $("main").hidden = true;
+    $("tabs").hidden = true;
+    $("signin").hidden = false;
+  }
+
+  function load(quiet) {
+    return api("items").then(function (data) {
+      S.data = data;
+      if (!data.viewer.officer && S.tab !== "items") S.tab = "items";
+      draw();
+    }).catch(function (e) {
+      if (!quiet && e.message !== "signed out") toast(e.message, true);
+    });
+  }
+
+  // ---- which rows ---------------------------------------------------------------
+
+  function source() {
+    var d = S.data;
+    if (S.tab === "seen") return d.seen || [];
+    if (S.tab === "vote") return d.items.filter(function (i) { return !i.handling && !i.vote; });
+    return d.items;
+  }
+
+  function matches(it) {
+    var f = S.f;
+    if (f.q && it.name.toLowerCase().indexOf(f.q.toLowerCase()) < 0) return false;
+    if (f.raid && it.raid !== f.raid) return false;
+    if (f.boss && it.boss !== f.boss) return false;
+    if (f.slot && it.slot !== f.slot) return false;
+    if (f.type && it.type !== f.type) return false;
+    var who = f.lighter ? it.classes : it.own;
+    if (f.cls && who && who.indexOf(f.cls) < 0) return false;
+    if (S.tab === "items") {
+      var wanted = Object.keys(f.status);
+      if (wanted.length && wanted.indexOf(it.handling || "none") < 0) return false;
+      if (f.mine && !it.suggested) return false;
+    }
+    return true;
+  }
+
+  function filtered() {
+    var here = S.tab === "items" && (Object.keys(S.f.status).length > 0 || S.f.mine);
+    return here || ["q", "raid", "boss", "slot", "type", "cls"].some(function (k) { return S.f[k]; });
+  }
+
+  function hides(it) { return S.tab === "items" && !S.spoilers && !it.dropped && it.id !== S.target; }
+
+  function byName(a, b) { return a.name.localeCompare(b.name); }
+
+  function order(rows) {
+    var sort = S.tab === "vote" ? "wanted" : S.f.sort;
+    if (sort === "name") return rows.sort(byName);
+    if (sort === "wanted") return rows.sort(function (a, b) { return (b.suggestions || 0) - (a.suggestions || 0) || byName(a, b); });
+    if (sort === "recent") return rows.sort(function (a, b) { return (b.last_at || 0) - (a.last_at || 0) || byName(a, b); });
+    return rows.sort(function (a, b) {
+      return place(a.raid, b.raid) || place(a.boss, b.boss) || slotOf(a) - slotOf(b) || byName(a, b);
+    });
+  }
+  function place(a, b) { return a === b ? 0 : a === null ? 1 : b === null ? -1 : a.localeCompare(b); }
+  function slotOf(it) { var i = SLOTS.indexOf(it.slot); return i < 0 ? SLOTS.length : i; }
+
+  // ---- the filters ----------------------------------------------------------------
+
+  function options(select, first, values, chosen) {
+    select.textContent = "";
+    var none = el("option", null, first);
+    none.value = "";
+    select.appendChild(none);
+    values.forEach(function (v) {
+      var o = el("option", null, v);
+      o.value = v;
+      select.appendChild(o);
+    });
+    select.value = values.indexOf(chosen) >= 0 ? chosen : "";
+    select.classList.toggle("set", select.value !== "");
+    return select.value;
+  }
+
+  function distinct(rows, key) {
+    var seen = {};
+    rows.forEach(function (r) { if (r[key]) seen[r[key]] = true; });
+    return Object.keys(seen).sort();
+  }
+
+  function drawFilters() {
+    var rows = source(), f = S.f;
+    f.raid = options($("f-raid"), "All raids", distinct(rows, "raid"), f.raid);
+    var inRaid = f.raid ? rows.filter(function (r) { return r.raid === f.raid; }) : rows;
+    f.boss = options($("f-boss"), "All bosses", distinct(inRaid, "boss"), f.boss);
+    var slots = distinct(rows, "slot").sort(function (a, b) { return SLOTS.indexOf(a) - SLOTS.indexOf(b); });
+    f.slot = options($("f-slot"), "Any slot", slots, f.slot);
+    f.type = options($("f-type"), "Any type", distinct(rows, "type"), f.type);
+    var cls = $("f-class");
+    options(cls, "Any class", S.data.classes, f.cls);
+    Array.prototype.forEach.call(cls.options, function (o) { if (o.value) o.textContent = o.value + " gear"; });
+    $("q").classList.toggle("set", f.q !== "");
+    $("sort").value = f.sort;
+    $("lighter-label").hidden = !f.cls;
+    $("f-lighter").checked = f.lighter;
+    $("f-status").hidden = S.tab !== "items";
+    $("mine-label").hidden = S.tab !== "items";
+    $("sort").hidden = S.tab !== "items";
+    Array.prototype.forEach.call($("f-status").children, function (b) {
+      b.setAttribute("aria-pressed", f.status[b.dataset.status] ? "true" : "false");
+    });
+    $("f-mine").checked = f.mine;
+    $("clear").hidden = !filtered();
+  }
+
+  // ---- one row ----------------------------------------------------------------------
+
+  function icon(it) {
+    if (!it.icon) return el("span", "icon");
+    var img = el("img", "icon");
+    img.src = "icon/" + it.icon + ".jpg";
+    img.alt = "";
+    img.width = 40; img.height = 40;
+    img.loading = "lazy";
+    return img;
+  }
+
+  function button(text, act, pressed) {
+    var b = el("button", "button", text);
+    b.type = "button";
+    b.dataset.act = act;
+    if (pressed !== undefined) b.setAttribute("aria-pressed", pressed ? "true" : "false");
+    return b;
+  }
+
+  function title(it, extra) {
+    var box = el("div", "title");
+    box.appendChild(el("div", "name" + (it.quality ? " q" + it.quality : ""), it.name));
+    var sub = [it.kind, extra].filter(Boolean).join(" · ");
+    if (sub) box.appendChild(el("div", "sub", sub));
+    return box;
+  }
+
+  function dropsText(it) {
+    if (!it.dropped) return "Not dropped for us yet";
+    var times = it.drops <= 1 ? "Dropped once" : "Dropped " + it.drops + " times";
+    return it.last ? times + ", last " + it.last : times;
+  }
+
+  function suggestButton(it) {
+    var b = button(it.suggested ? "Suggested" : "Suggest for council", "suggest", it.suggested);
+    if (it.suggestions) b.appendChild(el("span", "n", String(it.suggestions)));
+    b.title = it.suggested ? "Take your suggestion back" : "Tell the officers you'd like the council to decide this one";
+    return b;
+  }
+
+  function voteButtons(it) {
+    var seg = el("span", "seg vote");
+    [["council", "Council", it.council], ["roll", "Roll", it.roll]].forEach(function (c) {
+      var b = el("button", null, c[1]);
+      b.type = "button";
+      b.dataset.act = "vote";
+      b.dataset.choice = c[0];
+      b.setAttribute("aria-pressed", it.vote === c[0] ? "true" : "false");
+      b.appendChild(el("b", null, String(c[2].length)));
+      if (c[2].length) b.title = c[2].join(", ");
+      seg.appendChild(b);
+    });
+    return seg;
+  }
+
+  function stats(it) {
+    var box = el("div");
+    box.appendChild(el("h3", null, "Stats"));
+    if (it.stats.length) {
+      var list = el("ul", "stats");
+      it.stats.forEach(function (line) {
+        list.appendChild(el("li", /^(Equip|Use|Chance on hit):|^\(\d+\) Set/.test(line) ? "effect" : null, line));
+      });
+      box.appendChild(list);
+    } else {
+      box.appendChild(el("p", "muted", "Wowhead doesn't have this item's stats yet."));
+    }
+    if (it.url) {
+      var p = el("p", "gap"), a = el("a", null, "Open on Wowhead");
+      a.href = it.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      p.appendChild(a);
+      box.appendChild(p);
+    }
+    return box;
+  }
+
+  function names(list) { return list.length ? list.join(", ") : "nobody yet"; }
+
+  function itemDetail(it, officer) {
+    var d = el("div", "detail"), side = el("div");
+    d.appendChild(stats(it));
+    side.appendChild(el("h3", null, "In our raids"));
+    side.appendChild(el("p", null, dropsText(it) + (it.dropped || !it.found ? "." : " (" + it.found + ").")));
+    var how = it.handling === "council" ? "Council item: the loot council decides who gets it."
+      : it.handling === "roll" ? "Rolled for: main spec before off spec."
+      : "Not decided yet: until the officers vote, it's rolled for.";
+    side.appendChild(el("p", null, how + (it.in_game ? " (Set in game by the loot master.)" : "")));
+    if (it.priority) side.appendChild(el("p", "prio-text", "Priority: " + it.priority));
+    if (officer) {
+      side.appendChild(el("h3", null, "Officers"));
+      var v = el("p", "voters");
+      v.appendChild(el("span", "c", "Council: " + names(it.council)));
+      v.appendChild(document.createTextNode(" · "));
+      v.appendChild(el("span", "r", "Roll: " + names(it.roll)));
+      side.appendChild(v);
+      side.appendChild(el("p", "muted", plural(S.data.needed, "vote") + " for one side, and more than the other, decide it."));
+      if (it.suggestions) {
+        var who = it.suggested_by.length ? ": " + it.suggested_by.join(", ") : "";
+        side.appendChild(el("p", null, plural(it.suggestions, "raider") + " suggested it for council" + who + "."));
+      }
+      var form = el("div", "prio"), input = el("input");
+      input.type = "text"; input.maxLength = 100; input.value = it.priority || "";
+      input.placeholder = "Priority, e.g. Warlock priority (empty clears it)";
+      input.setAttribute("aria-label", "Priority for " + it.name);
+      form.appendChild(input);
+      form.appendChild(button("Save", "priority"));
+      side.appendChild(form);
+      if (it.handling !== "council") {
+        var own = el("p", "gap");
+        own.appendChild(suggestButton(it));
+        side.appendChild(own);
+      }
+    }
+    d.appendChild(side);
+    return d;
+  }
+
+  function moreButton(it, open) {
+    var more = el("button", "more", "▾");
+    more.type = "button";
+    more.dataset.act = "more";
+    more.setAttribute("aria-expanded", open ? "true" : "false");
+    more.setAttribute("aria-label", "Details of " + it.name);
+    return more;
+  }
+
+  function itemRow(it) {
+    var officer = S.data.viewer.officer, open = !!S.open[it.id];
+    var card = el("article", "item" + (open ? " open" : "") + (it.id === S.target ? " target" : ""));
+    card.dataset.id = it.id;
+    var row = el("div", "row");
+    row.appendChild(icon(it));
+    row.appendChild(title(it));
+    var state = el("div", "state");
+    state.appendChild(el("span", "pill" + (it.handling ? " " + it.handling : ""),
+      it.handling === "council" ? "Council" : it.handling === "roll" ? "Roll" : "Undecided"));
+    if (it.priority) state.appendChild(el("span", "prio-text", it.priority));
+    row.appendChild(state);
+    row.appendChild(el("div", "drops" + (it.dropped ? " yes" : ""), dropsText(it)));
+    var act = el("div", "act");
+    if (officer) {
+      if (it.suggestions) act.appendChild(el("span", "sub", it.suggestions + " suggested"));
+      act.appendChild(voteButtons(it));
+    } else if (it.handling !== "council") {
+      act.appendChild(suggestButton(it));
+    }
+    row.appendChild(act);
+    row.appendChild(moreButton(it, open));
+    card.appendChild(row);
+    if (open) card.appendChild(itemDetail(it, officer));
+    return card;
+  }
+
+  function seenRow(it) {
+    var open = !!S.open[it.id];
+    var card = el("article", "item" + (open ? " open" : ""));
+    card.dataset.id = it.id;
+    var row = el("div", "row seen");
+    row.appendChild(icon(it));
+    row.appendChild(title(it, it.level ? "item level " + it.level : null));
+    var state = el("div", "state");
+    if (!it.raid && !it.boss) state.appendChild(el("span", "sub", "Wowhead doesn't say where it drops yet"));
+    row.appendChild(state);
+    var act = el("div", "act answer");
+    if (!it.raid) {
+      var pick = el("select");
+      pick.setAttribute("aria-label", "Raid for " + it.name);
+      [["", "Raid not known"]].concat(S.data.raids.map(function (r) { return [r, r]; })).forEach(function (r) {
+        var o = el("option", null, r[1]);
+        o.value = r[0];
+        pick.appendChild(o);
+      });
+      act.appendChild(pick);
+    }
+    act.appendChild(button("Add to the list", "add"));
+    act.appendChild(button("Not this one", "skip"));
+    row.appendChild(act);
+    row.appendChild(moreButton(it, open));
+    card.appendChild(row);
+    if (open) {
+      var d = el("div", "detail");
+      d.appendChild(stats(it));
+      card.appendChild(d);
+    }
+    return card;
+  }
+
+  // ---- the page ---------------------------------------------------------------------------
+
+  function emptyBox(heading, text, action, label) {
+    var box = $("empty");
+    box.textContent = "";
+    box.appendChild(el("h2", null, heading));
+    box.appendChild(el("p", null, text));
+    if (action) box.appendChild(button(label, action));
+    box.hidden = false;
+  }
+
+  function draw() {
+    var d = S.data, officer = d.viewer.officer;
+    $("signin").hidden = true;
+    $("main").hidden = false;
+    $("preview").hidden = !d.preview;
+    Array.prototype.forEach.call($("as").children, function (b) {
+      b.setAttribute("aria-pressed", (b.dataset.as === "officer") === officer ? "true" : "false");
+    });
+    var who = $("who");
+    who.textContent = "";
+    who.appendChild(el("b", null, d.viewer.name));
+    if (officer) who.appendChild(el("span", "badge", "Officer"));
+    $("tabs").hidden = !officer;
+    Array.prototype.forEach.call($("tabs").children, function (b) {
+      b.setAttribute("aria-pressed", b.dataset.tab === S.tab ? "true" : "false");
+    });
+    if (officer) {
+      $("n-vote").textContent = String(d.items.filter(function (i) { return !i.handling && !i.vote; }).length);
+      $("n-seen").textContent = String((d.seen || []).length);
+    }
+    $("lead").textContent = LEADS[S.tab];
+    drawFilters();
+    drawList();
+  }
+
+  function drawList() {
+    var all = source(), matching = all.filter(matches);
+    var shown = order(matching.filter(function (i) { return !hides(i); }));
+    var hidden = matching.length - shown.length;
+    var notYet = S.tab === "items" ? all.filter(function (i) { return !i.dropped; }).length : 0;
+    $("spoiler").hidden = S.tab !== "items" || notYet === 0;
+    $("spoilers").checked = S.spoilers;
+    $("spoiler-text").textContent = "Show items that haven't dropped for us yet (" + notYet + ")";
+    $("clear").hidden = !filtered();
+
+    var list = $("list"), grouped = S.tab === "seen" || (S.tab === "items" && S.f.sort === "boss"), last = null;
+    list.textContent = "";
+    shown.forEach(function (it) {
+      var key = (it.raid || "") + "|" + (it.boss || "");
+      if (grouped && key !== last) {
+        last = key;
+        var size = shown.filter(function (o) { return (o.raid || "") + "|" + (o.boss || "") === key; }).length;
+        var head = el("div", "group");
+        head.appendChild(el("h2", null, it.boss || (it.raid ? "Boss not known" : "Not placed yet")));
+        if (it.raid) head.appendChild(el("span", "raid", it.raid));
+        head.appendChild(el("span", "n", plural(size, "item")));
+        list.appendChild(head);
+      }
+      list.appendChild(S.tab === "seen" ? seenRow(it) : itemRow(it));
+    });
+
+    var what = S.tab === "seen" ? "newly seen item" : "item";
+    var count = "Showing " + shown.length + " of " + plural(all.length, what);
+    if (hidden) count += " · " + hidden + " not dropped yet " + (hidden === 1 ? "is" : "are") + " hidden";
+    $("count").textContent = count;
+
+    $("empty").hidden = true;
+    if (shown.length) return;
+    if (hidden && !filtered()) {
+      emptyBox("Nothing has dropped for us yet",
+        plural(hidden, "item") + " other players have seen " + (hidden === 1 ? "is" : "are") +
+        " on the list, hidden so nobody is spoiled before the raid.", "reveal", "Show them");
+    } else if (hidden) {
+      emptyBox("Nothing that has dropped for us matches",
+        plural(hidden, "match", "matches") + " among the items that haven't dropped yet.", "reveal", "Show them");
+    } else if (filtered()) {
+      emptyBox("No items match these filters", "Try fewer of them.", "clear", "Clear filters");
+    } else if (S.tab === "vote") {
+      emptyBox("Nothing needs your vote", "You've voted on every undecided item.");
+    } else if (S.tab === "seen") {
+      emptyBox("Nothing new", "Every epic other players have seen has been answered.");
+    } else {
+      emptyBox("The list is empty", "Items appear here once they drop in a raid or an officer adds them.");
+    }
+  }
+
+  // ---- doing things -----------------------------------------------------------------------
+
+  function find(id) {
+    var rows = S.tab === "seen" ? S.data.seen : S.data.items;
+    return rows.filter(function (i) { return i.id === id; })[0];
+  }
+
+  function replace(item) {
+    S.data.items = S.data.items.map(function (i) { return i.id === item.id ? item : i; });
+  }
+
+  function send(path, body, done) {
+    if (S.busy) return;
+    S.busy = true;
+    api(path, body).then(done).catch(function (e) {
+      if (e.message !== "signed out") toast(e.message, true);
+      return load(true);
+    }).then(function () { S.busy = false; });
+  }
+
+  function act(what, target) {
+    if (what === "reveal") { S.spoilers = true; remember(); drawList(); return; }
+    if (what === "clear") { clearFilters(); return; }
+    var card = target.closest(".item"), id = Number(card.dataset.id), it = find(id);
+    if (!it) return;
+    if (what === "more") {
+      if (S.open[id]) delete S.open[id]; else S.open[id] = true;
+      drawList();
+    } else if (what === "suggest") {
+      send("items/" + id + "/suggest", {}, function (r) {
+        replace(r.item);
+        toast(r.item.suggested ? "Suggested for council." : "Suggestion taken back.");
+        draw();
+      });
+    } else if (what === "vote") {
+      var choice = target.closest("button").dataset.choice;
+      send("items/" + id + "/vote", { choice: choice }, function (r) {
+        replace(r.item);
+        var decided = r.item.handling ? " Decided: " + r.item.handling + "." : "";
+        toast("Your vote: " + choice + "." + decided);
+        draw();
+      });
+    } else if (what === "priority") {
+      var text = card.querySelector(".prio input").value;
+      send("items/" + id + "/priority", { text: text }, function (r) {
+        replace(r.item);
+        toast(r.item.priority ? "Priority set." : "Priority cleared.");
+        draw();
+      });
+    } else if (what === "add" || what === "skip") {
+      var pick = card.querySelector(".answer select");
+      var body = { action: what === "add" ? "import" : "skip", raid: pick && pick.value ? pick.value : null };
+      send("seen/" + id, body, function (r) {
+        S.data.seen = S.data.seen.filter(function (i) { return i.id !== id; });
+        if (r.item) S.data.items.push(r.item);
+        toast(what === "add" ? "Added to the list: " + it.name + "." : "Left off: " + it.name + ".");
+        draw();
+      });
+    }
+  }
+
+  function clearFilters() {
+    S.f.q = S.f.raid = S.f.boss = S.f.slot = S.f.type = S.f.cls = "";
+    S.f.status = {};
+    S.f.mine = false;
+    $("q").value = "";
+    remember();
+    draw();
+  }
+
+  function fromHash() {
+    var hash = location.hash.replace(/^#/, ""), m = /^item=(\d+)$/.exec(hash);
+    if (m) { S.target = Number(m[1]); S.open[S.target] = true; S.tab = "items"; }
+    if (hash === "vote" || hash === "seen") S.tab = hash;
+  }
+
+  function wire() {
+    $("list").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-act]");
+      if (b) act(b.dataset.act, b);
+    });
+    $("list").addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && e.target.closest(".prio input")) act("priority", e.target);
+    });
+    $("empty").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-act]");
+      if (b) act(b.dataset.act, b);
+    });
+    $("filters").addEventListener("submit", function (e) { e.preventDefault(); });
+    $("q").addEventListener("input", function () {
+      S.f.q = this.value.trim();
+      this.classList.toggle("set", S.f.q !== "");
+      drawList();
+    });
+    [["f-raid", "raid"], ["f-boss", "boss"], ["f-slot", "slot"], ["f-type", "type"], ["f-class", "cls"],
+      ["sort", "sort"]].forEach(function (pair) {
+      $(pair[0]).addEventListener("change", function () { S.f[pair[1]] = this.value; remember(); draw(); });
+    });
+    $("f-status").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-status]");
+      if (!b) return;
+      if (S.f.status[b.dataset.status]) delete S.f.status[b.dataset.status]; else S.f.status[b.dataset.status] = true;
+      draw();
+    });
+    $("f-mine").addEventListener("change", function () { S.f.mine = this.checked; draw(); });
+    $("f-lighter").addEventListener("change", function () { S.f.lighter = this.checked; remember(); draw(); });
+    $("clear").addEventListener("click", clearFilters);
+    $("spoilers").addEventListener("change", function () { S.spoilers = this.checked; remember(); drawList(); });
+    $("tabs").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-tab]");
+      if (!b) return;
+      S.tab = b.dataset.tab;
+      S.target = null;
+      history.replaceState(null, "", S.tab === "items" ? location.pathname : "#" + S.tab);
+      draw();
+    });
+    $("as").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-as]");
+      if (!b) return;
+      document.cookie = "preview_as=" + b.dataset.as + "; path=/; SameSite=Lax";
+      load();
+    });
+    window.addEventListener("hashchange", function () { fromHash(); if (S.data) draw(); });
+    // Other people vote too: look again every minute while the page is in view and nothing is being typed.
+    setInterval(function () {
+      var typing = document.activeElement && /^(INPUT|SELECT)$/.test(document.activeElement.tagName);
+      if (S.data && !document.hidden && !S.busy && !typing) load(true);
+    }, 60000);
+  }
+
+  recall();
+  fromHash();
+  wire();
+  load().then(function () {
+    if (S.target === null) return;
+    var card = document.querySelector('.item[data-id="' + S.target + '"]');
+    if (card) card.scrollIntoView({ block: "center" });
+  });
+})();
