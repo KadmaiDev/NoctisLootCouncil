@@ -117,7 +117,8 @@ class Store:
         with self.conn:
             for table in ("votes", "suggestions", "item_sources", "drops"):
                 self.conn.execute(f"DELETE FROM {table} WHERE item_id = ?", (item_id,))
-            self.conn.execute("DELETE FROM posts WHERE kind IN ('officer', 'items') AND key = ?", (str(item_id),))
+            self.conn.execute("DELETE FROM posts WHERE kind IN ('officer', 'items', 'discuss') AND key = ?",
+                              (str(item_id),))
             self.conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
             self.conn.execute("INSERT OR REPLACE INTO removed_items(item_id, name, removed_at, removed_by) "
                               "VALUES(?, ?, ?, ?)", (item_id, row["name"], self.now(), by))
@@ -842,6 +843,11 @@ class Store:
                                  (kind, len(prefix), prefix))
         return [r["key"] for r in rows]
 
+    def post_with_thread(self, kind: str, thread_id: int) -> str | None:
+        """The key of the post of this kind whose thread it is."""
+        row = self.conn.execute("SELECT key FROM posts WHERE kind = ? AND thread_id = ?", (kind, thread_id)).fetchone()
+        return row["key"] if row else None
+
     def forget_post(self, kind: str, key: str) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM posts WHERE kind = ? AND key = ?", (kind, key))
@@ -1247,6 +1253,40 @@ class Store:
     def forget_roster_post(self, key: str) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM roster_posts WHERE key = ?", (key,))
+
+    # ---- who is signed in to the loot page (auth.py) -------------------------
+
+    def open_session(self, user_id: int, seconds: int, keep: int = 10) -> str:
+        """A new session for a Discord account; returns the token its cookie holds. Sessions that
+        have run out go, and so do a person's oldest beyond `keep` (one a device, more or less)."""
+        token = secrets.token_urlsafe(32)
+        now = self.now()
+        with self.conn:
+            self.conn.execute("DELETE FROM web_sessions WHERE expires_at <= ?", (now,))
+            self.conn.execute("INSERT INTO web_sessions(token_hash, user_id, created_at, seen_at, expires_at) "
+                              "VALUES(?, ?, ?, ?, ?)", (_hash_token(token), user_id, now, now, now + seconds))
+            self.conn.execute(
+                "DELETE FROM web_sessions WHERE user_id = ? AND token_hash NOT IN (SELECT token_hash FROM "
+                "web_sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)", (user_id, user_id, keep))
+        return token
+
+    def session_user(self, token: str) -> int | None:
+        """The Discord account a session cookie belongs to, while it lasts."""
+        if not token:
+            return None
+        row = self.conn.execute("SELECT user_id, seen_at FROM web_sessions WHERE token_hash = ? AND expires_at > ?",
+                                (_hash_token(token), self.now())).fetchone()
+        if row is None:
+            return None
+        if self.now() - row["seen_at"] >= 3600:  # roughly when it was last used, without a write a request
+            with self.conn:
+                self.conn.execute("UPDATE web_sessions SET seen_at = ? WHERE token_hash = ?",
+                                  (self.now(), _hash_token(token)))
+        return row["user_id"]
+
+    def close_session(self, token: str) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM web_sessions WHERE token_hash = ?", (_hash_token(token),))
 
     def token_owner(self, token: str) -> tuple[str, str] | None:
         if not token:

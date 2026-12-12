@@ -29,6 +29,14 @@ class Config:
     # The raids an item seen by other players can be put under when an officer imports it.
     raids: tuple[str, ...] = ("Barrow Deeps", "Hyjal Summit", "Onyxia's Lair")
     ch_in_game_chat: int = 0  # the game's guild chat channel, to clear of "not linked" lines (cogs/chatcleanup.py)
+    # The loot page (web.py, auth.py): on once it has its public address and the application's client secret.
+    web_url: str = ""                  # e.g. https://loot.example.org, as people type it
+    client_secret: str = ""            # the Discord application's, for "Sign in with Discord"
+    viewer_role_ids: tuple[int, ...] = ()  # who may open the page besides the officers
+
+    @property
+    def page_on(self) -> bool:
+        return bool(self.web_url and self.client_secret)
 
 
 def _int(name: str, default: int = 0) -> int:
@@ -38,6 +46,13 @@ def _int(name: str, default: int = 0) -> int:
     if not raw.isdigit():
         raise SystemExit(f"{name} in .env must be a number (got {raw!r}).")
     return int(raw)
+
+
+def _ids(name: str) -> tuple[int, ...]:
+    parts = [p.strip() for p in os.getenv(name, "").split(",") if p.strip()]
+    if not all(p.isdigit() for p in parts):
+        raise SystemExit(f"{name} in .env must be role IDs separated by commas.")
+    return tuple(int(p) for p in parts)
 
 
 def load(require_discord: bool = True) -> Config:
@@ -63,7 +78,12 @@ def load(require_discord: bool = True) -> Config:
         revealed_watch=os.getenv("REVEALED_WATCH", "0").strip().lower() in ("1", "yes", "on", "true"),
         raids=tuple(r.strip()[:100] for r in os.getenv("RAIDS", "").split(",") if r.strip()) or Config.raids,
         ch_in_game_chat=_int("CHANNEL_IN_GAME_CHAT"),
+        web_url=os.getenv("WEB_URL", "").strip().rstrip("/"),
+        client_secret=os.getenv("DISCORD_CLIENT_SECRET", "").strip(),
+        viewer_role_ids=_ids("VIEWER_ROLE_IDS"),
     )
+    if cfg.web_url and not cfg.web_url.startswith(("https://", "http://")):
+        raise SystemExit("WEB_URL in .env must start with https:// (the address of the loot page).")
     if require_discord:
         missing = [name for name, value in (
             ("DISCORD_TOKEN", cfg.token), ("GUILD_ID", cfg.guild_id), ("OFFICER_ROLE_ID", cfg.officer_role_id),

@@ -81,7 +81,7 @@ button { cursor: pointer; }
 .item { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 6px; }
 .item.open { border-color: var(--line-strong); }
 .item.target { box-shadow: 0 0 0 2px var(--amber); }
-.row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 170px 200px 240px 28px;
+.row { display: grid; grid-template-columns: 40px minmax(0, 1fr) 160px 190px 290px 28px;
        gap: 4px 12px; align-items: center; padding: 8px 10px; }
 .row.seen { grid-template-columns: 40px minmax(0, 1fr) minmax(0, 240px) auto 28px; }
 .icon { width: 40px; height: 40px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--raised); display: block; }
@@ -136,6 +136,8 @@ button { cursor: pointer; }
 .signin h1 { font-size: 40px; color: var(--amber); margin: 14px 0 6px; }
 .signin p { color: var(--muted); margin: 0 0 18px; }
 .signin .button { padding: 9px 20px; font-size: 16px; }
+.signin .small { font-size: 13px; margin-top: 18px; }
+.who .link { margin-left: 10px; }
 
 .toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 9; max-width: calc(100vw - 32px);
          background: var(--raised); border: 1px solid var(--line-strong); border-radius: 10px; padding: 9px 16px; box-shadow: 0 6px 24px rgba(0,0,0,.5); }

@@ -33,7 +33,14 @@ def main() -> None:
     store = Store(db.connect(sys.argv[1]), ZoneInfo(os.getenv("TIMEZONE", "Europe/London")))
     app = web.Application()
     raids = tuple(r.strip() for r in os.getenv("RAIDS", "").split(",") if r.strip()) or config.Config.raids
-    add_routes(app, Site(store, viewer_of, raids=raids, preview=True))
+    threads: set[int] = set()  # "Open discussion" pressed here; in the bot it starts a Discord thread
+
+    async def discuss(item_id: int, by: str) -> str:
+        threads.add(item_id)
+        return "https://discord.com/channels/0/0"
+
+    add_routes(app, Site(store, viewer_of, raids=raids, preview=True, discuss=discuss,
+                         thread_of=lambda item_id: "https://discord.com/channels/0/0" if item_id in threads else None))
     print("The loot page, on a copy: http://127.0.0.1:%d/loot/" % port)
     web.run_app(app, host="127.0.0.1", port=port, print=None)
 

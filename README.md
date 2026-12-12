@@ -107,6 +107,7 @@ Copy `.env.example` to `.env` and fill it in. Turn on Developer Mode in Discord 
 | `TIMEZONE` | for raid nights and dates in posts (default `Europe/London`; a raid night runs until 06:00) |
 | `RELEASE_CHECK` | `0` turns off the companion's update notice (the bot asks GitHub for the newest companion release about once an hour; default on) |
 | `REVEALED_WATCH` | `1` turns on [epics seen by other players](#epics-seen-by-other-players): the bot reads one page of foreverchanges.pro every six hours (default off) |
+| `WEB_URL`, `DISCORD_CLIENT_SECRET`, `VIEWER_ROLE_IDS` | optional, for [the loot page](#the-loot-page): its public address, the application's client secret, and the roles that may open it (IDs separated by commas; officers always can). The page is off until the first two are set |
 | `RAIDS` | your raids, separated by commas (default `Barrow Deeps, Hyjal Summit, Onyxia's Lair`): the ones an officer can put such an item under, and an item Wowhead places anywhere else isn't shown |
 
 ### 4. Run it
@@ -150,6 +151,8 @@ location /api/ {
     client_max_body_size 32m;
 }
 ```
+
+With [the loot page](#the-loot-page) on, forward `/loot/*` and `/auth/*` the same way (`reverse_proxy /loot/* 127.0.0.1:8080`, and so on), and nothing else.
 
 Check it from outside: `https://loot.example.org/api/health` should answer `{"ok": true}`. The companion app's "bot address" is then `https://loot.example.org`.
 
@@ -206,6 +209,20 @@ Everything is in the one SQLite file. A consistent copy while the bot runs: `sql
 The posts are edited in place as votes, priorities, suggestions and uploads change things; restarting the bot never reposts. If a post is deleted, the bot posts it again on the next change.
 
 An item that hasn't dropped for us yet is behind a spoiler on #loot-items and #loot-priorities (its name, picture and details; tap to see them), for raiders who'd rather not see loot before it drops. Its status, priority and Suggest button stay visible. The officers' post shows it plainly, with where it was found. The spoiler goes once it drops in our raid.
+
+### The loot page
+
+The same list as one web page: every item with filters (raid, boss, slot, type, class, status), a switch for items that haven't dropped for us yet (hidden until you turn it on, and remembered in your browser), **Suggest for council** for raiders, and for officers their votes, priorities and the [epics seen by other players](#epics-seen-by-other-players). A vote or suggestion on the page is the same vote as the button in Discord: the posts follow, and so does the game.
+
+Officers also get **Open discussion** on an item: the bot posts one line in #loot-officers and starts a thread on it, named after the item, and the page links to it from then on. Only items somebody wants to talk about get a thread. Delete the thread in Discord and its line goes with it. (The bot needs **Create Public Threads** in #loot-officers for this.)
+
+To turn it on:
+
+1. In the Discord application, **OAuth2**: add the redirect `https://loot.example.org/auth/callback` (your address), and copy the **Client Secret**.
+2. In `.env`: `WEB_URL=https://loot.example.org`, `DISCORD_CLIENT_SECRET=` the secret, and `VIEWER_ROLE_IDS=` the roles that may read #loot-items (officers are let in by `OFFICER_ROLE_ID`).
+3. In the reverse proxy, forward `/loot/*` and `/auth/*` to the bot as well as `/api/*`.
+
+**What the page knows about you.** "Sign in with Discord" asks Discord for one thing: who you are (the `identify` scope: your account's ID and name; no email, no list of your servers, no messages). The bot then looks that account up in its own server, as it can any member, to read its roles, and hands Discord's token straight back; it is never stored. What's kept is a session: a random token in a cookie in your browser and its hash in the bot's database, for 30 days or until you press **Sign out**. Roles are read again as you use the page, at most once a minute, so a role taken away in Discord closes the page. The page loads nothing from anywhere but the bot (no fonts, scripts or trackers from elsewhere), and your votes and suggestions are stored under your Discord ID and server name, as the buttons' are.
 
 ### Epics seen by other players
 

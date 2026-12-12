@@ -75,10 +75,44 @@
     toast.timer = setTimeout(function () { t.hidden = true; }, bad ? 6000 : 2500);
   }
 
+  var SIGNIN = {
+    denied: "You're signed in to Discord, but this page is for Noctis raiders. If you've just been given your role, try again.",
+    cancelled: "Discord didn't sign you in. Try again when you're ready.",
+    failed: "That sign-in didn't go through. Try again.",
+    later: "Discord isn't answering just now. Try again in a minute."
+  };
+
+  // Why the last sign-in didn't let anyone in (?signin=...), read before the address is tidied.
+  var turnedAway = (/[?&]signin=([a-z]+)/.exec(location.search) || [])[1];
+
   function signedOut() {
     $("main").hidden = true;
     $("tabs").hidden = true;
+    $("who").textContent = "";
+    if (SIGNIN[turnedAway]) $("signin-text").textContent = SIGNIN[turnedAway];
+    turnedAway = null;
     $("signin").hidden = false;
+  }
+
+  // Where a link from Discord pointed (#item=...) survives the trip to Discord's sign-in and back.
+  function keepPlace() {
+    try { if (location.hash) sessionStorage.setItem(KEPT + ".place", location.hash); } catch (e) { /* no matter */ }
+  }
+
+  function backToPlace() {
+    try {
+      var place = sessionStorage.getItem(KEPT + ".place");
+      sessionStorage.removeItem(KEPT + ".place");
+      if (place && !location.hash) history.replaceState(null, "", location.pathname + place);
+    } catch (e) { /* no matter */ }
+    if (location.search) history.replaceState(null, "", location.pathname + location.hash);
+  }
+
+  function signOut() {
+    fetch("/auth/logout", { method: "POST", credentials: "same-origin" }).then(function () {
+      S.data = null;
+      signedOut();
+    }).catch(function () { toast("Couldn't sign out just now.", true); });
   }
 
   function load(quiet) {
@@ -294,6 +328,17 @@
       form.appendChild(input);
       form.appendChild(button("Save", "priority"));
       side.appendChild(form);
+      if (it.thread) {
+        var talk = el("p", "gap"), link = el("a", null, "Discussion in the officers' channel");
+        link.href = it.thread; link.target = "_blank"; link.rel = "noopener noreferrer";
+        talk.appendChild(link);
+        side.appendChild(talk);
+      } else if (S.data.discussion) {
+        var open = el("p", "gap"), start = button("Open discussion", "discuss");
+        start.title = "Starts a thread about this item in the officers' channel on Discord";
+        open.appendChild(start);
+        side.appendChild(open);
+      }
       if (it.handling !== "council") {
         var own = el("p", "gap");
         own.appendChild(suggestButton(it));
@@ -328,7 +373,9 @@
     row.appendChild(el("div", "drops" + (it.dropped ? " yes" : ""), dropsText(it)));
     var act = el("div", "act");
     if (officer) {
-      if (it.suggestions) act.appendChild(el("span", "sub", it.suggestions + " suggested"));
+      var notes = [it.thread ? "in discussion" : null, it.suggestions ? it.suggestions + " suggested" : null];
+      notes = notes.filter(Boolean).join(" · ");
+      if (notes) act.appendChild(el("span", "sub", notes));
       act.appendChild(voteButtons(it));
     } else if (it.handling !== "council") {
       act.appendChild(suggestButton(it));
@@ -397,6 +444,12 @@
     who.textContent = "";
     who.appendChild(el("b", null, d.viewer.name));
     if (officer) who.appendChild(el("span", "badge", "Officer"));
+    if (!d.preview) {
+      var out = el("button", "link", "Sign out");
+      out.type = "button";
+      out.addEventListener("click", signOut);
+      who.appendChild(out);
+    }
     $("tabs").hidden = !officer;
     Array.prototype.forEach.call($("tabs").children, function (b) {
       b.setAttribute("aria-pressed", b.dataset.tab === S.tab ? "true" : "false");
@@ -510,6 +563,12 @@
         toast(r.item.priority ? "Priority set." : "Priority cleared.");
         draw();
       });
+    } else if (what === "discuss") {
+      send("items/" + id + "/discuss", {}, function (r) {
+        replace(r.item);
+        toast("Thread opened in the officers' channel.");
+        draw();
+      });
     } else if (what === "add" || what === "skip") {
       var pick = card.querySelector(".answer select");
       var body = { action: what === "add" ? "import" : "skip", raid: pick && pick.value ? pick.value : null };
@@ -592,8 +651,10 @@
   }
 
   recall();
+  backToPlace();
   fromHash();
   wire();
+  $("signin-link").addEventListener("click", keepPlace);
   load().then(function () {
     if (S.target === null) return;
     var card = document.querySelector('.item[data-id="' + S.target + '"]');

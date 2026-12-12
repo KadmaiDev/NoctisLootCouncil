@@ -216,6 +216,15 @@ CREATE TABLE IF NOT EXISTS tokens (
     last_used_at INTEGER
 );
 
+-- Who is signed in to the loot page (auth.py). The cookie holds a random token; only its hash is kept.
+CREATE TABLE IF NOT EXISTS web_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL,                 -- the Discord account
+    created_at INTEGER NOT NULL,
+    seen_at    INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+
 -- Level milestones (milestones.py). The settings are in `meta` (ms_on, ms_guild, ms_channel, ms_levels,
 -- ms_since). Characters of the guild as the newest roster read that had them showed them. A newer read
 -- with a lower level, or a level-up from below the one before it, is a character deleted and made again

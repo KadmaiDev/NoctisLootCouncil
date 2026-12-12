@@ -239,6 +239,11 @@ class FakeDiscord:
         self.gateway_connections = 0
         self.identified_intents = 0
         self.forbid_deletes = False
+        # "Sign in with Discord" (the loot page): codes waiting to be exchanged, tokens out, tokens handed back.
+        self.client_secret = "fake-client-secret"
+        self.oauth_codes: dict[str, Member] = {}
+        self.oauth_tokens: dict[str, Member] = {}
+        self.oauth_revoked: list[str] = []
         self.refused_deletes = 0
         self._ws: web.WebSocketResponse | None = None
         self._seq = 0
@@ -261,6 +266,35 @@ class FakeDiscord:
         self.members[m.id] = m
         return m
 
+    def oauth_code(self, member: Member) -> str:
+        """The person approved "Sign in with Discord": the code Discord sends their browser back with."""
+        code = f"code-{self.new_id()}"
+        self.oauth_codes[code] = member
+        return code
+
+    async def _oauth(self, request: web.Request, path: str) -> web.Response:
+        """The token endpoints, which take a form and the application's ID and secret."""
+        import base64
+        form = await request.post()
+        wanted = "Basic " + base64.b64encode(f"{self.app_id}:{self.client_secret}".encode()).decode()
+
+        def answer(status: int, data: dict) -> web.Response:
+            return web.Response(status=status, body=json.dumps(data).encode(), headers={"Content-Type": "application/json"})
+
+        if request.headers.get("Authorization") != wanted:
+            return answer(401, {"error": "invalid_client"})
+        if path == "/oauth2/token/revoke":
+            token = str(form.get("token") or "")
+            self.oauth_tokens.pop(token, None)
+            self.oauth_revoked.append(token)
+            return answer(200, {})
+        member = self.oauth_codes.pop(str(form.get("code") or ""), None)  # a code works once
+        if member is None or form.get("grant_type") != "authorization_code" or not form.get("redirect_uri"):
+            return answer(400, {"error": "invalid_grant"})
+        token = f"token-{self.new_id()}"
+        self.oauth_tokens[token] = member
+        return answer(200, {"access_token": token, "token_type": "Bearer", "expires_in": 604800, "scope": "identify"})
+
     def add_channel(self, name: str) -> Channel:
         ch = Channel(self.new_id(), name)
         self.channels[ch.id] = ch
@@ -281,6 +315,16 @@ class FakeDiscord:
     def delete_message(self, message: Message) -> None:
         """Someone deletes a post (the bot isn't told, as with a moderator's delete it missed)."""
         message.deleted = True
+
+    async def delete_thread(self, thread: Channel) -> None:
+        """Someone deletes a thread: the bot is told, as Discord tells it."""
+        del self.channels[thread.id]
+        for ch in self.channels.values():
+            for m in ch.messages.values():
+                if m.thread is thread:
+                    m.thread = None
+        await self._dispatch("THREAD_DELETE", {"id": str(thread.id), "guild_id": str(self.guild_id),
+                                               "parent_id": str(thread.parent_id), "type": 11})
 
     def guild_payload(self) -> dict:
         return {
@@ -417,6 +461,13 @@ class FakeDiscord:
     async def _rest(self, request: web.Request) -> web.Response:
         path = "/" + request.match_info["path"]
         self.requests.append((request.method, path))
+        if path in ("/oauth2/token", "/oauth2/token/revoke") and request.method == "POST":
+            return await self._oauth(request, path)
+        bearer = request.headers.get("Authorization", "")
+        if path == "/users/@me" and bearer.startswith("Bearer "):  # a person's token, not the bot's
+            member = self.oauth_tokens.get(bearer[len("Bearer "):])
+            status, data = (200, member.user_payload()) if member else (401, {"message": "401: Unauthorized", "code": 0})
+            return web.Response(status=status, body=json.dumps(data).encode(), headers={"Content-Type": "application/json"})
         body: Any = None
         uploads: list[str] = []
         if request.can_read_body:
@@ -475,6 +526,11 @@ class FakeDiscord:
             return 200, self.commands
         if p[0] == "channels":
             return self._channel_route(method, p, query, body)
+        if p[0] == "guilds" and p[2] == "members" and method == "GET" and p[3].isdigit():
+            member = self.members.get(int(p[3]))
+            if member is None:
+                return self._error(404, 10007, "Unknown Member")
+            return 200, member.member_payload()
         if p[0] == "interactions" and p[3] == "callback" and method == "POST":
             return self._interaction_callback(p[2], body)
         if p[0] == "webhooks":

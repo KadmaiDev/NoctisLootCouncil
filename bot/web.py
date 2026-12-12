@@ -95,12 +95,16 @@ class Site:
     def __init__(self, store: Store, viewer_of: ViewerOf, *, raids: tuple[str, ...] = (),
                  changed: Callable[[int], None] = lambda item_id: None,
                  answered: Callable[[int, int], None] = lambda channel_id, message_id: None,
+                 thread_of: Callable[[int], str | None] = lambda item_id: None,
+                 discuss: Callable[[int, str], Awaitable[str | None]] | None = None,
                  preview: bool = False):
         self.store = store
         self.viewer_of = viewer_of
         self.raids = raids          # the raids an officer can put a newly seen item under
         self.changed = changed      # an item's votes, suggestions or priority changed: its posts are stale
         self.answered = answered    # a newly seen item was answered here: its officers' post can go
+        self.thread_of = thread_of  # the officers' Discord thread about an item, if one is open
+        self.discuss = discuss      # opens that thread (item, by whom) and returns its address
         self.preview = preview      # the preview tool's page: it shows a raider/officer switch
 
     # ---- what the page shows ------------------------------------------------
@@ -118,14 +122,16 @@ class Site:
         if viewer.officer:
             t = state.tally
             row.update({"council": t.council, "roll": t.roll, "vote": votes.get(state.id),
-                        "suggested_by": list(state.suggested_by), "priority_by": state.priority_by})
+                        "suggested_by": list(state.suggested_by), "priority_by": state.priority_by,
+                        "thread": self.thread_of(state.id)})
         return row
 
     def listing(self, viewer: Viewer) -> dict:
         suggested, votes = self.store.marks_of(viewer.user_id)
         items = [self.item(s, viewer, suggested, votes) for s in self.store.item_states()]
         out = {"viewer": {"name": viewer.name, "officer": viewer.officer}, "preview": self.preview,
-               "needed": self.store.votes_to_decide, "classes": list(wearable.CLASSES), "items": items}
+               "needed": self.store.votes_to_decide, "classes": list(wearable.CLASSES), "items": items,
+               "discussion": self.discuss is not None}
         seen: list[dict] = []
         if viewer.officer:
             for found, _, _, _ in self.store.revealed_open():
@@ -214,6 +220,15 @@ class Site:
         self.changed(item_id)
         return self._row(item_id, viewer)
 
+    async def discussion(self, request: web.Request) -> web.Response:
+        """An officer wants an item talked over: its thread in the officers' channel, made if there is none."""
+        viewer, item_id, _ = await self._change(request, officer=True)
+        if self.discuss is None or not self.store.item_exists(item_id):
+            return _gone()
+        if await self.discuss(item_id, viewer.name) is None:
+            return web.json_response({"ok": False, "error": "Discord wouldn't open a thread. The bot may need Create Public Threads in the officers' channel."}, status=502)
+        return self._row(item_id, viewer)
+
     async def answer(self, request: web.Request) -> web.Response:
         """An officer's answer to a newly seen item: on the list (under a raid, or where Wowhead says
         it drops), or not this one. The first answer stands, here as in Discord."""
@@ -293,4 +308,5 @@ def add_routes(app: web.Application, site: Site) -> None:
     app.router.add_post("/loot/api/items/{item:\\d+}/suggest", site.suggest)
     app.router.add_post("/loot/api/items/{item:\\d+}/vote", site.vote)
     app.router.add_post("/loot/api/items/{item:\\d+}/priority", site.priority)
+    app.router.add_post("/loot/api/items/{item:\\d+}/discuss", site.discussion)
     app.router.add_post("/loot/api/seen/{item:\\d+}", site.answer)

@@ -24,7 +24,9 @@ from discord.ext import commands
 
 from . import (forecast, importer, iteminfo, milestones, releases, render, revealed, roster, titleimage,
                warcraftlogs)
+from . import web as page
 from .api import create_app
+from .auth import Auth, Person
 from .checks import NotOfficer
 from .config import Config
 from .db import connect
@@ -81,6 +83,7 @@ class LootBot(commands.Bot):
         self.lookup = iteminfo.fetch
         self.fetch_icon = iteminfo.fetch_icon
         self._http: aiohttp.ClientSession | None = None
+        self._page_tasks: set[asyncio.Task] = set()
         self._lookup_paused_until = 0.0
         self._app_emojis: dict[str, str] | None = None
         self._emoji_failed: set[str] = set()
@@ -101,7 +104,10 @@ class LootBot(commands.Bot):
         self.tree.copy_global_to(guild=self.guild_obj)
         synced = await self.tree.sync(guild=self.guild_obj)
         log.info("Synced %d commands to guild %s", len(synced), self.config.guild_id)
-        self._runner = web.AppRunner(create_app(self.store, self.notify), access_log=None)
+        app = create_app(self.store, self.notify)
+        if self.config.page_on:
+            self._add_page(app)
+        self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
         await web.TCPSite(self._runner, self.config.api_host, self.config.api_port).start()
         log.info("API listening on http://%s:%d", self.config.api_host, self.config.api_port)
@@ -126,6 +132,95 @@ class LootBot(commands.Bot):
         if self._http:
             await self._http.close()
         await super().close()
+
+    # ---- the loot page (web.py, auth.py) --------------------------------------
+
+    def _add_page(self, app: web.Application) -> None:
+        """Serve the loot page from the bot's web app: Discord signs people in, the bot says who they are
+        in the server, and what they do on the page reaches the posts as a button press would."""
+        cfg = self.config
+        auth = Auth(self.store, base_url=cfg.web_url, client_secret=cfg.client_secret,
+                    client_id=lambda: self.application_id, api=lambda: discord.http.Route.BASE,
+                    session=self._session, member=self.page_member,
+                    viewer_roles=frozenset(cfg.viewer_role_ids), officer_role=cfg.officer_role_id)
+        auth.add_routes(app)
+        page.add_routes(app, page.Site(
+            self.store, auth.viewer_of, raids=tuple(self.raid_choices()), changed=lambda item_id: self.notify(),
+            answered=lambda channel_id, message_id: self._later(self._delete_message(channel_id, message_id)),
+            thread_of=self.discussion_url, discuss=self.open_discussion))
+        log.info("The loot page is on at %s/loot/", cfg.web_url)
+
+    def _later(self, work) -> None:
+        """Start something the page asked for without making its request wait for Discord."""
+        task = asyncio.create_task(work)
+        self._page_tasks.add(task)
+        task.add_done_callback(self._page_tasks.discard)
+
+    async def page_member(self, user_id: int) -> Person | None:
+        """An account as a member of the server, asked of Discord each time: without the members
+        intent the bot's own copy of someone's roles can be old."""
+        guild = self.get_guild(self.config.guild_id)
+        if guild is None:
+            raise RuntimeError("not connected to the server yet")
+        try:
+            member = await guild.fetch_member(user_id)
+        except discord.NotFound:
+            return None
+        return Person(member.id, member.display_name, frozenset(r.id for r in member.roles))
+
+    async def _delete_message(self, channel_id: int, message_id: int) -> None:
+        channel = self._text_channel(channel_id)
+        if channel is None:
+            return
+        try:
+            await channel.get_partial_message(message_id).delete()
+        except discord.NotFound:
+            pass
+        except discord.HTTPException as exc:
+            log.warning("Could not delete post %s: %s", message_id, exc)
+
+    def discussion_url(self, item_id: int) -> str | None:
+        """The officers' thread about an item, if one has been opened."""
+        post = self.store.get_post("discuss", str(item_id))
+        if post is None or not post.thread_id:
+            return None
+        return f"https://discord.com/channels/{self.config.guild_id}/{post.thread_id}"
+
+    async def open_discussion(self, item_id: int, by: str) -> str | None:
+        """A thread in #loot-officers about one item, started from the page when officers want to talk
+        it over: one line in the channel with the thread on it, and nothing for items nobody
+        discusses. Returns the thread's address; None if it couldn't be made."""
+        async with self._locks[f"discuss:{item_id}"]:
+            url = self.discussion_url(item_id)
+            if url:
+                return url
+            state = self.store.item_state(item_id)
+            channel = self._text_channel(self.config.ch_officers)
+            if state is None or channel is None:
+                return None
+            line = (f"**{render.md(state.name)}**: discussion opened by {render.md(by)}. "
+                    f"<{self.config.web_url}/loot/#item={item_id}>")
+            message = None
+            try:
+                message = await channel.send(line, allowed_mentions=NO_MENTIONS)
+                thread = await message.create_thread(name=state.name[:100])
+            except discord.HTTPException as exc:
+                log.warning("Could not open a discussion about %s: %s", state.name, exc)
+                if message is not None:
+                    await self._delete_message(channel.id, message.id)
+                return None
+            self.store.save_post(Post("discuss", str(item_id), channel.id, message.id, thread.id, ""))
+            return self.discussion_url(item_id)
+
+    async def on_raw_thread_delete(self, payload: discord.RawThreadDeleteEvent) -> None:
+        """A discussion deleted in Discord: its line goes too, and the page offers to open one again."""
+        key = self.store.post_with_thread("discuss", payload.thread_id)
+        if key is None:
+            return
+        post = self.store.get_post("discuss", key)
+        self.store.forget_post("discuss", key)
+        if post is not None:
+            await self._delete_message(post.channel_id, post.message_id)
 
     async def on_ready(self) -> None:
         log.info("Logged in as %s (%s)", self.user, self.user.id if self.user else "?")
