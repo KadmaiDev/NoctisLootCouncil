@@ -9,7 +9,7 @@ local KNOWN_EVENTS = {
     LOOT_READY = true, LOOT_OPENED = true, CHAT_MSG_LOOT = true, START_LOOT_ROLL = true,
     ENCOUNTER_LOOT_RECEIVED = true, CHAT_MSG_SYSTEM = true, GET_ITEM_INFO_RECEIVED = true,
     CHAT_MSG_ADDON = true, PLAYER_ENTERING_WORLD = true, TRAIT_CONFIG_UPDATED = true,
-    GUILD_ROSTER_UPDATE = true, PLAYER_GUILD_UPDATE = true,
+    GUILD_ROSTER_UPDATE = true, PLAYER_GUILD_UPDATE = true, GROUP_ROSTER_UPDATE = true, ENCOUNTER_START = true,
 }
 
 -- A secret value: issecretvalue says so, and using it the ways the game forbids throws.

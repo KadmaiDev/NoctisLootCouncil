@@ -32,3 +32,4 @@ Export.lua
 LootWindow.lua
 Milestones.lua
 MilestonesChat.lua
+Preview.lua

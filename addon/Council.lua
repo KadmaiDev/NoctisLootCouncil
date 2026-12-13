@@ -52,6 +52,12 @@ local token = 0
 
 function ns.CouncilSession() return session end
 
+-- Forgets the session without a word (the preview ending).
+function ns.DropCouncil()
+    session, token = nil, token + 1
+    if ns.CouncilChanged then ns.CouncilChanged() end
+end
+
 local function Changed()
     if ns.CouncilChanged then ns.CouncilChanged() end
 end
@@ -129,7 +135,8 @@ local function AddBid(m, resp, tags, note, gear, roll)
         b.note = note or b.note
         b.gear = gear or b.gear
         b.roll = roll or b.roll
-        b.trial = m.unit and ns.IsTrial(m.unit) or false
+        b.trial = m.trial or (m.unit and ns.IsTrial(m.unit)) or false
+        b.class = m.class -- a sample raider's, in the preview (the window asks the game for a unit's)
         s.bids[m.key] = b
     end
     Changed()

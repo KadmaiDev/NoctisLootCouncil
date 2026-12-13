@@ -74,6 +74,7 @@ The council window shows each candidate's gear, earlier loot, tags, note and vot
 ## Windows, export and Discord
 
 - **`/nlc show`** opens the loot master's window: tonight's drops with their decision, a button to start each and one to disenchant it, the running roll with everyone's standing, the item list and the loot log. It opens by itself when the loot master loots a boss (`/nlc autoopen off` stops that).
+- **`/nlc preview [raider|master|council|off]`** shows the windows on a sample raid, for when you want to see them without raiding: the raider's pop-up (a roll item, then a council item), the loot master's window with a night's drops and a roll running (every button works), or a council member's window while another loot master runs a council item. The sample raiders roll, bid and vote by themselves. Only on your own, outside a group: nothing is sent, raid chat lines are shown to you alone, and nothing is saved or uploaded. Closing its bar ends it.
 - **`/nlc export [all]`** puts tonight's awards (or all of them) in a box to copy, in RCLootCouncil's CSV format, for oxm.gg's RCLootCouncil import.
 - **Decisions from Discord**: officers vote council or roll in Discord; the Noctis Loot companion app writes them into a small `NoctisLootDecisions` addon that this one reads at login, and uploads the saved loot log back.
 - **`/nlc scale [50-300]`** sets the size of the windows. They take EllesmereUI's or ElvUI's look if you use one, and work with the Gamepad UI.

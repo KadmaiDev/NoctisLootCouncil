@@ -75,7 +75,7 @@ end
 -- True if this unit has one of the guild's trial ranks (by default, any rank with "trial" in
 -- its name). Only our own guild's ranks count.
 function ns.IsTrial(unit)
-    if not GetGuildInfo then return false end
+    if not unit or not GetGuildInfo then return false end
     local guild, rank = GetGuildInfo(unit)
     local mine = GetGuildInfo("player")
     if not Plain(guild) or not Plain(rank) or not Plain(mine) or type(rank) ~= "string" or guild ~= mine then
@@ -280,7 +280,7 @@ local function OnRoll(m, roll, low, high)
         return
     end
     local tier = high == OS and 3 or (ns.WonTonight(m.key) and 2 or 1)
-    r.rolls[m.key] = { name = m.name, key = m.key, unit = m.unit, tier = tier, trial = ns.IsTrial(m.unit), r = { roll } }
+    r.rolls[m.key] = { name = m.name, key = m.key, unit = m.unit, tier = tier, trial = m.trial or ns.IsTrial(m.unit), r = { roll } }
 end
 
 -- A roll line from chat, "%s rolls %d (%d-%d)" in the client's own words, as the group
@@ -306,6 +306,12 @@ ns.On("CHAT_MSG_SYSTEM", function(text)
 end)
 
 function ns.CurrentRoll() return current end
+
+-- Forgets the running roll without a word (the preview ending).
+function ns.DropRoll()
+    current, token = nil, token + 1
+    Changed()
+end
 
 -- The running roll's standings, best first, each with its kind of roll and why it's placed
 -- there: { name, roll, kind, why }.

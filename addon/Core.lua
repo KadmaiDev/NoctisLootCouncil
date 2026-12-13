@@ -49,9 +49,12 @@ function ns.On(event, fn)
     return true
 end
 
-frame:SetScript("OnEvent", function(_, event, ...)
+-- Runs an event's handlers, as when the game sends it (the preview's sample raiders roll this way).
+function ns.Fire(event, ...)
     for _, fn in ipairs(handlers[event] or {}) do xpcall(fn, geterrorhandler(), ...) end
-end)
+end
+
+frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 
 ---------------------------------------------------------------------------
 -- Saved data
@@ -266,6 +269,9 @@ end
 function ns.GroupMember(name)
     local key = ns.NameKey(name)
     if not key then return nil end
+    -- The preview's sample raiders (Preview.lua): no unit, their class and trial rank on the table.
+    local sample = ns.previewing and ns.PreviewMember(key)
+    if sample then return sample end
     local firstOnly = not key:find(" ", 1, true)
     local byFirst, firsts = nil, 0
     for _, unit in ipairs(Units()) do
@@ -282,6 +288,10 @@ end
 -- Posts a line in raid (or party) chat. Solo, or when the game won't let addons send chat,
 -- it's shown to the player instead, so they can pass it on.
 function ns.Announce(text)
+    if ns.previewing then -- nothing leaves the preview: the line is shown to the player only
+        ns.Say(L["Raid chat (preview): %s"]:format(text))
+        return true
+    end
     local chatType = (IsInRaid and IsInRaid() and "RAID") or (IsInGroup and IsInGroup() and "PARTY") or nil
     if not chatType then
         ns.Say(text)

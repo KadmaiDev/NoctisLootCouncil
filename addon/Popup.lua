@@ -173,6 +173,7 @@ ns.On("GET_ITEM_INFO_RECEIVED", function(id)
 end)
 
 function ns.PopupOpen() return open end
+function ns.PopupClose() Close() end
 function ns.PopupChoose(resp) Choose(resp) end
 
 ns.Command("popup", function(text)

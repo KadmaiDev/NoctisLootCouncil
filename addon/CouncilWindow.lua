@@ -25,8 +25,8 @@ local page, pageSid = 1, nil -- more than ROWS candidates: which ROWS are shown
 
 local function Me() return ns.NameKey(ns.PlayerName()) end
 
-local function ClassColour(unit, name)
-    local _, class
+local function ClassColour(unit, name, class)
+    local _
     if unit and UnitClass then _, class = UnitClass(unit) end
     local c = ns.Plain(class) and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
     if c and c.colorStr then return "|c" .. c.colorStr .. name .. "|r" end
@@ -123,7 +123,7 @@ local function Refresh()
         row.bid = b
         row:SetShown(b ~= nil)
         if b then
-            row.name:SetText(ClassColour(b.unit, b.name) .. (b.trial and " · " .. L["trial"] or ""))
+            row.name:SetText(ClassColour(b.unit, b.name, b.class) .. (b.trial and " · " .. L["trial"] or ""))
             local wears = {}
             for _, id in ipairs(b.gear or {}) do wears[#wears + 1] = ItemName(id) end
             row.wears:SetText(#wears > 0 and concat(wears, ", ") or "-")

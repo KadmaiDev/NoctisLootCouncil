@@ -1,0 +1,474 @@
+-- /nlc preview: the addon's windows on a sample raid, to see what raiders, the loot master and
+-- the council get without being in a raid.
+--
+-- It isn't a mock-up: the real rolls, council and windows run, on a sandbox.
+--  * The saved data is swapped for sample data (the item list, the loot log, tonight's drops, the
+--    council), so nothing of the preview is saved, and so nothing reaches the companion app or
+--    Discord. Everything else (window size, milestones) stays the real thing.
+--  * Nothing is sent: raid chat lines are shown to the player only, a broadcast comes straight
+--    back as it would in a raid, and whispers to the sample raiders go nowhere (ns.previewing in
+--    Core.lua and Comms.lua).
+--  * The raid is eight sample raiders who roll, bid and vote by themselves, through the same
+--    handlers the game's chat lines and addon messages arrive at.
+-- Only on your own: it won't start in a group, and joining one, a loading screen or a boss pull
+-- ends it. Closing its bar (or Escape) ends it too.
+--
+-- Three views, each a button on the bar:
+--   raider   the pop-up for a roll item, then the one for a council item
+--   master   the loot master's window with a night's drops and a roll running; its buttons work
+--            (roll, council with the loot master's controls, disenchant)
+--   council  a council member's window while another loot master runs a council item
+local ADDON, ns = ...
+if ns.disabled then return end
+local L = ns.L
+
+local time, ipairs, pairs, random, tostring, type, sort = time, ipairs, pairs, math.random, tostring, type, table.sort
+
+local VOTIVE, GLOOM, BREAST, SHAWL, MACE, SHIELD, BELT = 278519, 278426, 279486, 279484, 278555, 278658, 279517
+local NAMES = { [VOTIVE] = "Votive Ring", [GLOOM] = "Gloomrunner's Ring", [BREAST] = "Dynastic Breastplate",
+    [SHAWL] = "Shawl of the Seventh Vision", [MACE] = "Deepscar Knucklebreaker", [SHIELD] = "Crystalline Rampart",
+    [BELT] = "Frost Giant Belt" }
+-- What the sample raiders wear in a council item's slot (items the client may have to load).
+local WORN = { 12618, 14624, 11926, 22302, 18727, 10041 }
+
+local RAID = {
+    { "Seren Vale", "PRIEST" }, { "Doran Pike", "WARRIOR" }, { "Ilsa Marrow", "WARLOCK" },
+    { "Corvin Dusk", "ROGUE" }, { "Bran Holloway", "PALADIN" }, { "Mira Thornfield", "SHAMAN" },
+    { "Odo Fenwick", "MAGE" }, { "Tobin Ashgrove", "WARRIOR", true }, -- a trial
+}
+local LEADER = "Seren Vale" -- the loot master where it isn't you
+
+-- A council item's bids: { seconds in, who, "ms"|"os", tag number or nil, note, what they wear },
+-- or roll = n for a raider without the addon. Doran and Seren are on the council: bidding main
+-- spec, they sit the vote out.
+local BIDS = {
+    [BREAST] = {
+        { 3, "Doran Pike", "ms", 1, "Main tank, and the last piece I'm missing", 12618 },
+        { 5, "Bran Holloway", "ms", 2, nil, 14624 },
+        { 7, "Tobin Ashgrove", roll = 63 },
+        { 9, "Mira Thornfield", "os", 4, "For my off-spec set", 11926 },
+    },
+    [SHAWL] = {
+        { 3, "Seren Vale", "ms", 1, nil, 22302 },
+        { 5, "Ilsa Marrow", "ms", 2, "Replaces a level 52 blue", 10041 },
+        { 7, "Odo Fenwick", "ms", 3, nil, 18727 },
+        { 9, "Mira Thornfield", "os" },
+    },
+}
+local OTHER_BIDS = {
+    { 3, "Corvin Dusk", "ms", 2 }, { 5, "Bran Holloway", "ms", 1, "Best in slot for me" },
+    { 7, "Tobin Ashgrove", roll = 63 }, { 9, "Mira Thornfield", "os", 4 },
+}
+-- The roll the loot master's view opens with: one of each kind, and one that doesn't count.
+local FIRST_ROLL = {
+    { 3, "Corvin Dusk", 91 }, { 5, "Bran Holloway", 97 }, { 7, "Mira Thornfield", 88, 99 },
+    { 9, "Tobin Ashgrove", 99 }, { 11, "Odo Fenwick", 42 }, { 13, "Ilsa Marrow", 37, 50 },
+}
+
+local run = 0     -- each view's number: timers set by an earlier one do nothing
+local real        -- { db, tonight } while previewing: put back when it ends
+local members = {}
+local frame
+local view
+local ending
+
+local function Link(id)
+    return ("|cnIQ4:|Hitem:%d::::::::60::::::::::|h[%s]|h|r"):format(id, NAMES[id])
+end
+
+local function Me() return ns.PlayerName() or "You" end
+
+-- A sample raider as a group member (Core.lua's ns.GroupMember asks while previewing).
+function ns.PreviewMember(key)
+    local m = members[key]
+    return m and { name = m.name, key = m.key, class = m.class, trial = m.trial }
+end
+
+---------------------------------------------------------------------------
+-- The sandbox
+---------------------------------------------------------------------------
+-- Saved fields the preview has its own copy of; any other reads and writes the real data.
+local OWN = { items = true, log = true, drops = true, undone = true, council = true, night = true,
+    decisionsAt = true, disenchanter = true, trialRanks = true, popupOff = true,
+    encounters = true, bossSources = true, instances = true }
+
+local function Sandbox(db, own)
+    return setmetatable({}, {
+        __index = function(_, k)
+            if OWN[k] then return own[k] end
+            return db[k]
+        end,
+        __newindex = function(_, k, v)
+            if OWN[k] then own[k] = v else db[k] = v end
+        end,
+    })
+end
+
+-- A raid night so far: what's on the list, what dropped tonight and who has had what.
+local function Sample()
+    local now, day = time(), 86400
+    local items = {}
+    for id in pairs(NAMES) do items[id] = { link = Link(id), q = 4, seen = 1, first = now - 7 * day, last = now } end
+    items[VOTIVE].handling, items[GLOOM].handling, items[MACE].handling = "roll", "roll", "roll"
+    items[BREAST].handling, items[BREAST].note = "council", L["Tanks first, then plate damage dealers"]
+    items[SHAWL].handling, items[SHAWL].note = "council", L["Healers first"]
+    local function Won(id, who, class, ago, how, roll, note)
+        return { id = id, link = Link(id), who = who, class = class, at = now - ago, how = how, roll = roll, note = note }
+    end
+    local log = {
+        Won(SHAWL, "Ilsa Marrow", "WARLOCK", 11 * day, "council", nil, L["council vote, %d of %d"]:format(2, 3)),
+        Won(BELT, "Doran Pike", "WARRIOR", 7 * day, "ms", 77),
+        Won(GLOOM, "Ilsa Marrow", "WARLOCK", 4 * day, "ms", 58),
+        Won(MACE, "Corvin Dusk", "ROGUE", 4 * day, "ms2", 93),
+        Won(VOTIVE, "Bran Holloway", "PALADIN", 2400, "ms", 84),
+        Won(GLOOM, "Mira Thornfield", "SHAMAN", 1500, "os", 61),
+    }
+    local function Drop(id, boss, ago, n, new)
+        return { id = id, link = Link(id), boss = boss, n = n or 1, at = now - ago, new = new }
+    end
+    local tonight = {
+        Drop(VOTIVE, "Bandalar, Summit Guardian", 2700), Drop(GLOOM, "Old Gloomlurker", 1800, 2),
+        Drop(BREAST, "Ancient of Decay", 900), Drop(SHAWL, "Ancient of Decay", 900),
+        Drop(MACE, "Chillhowl", 300), Drop(SHIELD, "Amethrax", 60, 1, true), Drop(BELT, nil, 30),
+    }
+    local own = { items = items, log = log, drops = {}, undone = {}, council = { Me(), "Seren Vale", "Doran Pike" },
+        disenchanter = "Odo Fenwick", decisionsAt = now - 3 * 3600, encounters = {}, bossSources = {}, instances = {} }
+    return own, tonight
+end
+
+-- Everything running is forgotten and the sample night starts over.
+local function Fresh()
+    run = run + 1
+    ns.PopupClose()
+    ns.DropRoll()
+    ns.DropCouncil()
+    local own, tonight = Sample()
+    ns.db, ns.tonight = Sandbox(real.db, own), tonight
+    if ns.DropsChanged then ns.DropsChanged() end
+end
+
+local function After(seconds, fn)
+    local mine = run
+    if not (C_Timer and C_Timer.After) then return end
+    C_Timer.After(seconds, function()
+        if ns.previewing and run == mine then fn() end
+    end)
+end
+
+local function Hide(name)
+    local w = _G[name]
+    if w and w.IsShown and w:IsShown() then w:Hide() end
+end
+
+local function End()
+    if not ns.previewing or ending then return end
+    ending = true
+    run = run + 1
+    ns.PopupClose()
+    ns.DropRoll()
+    ns.DropCouncil()
+    Hide("NoctisLootCouncilLoot")
+    Hide("NoctisLootCouncilCouncil")
+    ns.previewing = nil
+    ns.db, ns.tonight = real.db, real.tonight
+    real, view = nil, nil
+    wipe(members)
+    if frame and frame:IsShown() then frame:Hide() end
+    ending = nil
+    ns.Say(L["The preview is over: you're back on your own loot list and log."])
+end
+
+local function Begin()
+    if ns.previewing then return true end
+    if IsInGroup and IsInGroup() then
+        ns.Say(L["The preview is for when you're on your own: leave the group first."])
+        return false
+    end
+    local s = ns.CouncilSession()
+    if ns.CurrentRoll() or (s and s.phase ~= "done") then
+        ns.Say(L["A roll or a council item is running: finish it before the preview."])
+        return false
+    end
+    for _, r in ipairs(RAID) do
+        local key = ns.NameKey(r[1])
+        members[key] = { name = r[1], key = key, class = r[2], trial = r[3] or nil }
+    end
+    real = { db = ns.db, tonight = ns.tonight }
+    ns.previewing = true
+    Fresh()
+    if C_Item and C_Item.RequestLoadItemDataByID then
+        for _, id in ipairs(WORN) do pcall(C_Item.RequestLoadItemDataByID, id) end
+        for id in pairs(NAMES) do pcall(C_Item.RequestLoadItemDataByID, id) end
+    end
+    return true
+end
+
+---------------------------------------------------------------------------
+-- The sample raiders
+---------------------------------------------------------------------------
+-- A roll, as the line everyone in the group sees in chat.
+local function Rolls(name, roll, high)
+    if type(RANDOM_ROLL_RESULT) ~= "string" then return end
+    ns.Fire("CHAT_MSG_SYSTEM", RANDOM_ROLL_RESULT:format(name, roll, 1, high or 100))
+end
+
+-- A bid or a vote, as the message their addon would whisper us.
+local function Sends(name, kind, ...)
+    local m = ns.PreviewMember(ns.NameKey(name))
+    if m then ns.Receive(m, kind, ...) end
+end
+
+local function Bid(s, b)
+    if ns.CouncilSession() ~= s or s.phase ~= "bids" then return end
+    if b.roll then return Rolls(b[2], b.roll) end
+    Sends(b[2], "B", s.sid, b[3], b[4] and ns.BID_TAGS[b[4]] or "", b[5] or "", "", b[6] and tostring(b[6]) or "")
+end
+
+-- The candidate a sample council member votes for: the nth main-spec bidder who isn't on the
+-- council (their own loot aside, they'd look at the raiders first).
+local function Choice(s, n)
+    local outside, all = {}, {}
+    for _, b in ipairs(ns.Candidates(s)) do
+        if b.resp == "ms" then
+            all[#all + 1] = b.key
+            if not s.voters[b.key] then outside[#outside + 1] = b.key end
+        end
+    end
+    local list = #outside > 0 and outside or all
+    return list[(n - 1) % #list + 1]
+end
+
+-- The sample council members vote: each a few seconds after the last. `split` has them disagree.
+local function CouncilVotes(s, split)
+    local n = 0
+    for _, name in ipairs(s.council) do
+        local key = ns.NameKey(name)
+        if members[key] then
+            n = n + 1
+            local mine = n
+            After(1 + 3 * n, function()
+                if ns.CouncilSession() ~= s or s.phase ~= "vote" or not ns.CanVote(s, key) then return end
+                local cand = Choice(s, split and mine or 1)
+                if cand then Sends(name, "V", s.sid, cand, mine % 2 == 1 and "upgrade,loot" or "fit,upgrade") end
+            end)
+        end
+    end
+end
+
+-- A roll started (by the loot master's buttons, or a council's roll-off): the raiders roll.
+local firstRoll
+local seenRoll, seenRound
+local function WatchRoll()
+    local r = ns.CurrentRoll()
+    if not r then
+        seenRoll = nil
+        return
+    end
+    if r == seenRoll and r.round == seenRound then return end
+    local new = r ~= seenRoll
+    seenRoll, seenRound = r, r.round
+    local function Later(seconds, name, roll, high)
+        After(seconds, function()
+            if ns.CurrentRoll() == r then Rolls(name, roll, high) end
+        end)
+    end
+    if r.tied then -- a tie for first: those tied roll again
+        for key in pairs(r.tied) do
+            if members[key] then Later(random(2, 5), members[key].name, random(1, 100)) end
+        end
+    elseif r.only then -- a roll-off
+        for key in pairs(r.only) do
+            if members[key] then Later(random(2, 6), members[key].name, random(1, 100)) end
+        end
+    elseif new and not firstRoll and r.id == MACE then
+        firstRoll = true
+        for _, e in ipairs(FIRST_ROLL) do Later(e[1], e[2], e[3], e[4]) end
+    elseif new then
+        local keys = {}
+        for key in pairs(members) do keys[#keys + 1] = key end
+        sort(keys)
+        local from = random(1, #keys)
+        for i = 1, 4 do
+            local m = members[keys[(from + i * 3) % #keys + 1]]
+            Later(1 + i * 2, m.name, random(1, i == 3 and 99 or 100), i == 3 and 99 or 100)
+        end
+    end
+end
+
+-- A council item you started as loot master: the raiders bid, then the council's others vote.
+local seenSession, seenPhase
+local function WatchCouncil()
+    local s = ns.CouncilSession()
+    if not s or (s == seenSession and s.phase == seenPhase) then return end
+    seenSession, seenPhase = s, s.phase
+    if not s.mine then return end -- another loot master's: the council view plays that itself
+    if s.phase == "bids" then
+        for _, b in ipairs(BIDS[s.id] or OTHER_BIDS) do
+            After(b[1], function() Bid(s, b) end)
+        end
+    elseif s.phase == "vote" then
+        CouncilVotes(s)
+    end
+end
+
+-- The windows' own refreshes, then the raiders' turn. Nothing is done at once: only timers set.
+local rollChanged, councilChanged = ns.RollChanged, ns.CouncilChanged
+ns.RollChanged = function()
+    if rollChanged then rollChanged() end
+    if ns.previewing then WatchRoll() end
+end
+ns.CouncilChanged = function()
+    if councilChanged then councilChanged() end
+    if ns.previewing then WatchCouncil() end
+end
+
+---------------------------------------------------------------------------
+-- The views
+---------------------------------------------------------------------------
+local function Told(text)
+    ns.Say(L["Preview: %s"]:format(text))
+end
+
+-- Calls fn once the pop-up has gone (a choice, or its time running out).
+local function WhenPopupCloses(fn)
+    After(1, function()
+        if ns.PopupOpen() then return WhenPopupCloses(fn) end
+        fn()
+    end)
+end
+
+local function Raider()
+    local lm = ns.PreviewMember(ns.NameKey(LEADER))
+    Told(L["a raider's view. The loot master starts a roll item: Main spec rolls 1-100 for you, Off spec 1-99, and the roll in chat is what counts."])
+    ns.Announce(L["Roll for %s: /roll for main spec, /roll 99 for off spec. %d seconds."]:format(Link(MACE), 30))
+    ns.Receive(lm, "S", ns.NewSession(), Link(MACE), "roll", 30)
+    WhenPopupCloses(function()
+        After(2, function()
+            Told(L["now a council item: tick what fits, add a note if you like, then Main spec or Off spec. Only the loot master and the council see it."])
+            ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %d seconds."]:format(Link(BREAST), 30))
+            ns.Receive(lm, "S", ns.NewSession(), BREAST, "council", 30, LEADER, "Seren Vale,Doran Pike", Link(BREAST))
+            WhenPopupCloses(function()
+                After(2, function()
+                    ns.Announce(L["%s wins %s (council: %s)."]:format("Bran Holloway", Link(BREAST),
+                        L["council vote, %d of %d"]:format(2, 2) .. ": " .. ns.VOTE_REASONS[2].text))
+                    Told(L["that's all a raider sees: the pop-up, and the result in raid chat."])
+                end)
+            end)
+        end)
+    end)
+end
+
+local function Master()
+    Told(L["the loot master's view. A night's drops on the left; a roll for the mace starts by itself. Every button works: try Council on the breastplate (you're on its council), or Disenchant."])
+    ns.ShowLootWindow("drops")
+    After(1, function() ns.StartItem(MACE, Link(MACE), "roll") end)
+end
+
+-- Another loot master's council item, seen from the council: the session's messages as their
+-- addon sends them, the raiders' bids, the other council members' votes, and the end.
+local function Council()
+    local lm = ns.PreviewMember(ns.NameKey(LEADER))
+    local sid, me = ns.NewSession(), Me()
+    Told(L["a council member's view. %s is loot master; bids come in for 15 seconds, then you vote: tick why, then Vote on a row. The other two will disagree, so yours decides."]:format(LEADER))
+    ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %d seconds."]:format(Link(BREAST), 15))
+    ns.Receive(lm, "S", sid, BREAST, "council", 15, LEADER, "Seren Vale,Doran Pike," .. me, Link(BREAST))
+    local s = ns.CouncilSession()
+    if not s or s.sid ~= sid then return end
+    for _, b in ipairs({ { 3, "Bran Holloway", "ms", 2, nil, 14624 }, { 5, "Corvin Dusk", "ms", 3, "Would use it for threat fights", 11926 },
+        { 7, "Tobin Ashgrove", roll = 63 }, { 9, "Mira Thornfield", "os", 4 } }) do
+        After(b[1], function() Bid(s, b) end)
+    end
+    -- The loot master's addon ends it: the candidate with the most votes, or a roll-off's winner.
+    local function Finish()
+        if ns.CouncilSession() ~= s or s.phase ~= "vote" then return end
+        local counts, n = ns.Tally(s)
+        local best, top = 0, {}
+        for key, c in pairs(counts) do
+            if c > best then best, top = c, { key } elseif c == best then top[#top + 1] = key end
+        end
+        if best == 0 then top = { Choice(s, 1) } end
+        sort(top)
+        local winner = s.bids[top[#top > 1 and random(1, #top) or 1]]
+        if not winner then return end
+        local why = #top > 1 and L["roll-off after a split vote, %d"]:format(random(40, 100))
+            or L["council vote, %d of %d"]:format(best, n)
+        if #top > 1 then ns.Announce(L["The council is split on %s."]:format(s.link)) end
+        ns.Announce(L["%s wins %s (council: %s)."]:format(winner.name, s.link, why))
+        Sends(LEADER, "E", s.sid, winner.name)
+    end
+    local function WaitForYou(left)
+        After(1, function()
+            if ns.CouncilSession() ~= s or s.phase ~= "vote" then return end
+            if s.votes[ns.NameKey(me)] or not ns.CanVote(s, ns.NameKey(me)) or left <= 0 then return After(3, Finish) end
+            WaitForYou(left - 1)
+        end)
+    end
+    After(15, function()
+        if ns.CouncilSession() ~= s or s.phase ~= "bids" then return end
+        local ms = 0
+        for _, b in pairs(s.bids) do
+            if b.resp == "ms" then ms = ms + 1 end
+        end
+        ns.Announce(L["Bids closed for %s: %d main spec. The council has %d minutes."]:format(s.link, ms, 5))
+        Sends(LEADER, "P", s.sid, "vote", 300)
+        CouncilVotes(s, true)
+        After(8, function() WaitForYou(90) end)
+    end)
+end
+
+local VIEWS = { raider = Raider, master = Master, council = Council }
+
+local function Show(which)
+    if not Begin() then return end
+    if not frame then
+        frame = ns.Window("NoctisLootCouncilPreview", L["Noctis Loot Council: preview"], 560, 92)
+        frame:ClearAllPoints()
+        frame:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 24) -- under the other windows
+        frame.text = ns.Label(frame, "GameFontHighlightSmall")
+        frame.text:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -32)
+        frame.text:SetPoint("RIGHT", frame, "RIGHT", -16, 0)
+        frame.text:SetText(L["A sample raid on sample data. Nothing is sent to anyone or saved. Closing this ends it."])
+        local buttons = { { "raider", L["Raider's pop-up"], 130 }, { "master", L["Loot master"], 120 },
+            { "council", L["Council member"], 130 } }
+        local x = 14
+        for _, b in ipairs(buttons) do
+            local button = ns.Button(frame, b[2], b[3], function() Show(b[1]) end)
+            button:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", x, 14)
+            x = x + b[3] + 6
+        end
+        local stop = ns.Button(frame, L["End preview"], 110, End)
+        stop:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 14)
+        frame:HookScript("OnHide", End)
+    end
+    if not frame:IsShown() then frame:Show() end
+    if not which then return end
+    Hide("NoctisLootCouncilLoot")
+    Hide("NoctisLootCouncilCouncil")
+    Fresh()
+    firstRoll = nil
+    view = which
+    VIEWS[which]()
+end
+
+function ns.PreviewView() return ns.previewing and (view or "") or nil end
+
+-- Anything that means real loot could be near ends it.
+ns.On("GROUP_ROSTER_UPDATE", function()
+    if ns.previewing and IsInGroup and IsInGroup() then End() end
+end)
+ns.On("PLAYER_ENTERING_WORLD", function() End() end)
+ns.On("ENCOUNTER_START", function() End() end)
+
+ns.Command("preview", function(text)
+    text = text:lower()
+    if text == "off" or text == "end" then
+        if ns.previewing then End() else ns.Say(L["No preview running."]) end
+    elseif VIEWS[text] then
+        Show(text)
+    else
+        Show()
+        if ns.previewing then
+            ns.Say(L["Preview: pick a view on the bar, or /nlc preview raider, master or council. /nlc preview off ends it."])
+        end
+    end
+end, L["[raider|master|council|off]: see the windows on a sample raid; nothing is sent or saved"])

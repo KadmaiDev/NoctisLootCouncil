@@ -75,6 +75,7 @@ end
 
 -- To the whole group. Returns whether it went.
 function ns.Broadcast(kind, ...)
+    if ns.previewing then return ns.Receive(nil, kind, ...) end -- comes back to us, as in a raid
     local channel = GroupChannel()
     if not channel then return false end
     local ok = Raw(ns.Encode(kind, ...), channel)
@@ -92,6 +93,13 @@ local function Myself()
     return { name = ns.PlayerName(), key = ns.NameKey(ns.PlayerName()), unit = "player" }
 end
 
+-- A message as if this group member's addon (ours, if none is given) had sent it, without the
+-- network: what a broadcast is in the preview, and how its sample raiders bid and vote. Returns true.
+function ns.Receive(m, kind, ...)
+    Deliver(m or Myself(), ns.Decode(ns.Encode(kind, ...)))
+    return true
+end
+
 -- To each of these names ("First Last"), privately, and never raid-wide. Returns the names
 -- it couldn't reach, or nil if it reached them all.
 function ns.SendTo(names, kind, ...)
@@ -104,6 +112,8 @@ function ns.SendTo(names, kind, ...)
             -- a name twice (the loot master on the council): once is enough
         elseif key == me then
             toMe = true -- to ourselves: no need for the network
+        elseif ns.previewing then
+            -- a sample raider: nothing is sent
         elseif not Raw(text, "WHISPER", name) then
             missed = missed or {}
             missed[#missed + 1] = name
@@ -119,6 +129,7 @@ end
 -- from them, so another raider's addon can't open pop-ups or steer the council. If the game
 -- can't tell us, anyone can.
 function ns.MayRunLoot(unit)
+    if ns.previewing then return true end -- the preview's sample loot master has no unit
     if not unit then return false end
     if unit == "player" then return true end -- our own messages, back to us
     if not (UnitIsGroupLeader or UnitIsGroupAssistant) then return true end
