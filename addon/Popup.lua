@@ -12,8 +12,14 @@ local L = ns.L
 
 local tonumber, tostring, ipairs, concat, time, floor = tonumber, tostring, ipairs, table.concat, time, math.floor
 
-local WIDTH, HEIGHT = 380, 128
-local COUNCIL_HEIGHT = 236
+local WIDTH, PAD = 340, 16
+local INNER = WIDTH - 2 * PAD
+-- From the top: the header, the item (40), what you wear, then for a council item its banner,
+-- what to do, the tags and the note; the buttons, a line of small print and the time bar hang
+-- from the bottom.
+local Y_ITEM, Y_WEAR, Y_BODY = -ns.HEADER - 14, -ns.HEADER - 66, -ns.HEADER - 92
+local FOOT = 50 -- under the buttons: the small print and the bar
+local HEIGHT = -Y_BODY + 30 + FOOT
 
 local frame
 local open -- { sid, id, link, kind, lm, council = { names }, ends }
@@ -37,7 +43,8 @@ local function Countdown()
     if not open or not frame:IsShown() then return end
     local left = open.ends - time()
     if left <= 0 then return Close() end
-    frame.timer:SetText(L["%d s"]:format(left))
+    frame.timer:SetText(ns.Clock(left))
+    frame.bar:Set(left / open.total)
     tick = tick + 1
     local mine = tick
     C_Timer.After(1, function() if tick == mine then Countdown() end end)
@@ -76,67 +83,129 @@ local function Choose(resp)
     Close()
 end
 
+-- What you wear in the item's slots, each with its tooltip: "You wear [Amulet of the Moon]".
+local function ShowWorn(link)
+    local ids = {}
+    for id in ns.WornIDs(link):gmatch("%d+") do ids[#ids + 1] = tonumber(id) end
+    local f = frame
+    f.wearLabel:SetShown(#ids > 0)
+    local x = (f.wearLabel:GetStringWidth() or 0) + 6
+    local w = #ids > 1 and floor((INNER - x - 6) / 2) or INNER - x
+    for i, cell in ipairs(f.worn) do
+        local id = ids[i]
+        cell:SetShown(id ~= nil)
+        if id then
+            cell.id = id
+            cell:ClearAllPoints()
+            cell:SetPoint("TOPLEFT", f, "TOPLEFT", PAD + x + (i - 1) * (w + 6), Y_WEAR)
+            cell:SetWidth(w)
+            cell.text:SetText(id == 0 and L["nothing"] or ns.ItemText(ItemLink(id)))
+        end
+    end
+end
+
 local function CreateWindow()
-    local f = ns.Window("NoctisLootCouncilPopup", L["Loot"], WIDTH, HEIGHT)
+    local f = ns.Window("NoctisLootCouncilPopup", L["Noctis Loot"], WIDTH, HEIGHT)
     frame = f
     f:ClearAllPoints()
     f:SetPoint("TOP", UIParent, "TOP", 0, -180)
-    f.item = ns.Label(f, "GameFontNormalLarge")
-    f.item:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -34)
-    f.item:SetPoint("RIGHT", f, "RIGHT", -60, 0)
+    -- The header: what it is and the time left.
+    f.timer = ns.Label(f, "GameFontNormalSmall", ns.C.gold)
+    f.timer:SetPoint("RIGHT", f.CloseButton, "LEFT", -4, 0)
+    f.what = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.what:SetPoint("RIGHT", f.timer, "LEFT", -8, 0)
+    -- The item.
+    f.icon = ns.ItemIcon(f, 40)
+    f.icon:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, Y_ITEM)
+    f.item = ns.Label(f, "GameFontNormal")
+    f.item:SetPoint("TOPLEFT", f.icon, "TOPRIGHT", 10, -5)
+    f.item:SetWidth(INNER - 50)
+    f.item:SetWordWrap(false)
     f.itemTip = ns.TipOver(f.item, f, function() return open and (open.link:find("|Hitem:") and open.link or open.id) end)
-    f.timer = ns.Label(f)
-    f.timer:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -36)
-    f.info = ns.Label(f, "GameFontHighlightSmall")
-    f.info:SetPoint("TOPLEFT", f.item, "BOTTOMLEFT", 0, -6)
-    -- The tag chips and note, shown for council items.
-    f.chips = {}
-    for i, tag in ipairs(ns.BID_TAGS) do
-        local c = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-        c:SetSize(24, 24)
-        c:SetPoint("TOPLEFT", f, "TOPLEFT", 14 + ((i - 1) % 2) * 170, -84 - floor((i - 1) / 2) * 26)
-        c.label = ns.Label(c)
-        c.label:SetPoint("LEFT", c, "RIGHT", 2, 0)
-        c.label:SetText(tag)
-        f.chips[i] = c
+    f.sub = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.sub:SetPoint("TOPLEFT", f.item, "BOTTOMLEFT", 0, -5)
+    f.sub:SetWidth(INNER - 50)
+    f.sub:SetWordWrap(false)
+    f.wearLabel = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.wearLabel:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, Y_WEAR)
+    f.wearLabel:SetText(L["You wear"])
+    f.worn = {}
+    for i = 1, 2 do
+        local cell = CreateFrame("Frame", nil, f)
+        cell:SetSize(100, 12)
+        cell:EnableMouse(true)
+        cell.text = ns.Label(cell, "GameFontHighlightSmall")
+        cell.text:SetAllPoints(cell)
+        cell.text:SetWordWrap(false)
+        cell:SetScript("OnEnter", function(self) ns.ItemTip(self, self.id) end)
+        cell:SetScript("OnLeave", ns.HideTip)
+        f.worn[i] = cell
     end
-    local note = CreateFrame("EditBox", "NoctisLootCouncilPopupNote", f, "InputBoxTemplate")
-    note:SetSize(WIDTH - 40, 22)
-    note:SetPoint("TOPLEFT", f, "TOPLEFT", 22, -146)
-    note:SetAutoFocus(false)
-    note:SetMaxLetters(ns.NOTE_MAX)
-    note:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    note:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    ns.SkinEditBox(note)
-    f.note = note
-    f.noteLabel = ns.Label(f, "GameFontHighlightSmall")
-    f.noteLabel:SetPoint("BOTTOMLEFT", note, "TOPLEFT", -4, 2)
-    f.noteLabel:SetText(L["Note for the council (optional)"])
-    f.ms = ns.Button(f, L["Main spec"], 110, function() Choose("ms") end)
-    f.os = ns.Button(f, L["Off spec"], 110, function() Choose("os") end)
-    f.pass = ns.Button(f, L["Pass"], 110, function() Choose("pass") end)
-    f.ms:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14, 14)
-    f.os:SetPoint("LEFT", f.ms, "RIGHT", 8, 0)
-    f.pass:SetPoint("LEFT", f.os, "RIGHT", 8, 0)
+    -- A council item: its banner, what to do, the tags and a note.
+    f.banner = ns.Panel(f, "warn")
+    f.banner:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, Y_BODY)
+    f.banner:SetSize(INNER, 28)
+    f.banner.text = ns.Label(f.banner, "GameFontHighlightSmall", ns.C.amber)
+    f.banner.text:SetPoint("LEFT", f.banner, "LEFT", 10, 0)
+    f.banner.text:SetPoint("RIGHT", f.banner, "RIGHT", -10, 0)
+    f.banner.text:SetWordWrap(false)
+    f.how = ns.Label(f, "GameFontHighlightSmall")
+    f.how:SetPoint("TOPLEFT", f.banner, "BOTTOMLEFT", 0, -10)
+    f.how:SetWidth(INNER)
+    f.how:SetText(L["Say whether you want it. The council decides; nobody rolls unless it ends in a roll-off."])
+    f.chipsLabel = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.chipsLabel:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, Y_BODY - 76)
+    f.chipsLabel:SetText(L["For the council (optional)"])
+    f.chips = {}
+    for i, tag in ipairs(ns.BID_TAGS) do f.chips[i] = ns.Chip(f, tag) end
+    local rows = ns.FlowChips(f.chips, f, PAD, Y_BODY - 94, INNER)
+    local noteY = Y_BODY - 94 - rows * 30 - 2
+    f.note = ns.Input(f, "NoctisLootCouncilPopupNote", INNER, L["Anything else, e.g. last piece of my set"])
+    f.note:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, noteY)
+    f.note:SetMaxLetters(ns.NOTE_MAX)
+    f.councilHeight = -noteY + 26 + 12 + 30 + FOOT
+    -- The answer.
+    local w = floor((INNER - 12) / 3)
+    f.ms = ns.Button(f, L["Main spec"], w, function() Choose("ms") end, "primary")
+    f.os = ns.Button(f, L["Off spec"], w, function() Choose("os") end)
+    f.pass = ns.Button(f, L["Pass"], w, function() Choose("pass") end, "ghost")
+    f.ms:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, FOOT)
+    f.os:SetPoint("LEFT", f.ms, "RIGHT", 6, 0)
+    f.pass:SetPoint("LEFT", f.os, "RIGHT", 6, 0)
+    for _, b in ipairs({ f.ms, f.os, f.pass }) do b:SetHeight(30) end
+    f.info = ns.Label(f, "GameFontDisableSmall", ns.C.faint)
+    f.info:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 27)
+    f.info:SetWidth(INNER)
+    f.info:SetWordWrap(false)
+    f.bar = ns.Bar(f, INNER)
+    f.bar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 14)
     f:HookScript("OnHide", function() tick = tick + 1 end)
 end
 
 local function Show(o)
     if not frame then CreateWindow() end
     open = o
+    local f = frame
     local council = o.kind == "council"
-    frame:SetHeight(council and COUNCIL_HEIGHT or HEIGHT)
-    frame.title:SetText(council and L["Council item"] or L["Roll"])
-    frame.item:SetText(o.link)
-    frame.info:SetText(council and L["Goes to the loot master and council only."] or L["Main spec rolls 1-100, off spec 1-99."])
-    for _, chip in ipairs(frame.chips) do
+    f:SetHeight(council and f.councilHeight or HEIGHT)
+    f.what:SetText(council and L["Council item"] or L["Roll"])
+    f.item:SetText(ns.ItemText(o.link))
+    f.icon:SetItem(o.link:find("|Hitem:") and o.link or o.id)
+    f.sub:SetText(ns.ItemLine(o.link:find("|Hitem:") and o.link or o.id, council and L["Council item"] or L["Roll item"]))
+    ShowWorn(o.link)
+    local known = ns.db.items[o.id or ns.ItemID(o.link) or 0]
+    f.banner.text:SetText(L["Council item"] .. (council and known and known.note and " · " .. known.note or ""))
+    f.info:SetText(council and L["Goes to the loot master and council only."] or L["Or type /roll (main spec) or /roll 99 (off spec)."])
+    f.banner:SetShown(council)
+    f.how:SetShown(council)
+    f.chipsLabel:SetShown(council)
+    for _, chip in ipairs(f.chips) do
         chip:SetChecked(false)
         chip:SetShown(council)
     end
-    frame.note:SetText("")
-    frame.note:SetShown(council)
-    frame.noteLabel:SetShown(council)
-    frame:Show()
+    f.note:SetText("")
+    f.note:SetShown(council)
+    f:Show()
     Countdown()
 end
 
@@ -148,15 +217,16 @@ ns.OnMessage("S", function(m, sid, a, b, c, d, e, f)
     if b == "council" and ns.NameKey(d) ~= m.key then return end
     local o
     if b == "roll" then
-        o = { sid = tonumber(sid), link = a, kind = "roll", ends = time() + (tonumber(c) or 30), council = {} }
+        o = { sid = tonumber(sid), link = a, kind = "roll", total = tonumber(c) or 30, council = {} }
     elseif b == "council" then
         local names = {}
         for n in (e or ""):gmatch("[^,]+") do names[#names + 1] = n end
-        o = { sid = tonumber(sid), id = tonumber(a), kind = "council", ends = time() + (tonumber(c) or 30),
-            lm = d, council = names }
+        o = { sid = tonumber(sid), id = tonumber(a), kind = "council", total = tonumber(c) or 30, lm = d, council = names }
         o.link = ItemLink(o.id, f)
     end
     if o and o.sid then
+        if o.total <= 0 then o.total = 30 end
+        o.ends = time() + o.total
         o.from = m.key
         Show(o)
     end
@@ -170,7 +240,11 @@ end)
 ns.On("GET_ITEM_INFO_RECEIVED", function(id)
     if not open or not open.id or open.id ~= id or not open.link:find("^item:") then return end
     open.link = ItemLink(open.id)
-    if frame then frame.item:SetText(open.link) end
+    if frame then
+        frame.item:SetText(ns.ItemText(open.link))
+        frame.icon:SetItem(open.link)
+        frame.sub:SetText(ns.ItemLine(open.link, L["Council item"]))
+    end
 end)
 
 function ns.PopupOpen() return open end

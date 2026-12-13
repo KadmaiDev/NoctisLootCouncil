@@ -421,12 +421,12 @@ local VIEWS = { raider = Raider, master = Master, council = Council }
 local function Show(which)
     if not Begin() then return end
     if not frame then
-        frame = ns.Window("NoctisLootCouncilPreview", L["Noctis Loot Council: preview"], 560, 92)
+        frame = ns.Window("NoctisLootCouncilPreview", L["Noctis Loot Council: preview"], 560, 104)
         frame:ClearAllPoints()
         frame:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 24) -- under the other windows
-        frame.text = ns.Label(frame, "GameFontHighlightSmall")
-        frame.text:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -32)
-        frame.text:SetPoint("RIGHT", frame, "RIGHT", -16, 0)
+        frame.text = ns.Label(frame, "GameFontHighlightSmall", ns.C.dim)
+        frame.text:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -ns.HEADER - 12)
+        frame.text:SetWidth(528)
         frame.text:SetText(L["A sample raid on sample data. Nothing is sent to anyone or saved. Closing this ends it."])
         local buttons = { { "raider", L["Raider's pop-up"], 130 }, { "master", L["Loot master"], 120 },
             { "council", L["Council member"], 130 } }
@@ -436,7 +436,7 @@ local function Show(which)
             button:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", x, 14)
             x = x + b[3] + 6
         end
-        local stop = ns.Button(frame, L["End preview"], 110, End)
+        local stop = ns.Button(frame, L["End preview"], 110, End, "ghost")
         stop:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -14, 14)
         frame:HookScript("OnHide", End)
     end

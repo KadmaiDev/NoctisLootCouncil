@@ -71,7 +71,7 @@ test("preview: the loot master's window on a sample night, with a roll that runs
     -- The mace's roll starts: announced to the player only, and the pop-up opens as it would in a raid.
     assert(ns.CurrentRoll() and ns.CurrentRoll().id == MACE)
     assert(printed():find("Raid chat (preview): Roll for ", 1, true), printed())
-    assert(popup():IsShown() and popup().title:GetText() == "Roll")
+    assert(popup():IsShown() and popup().what:GetText() == "Roll")
     -- The sample items are real ones: the pop-up's and the drop's show the game's tooltip.
     popup().itemTip:Run("OnEnter")
     eq(GameTooltip.link, "item:278555::::::::60::::::::::")
@@ -185,14 +185,14 @@ test("preview: a raider's view is the roll pop-up, then the council one", functi
     wow.type("/nlc preview raider")
     local p = popup()
     assert(p:IsShown())
-    eq(p.title:GetText(), "Roll")
+    eq(p.what:GetText(), "Roll")
     assert(not p.note:IsShown())
     p.ms:Click() -- a real /roll, as a raider's would be
     eq(wow.rolled[1] .. "-" .. wow.rolled[2], "1-100")
     assert(not p:IsShown())
     wow.wait(4)
     assert(p:IsShown())
-    eq(p.title:GetText(), "Council item")
+    eq(p.what:GetText(), "Council item")
     assert(p.note:IsShown() and p.chips[1]:IsShown())
     p.chips[1]:SetChecked(true)
     p.note:SetText("for my tank set")

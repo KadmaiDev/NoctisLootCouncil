@@ -206,6 +206,7 @@ function M.load(files, addonName)
     end
     C_Item = {
         GetItemQualityByID = function(id) return M.qualities[id] end,
+        GetItemIconByID = function(id) return 134400 end,
         GetItemInfo = function(id)
             local c = M.cache[id]
             if c then return c[1], M.link(id, c[1], c[2]), c[2] end
@@ -289,8 +290,45 @@ function M.load(files, addonName)
     function frameMethods:GetPoint() end
     function frameMethods:GetFont() end
     function frameMethods:Click(...) if not self.disabled then self:Run("OnClick", ...) end end
-    function frameMethods:CreateFontString() local o = newObject("FontString") o.parent = self return o end
-    function frameMethods:CreateTexture() local o = newObject("Texture") o.parent = self return o end
+    function frameMethods:CreateFontString(_, layer, template)
+        local o = newObject("FontString")
+        o.parent, o.layer, o.template = self, layer, template
+        return o
+    end
+    function frameMethods:CreateTexture(_, layer, _, sub)
+        local o = newObject("Texture")
+        o.parent, o.layer, o.sublevel = self, layer, sub
+        return o
+    end
+    -- Where things are and how they're drawn: kept only so tools/render_windows.lua can draw the
+    -- windows (the game lays them out itself; no test depends on it).
+    function frameMethods:SetPoint(point, a, b, c, d)
+        local rel, relPoint, x, y
+        if type(a) == "number" then x, y = a, b -- SetPoint("TOP", 0, -6)
+        elseif type(b) == "number" then rel, x, y = a, b, c
+        else rel, relPoint, x, y = a, b, c, d end
+        self.points = self.points or {}
+        self.points[#self.points + 1] = { point, rel, relPoint or point, x or 0, y or 0, parent = a == nil }
+    end
+    function frameMethods:ClearAllPoints() self.points = nil end
+    function frameMethods:SetAllPoints(rel)
+        self.points = { { "TOPLEFT", rel, "TOPLEFT", 0, 0, parent = rel == nil }, { "BOTTOMRIGHT", rel, "BOTTOMRIGHT", 0, 0, parent = rel == nil } }
+    end
+    function frameMethods:SetSize(w, h) self.width, self.height = w, h end
+    function frameMethods:SetWidth(w) self.width = w end
+    function frameMethods:SetHeight(h) self.height = h end
+    function frameMethods:GetWidth() return self.width or 0 end
+    function frameMethods:GetHeight() return self.height or 0 end
+    function frameMethods:GetStringWidth() return #tostring(self.text or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") * 6.5 end
+    function frameMethods:SetColorTexture(r, g, b, a) self.colour = { r, g, b, a or 1 } end
+    function frameMethods:SetVertexColor(r, g, b, a) self.vertex = { r, g, b, a or 1 } end
+    function frameMethods:SetTextColor(r, g, b, a) self.textColour = { r, g, b, a or 1 } end
+    function frameMethods:SetTexture(t) self.texture = t end
+    function frameMethods:SetJustifyH(j) self.justify = j end
+    function frameMethods:SetWordWrap(on) self.wrap = on end
+    function frameMethods:SetAlpha(a) self.alpha = a end
+    function frameMethods:GetAlpha() return self.alpha or 1 end
+    function frameMethods:SetFontObject(o) self.template = type(o) == "string" and o or self.template end
     CreateFrame = function(kind, name, parent, template)
         local f = newObject(kind, name)
         f.parent = parent

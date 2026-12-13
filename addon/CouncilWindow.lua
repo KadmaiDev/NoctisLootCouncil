@@ -14,24 +14,18 @@ local L = ns.L
 
 local ipairs, pairs, time, floor, ceil, concat, type, tostring = ipairs, pairs, time, math.floor, math.ceil, table.concat, type, tostring
 
-local WIDTH, HEIGHT = 780, 610
+local WIDTH, HEIGHT = 800, 640
+local PAD = 16
 local ROWS = 8
 local ROW_H = 40
-local COLS = { name = 16, wears = 190, earlier = 400, votes = 600, button = 640 }
+local TABLE_Y = -ns.HEADER - 96                 -- the candidates' table, from the window's top
+local COLS = { name = 10, wears = 190, earlier = 400, votes = 596, button = 632 } -- from the table's left
 
 local frame, rows = nil, {}
 local tick = 0
 local page, pageSid = 1, nil -- more than ROWS candidates: which ROWS are shown
 
 local function Me() return ns.NameKey(ns.PlayerName()) end
-
-local function ClassColour(unit, name, class)
-    local _
-    if unit and UnitClass then _, class = UnitClass(unit) end
-    local c = ns.Plain(class) and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-    if c and c.colorStr then return "|c" .. c.colorStr .. name .. "|r" end
-    return name
-end
 
 -- A worn item as the game writes it (its link: the name in its quality's colour). One the client
 -- hasn't loaded is asked for, once, and shows as its ID until it has.
@@ -111,7 +105,8 @@ local function Refresh()
     local s = ns.CouncilSession()
     if not s then return frame:Hide() end
     local item = s.id and ns.db.items[s.id]
-    frame.item:SetText(s.link)
+    frame.item:SetText(ns.ItemText(s.link))
+    frame.icon:SetItem(s.link:find("|Hitem:") and s.link or s.id)
     frame.priority:SetText(item and item.note or "")
     frame.phase:SetText(PhaseText(s))
     frame.council:SetText(CouncilLine(s))
@@ -127,12 +122,15 @@ local function Refresh()
     local pages = math.max(1, ceil(#list / ROWS))
     if page > pages then page = pages end
     local first = (page - 1) * ROWS
+    local shown = math.max(3, math.min(ROWS, #list - first))
+    frame.table:SetHeight(27 + shown * ROW_H)
+    frame:SetHeight(HEIGHT - (ROWS - shown) * ROW_H)
     for i = 1, ROWS do
         local row, b = rows[i], list[first + i]
         row.bid = b
         row:SetShown(b ~= nil)
         if b then
-            row.name:SetText(ClassColour(b.unit, b.name, b.class) .. (b.trial and " · " .. L["trial"] or ""))
+            row.name:SetText(ns.ClassName(b.unit, b.name, b.class) .. (b.trial and " · " .. L["trial"] or ""))
             -- What they wear in the item's slot (two for rings, trinkets and one-handers), each
             -- with the game's tooltip under the mouse.
             local gear = b.gear or {}
@@ -142,7 +140,7 @@ local function Refresh()
                 if i <= n then
                     cell.id = gear[i]
                     cell:SetWidth(n > 1 and 97 or 200)
-                    cell.text:SetText(ItemName(gear[i]))
+                    cell.text:SetText(ns.ItemText(ItemName(gear[i])))
                 end
             end
             row.wears:SetText(n == 0 and "-" or "")
@@ -150,6 +148,7 @@ local function Refresh()
             row.votes:SetText(tostring(counts[b.key] or 0))
             local mine = s.votes[me] == b.key
             row.vote:SetText(mine and L["Voted"] or L["Vote"])
+            row.vote:SetStyle(mine and "primary" or nil)
             row.vote:SetShown(voting)
             row.award:SetShown(lm)
             local said = {}
@@ -202,24 +201,25 @@ local function Countdown()
     C_Timer.After(1, function() if tick == mine then Countdown() end end)
 end
 
-local function Row(i)
-    local f = CreateFrame("Frame", nil, frame)
-    f:SetSize(WIDTH - 32, ROW_H)
-    f:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -132 - (i - 1) * ROW_H)
-    local function Cell(x, w, template)
-        local fs = ns.Label(f, template)
-        fs:SetPoint("TOPLEFT", f, "TOPLEFT", x - 16, 0)
+local function Row(i, tbl)
+    local f = CreateFrame("Frame", nil, tbl)
+    f:SetSize(WIDTH - 2 * PAD - 2, ROW_H)
+    f:SetPoint("TOPLEFT", tbl, "TOPLEFT", 1, -27 - (i - 1) * ROW_H)
+    if i > 1 then ns.Rule(f, 0) end
+    local function Cell(x, w, template, colour)
+        local fs = ns.Label(f, template, colour)
+        fs:SetPoint("TOPLEFT", f, "TOPLEFT", x - 1, -6)
         fs:SetWidth(w)
         fs:SetWordWrap(false)
         return fs
     end
-    f.name = Cell(COLS.name, 170, "GameFontNormal")
-    f.wears = Cell(COLS.wears, 200)
+    f.name = Cell(COLS.name, 172, "GameFontNormal", ns.C.text)
+    f.wears = Cell(COLS.wears, 200, nil, ns.C.dim)
     f.worn = {}
     for i = 1, 2 do
         local cell = CreateFrame("Frame", nil, f)
         cell:SetSize(97, 14)
-        cell:SetPoint("TOPLEFT", f, "TOPLEFT", COLS.wears - 16 + (i - 1) * 103, 0)
+        cell:SetPoint("TOPLEFT", f, "TOPLEFT", COLS.wears - 1 + (i - 1) * 103, -6)
         cell:EnableMouse(true)
         cell.text = ns.Label(cell)
         cell.text:SetAllPoints(cell)
@@ -228,18 +228,18 @@ local function Row(i)
         cell:SetScript("OnLeave", ns.HideTip)
         f.worn[i] = cell
     end
-    f.earlier = Cell(COLS.earlier, 190)
-    f.votes = Cell(COLS.votes, 30)
-    f.said = ns.Label(f, "GameFontHighlightSmall")
-    f.said:SetPoint("TOPLEFT", f, "TOPLEFT", 12, -18)
-    f.said:SetWidth(WIDTH - 220)
+    f.earlier = Cell(COLS.earlier, 186, nil, ns.C.dim)
+    f.votes = Cell(COLS.votes, 30, "GameFontNormal", ns.C.white)
+    f.said = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.said:SetPoint("TOPLEFT", f, "TOPLEFT", COLS.name - 1, -23)
+    f.said:SetWidth(COLS.button - COLS.name - 12)
     f.said:SetWordWrap(false)
     f.vote = ns.Button(f, L["Vote"], 60, function()
         local s = ns.CouncilSession()
         if not s or not f.bid then return end
         ns.Vote(s.votes[Me()] ~= f.bid.key and f.bid.key or nil)
     end)
-    f.vote:SetPoint("TOPLEFT", f, "TOPLEFT", COLS.button - 16, 2)
+    f.vote:SetPoint("LEFT", f, "LEFT", COLS.button - 1, 0)
     f.award = ns.Button(f, L["Award"], 64, function()
         if not f.bid then return end
         local reason = frame.reason:GetText() or ""
@@ -258,79 +258,92 @@ local function CreateWindow()
     local f = ns.Window("NoctisLootCouncilCouncil", L["Loot council"], WIDTH, HEIGHT)
     frame = f
     f:ClearAllPoints()
-    f:SetPoint("CENTER", UIParent, "CENTER", 0, 60)
+    f:SetPoint("TOP", UIParent, "TOP", 0, -64) -- by its top: it grows downwards with the candidates
+    -- The item, its priority, and how long is left.
+    f.icon = ns.ItemIcon(f, 40)
+    f.icon:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -ns.HEADER - 14)
     f.item = ns.Label(f, "GameFontNormalLarge")
-    f.item:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -34)
-    f.item:SetPoint("RIGHT", f, "RIGHT", -260, 0)
+    f.item:SetPoint("TOPLEFT", f.icon, "TOPRIGHT", 10, -4)
+    f.item:SetWidth(WIDTH - 2 * PAD - 50 - 290)
     f.item:SetWordWrap(false)
     f.itemTip = ns.TipOver(f.item, f, function()
         local s = ns.CouncilSession()
         return s and (s.link:find("|Hitem:") and s.link or s.id)
     end)
-    f.priority = ns.Label(f)
-    f.priority:SetPoint("TOPLEFT", f.item, "BOTTOMLEFT", 0, -4)
-    f.phase = ns.Label(f)
-    f.phase:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -36)
-    f.council = ns.Label(f, "GameFontHighlightSmall")
-    f.council:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -80)
-    f.council:SetPoint("RIGHT", f, "RIGHT", -16, 0)
-    local heads = { { COLS.name, L["Candidate"] }, { COLS.wears, L["Wears now"] },
-        { COLS.earlier, L["Before tonight"] }, { COLS.votes, L["Votes"] } }
+    f.priority = ns.Label(f, "GameFontHighlightSmall", ns.C.amber)
+    f.priority:SetPoint("TOPLEFT", f.item, "BOTTOMLEFT", 0, -5)
+    f.phase = ns.Label(f, "GameFontHighlightSmall", ns.C.gold)
+    f.phase:SetPoint("TOPRIGHT", f, "TOPRIGHT", -PAD, -ns.HEADER - 20)
+    f.phase:SetWidth(300)
+    f.phase:SetJustifyH("RIGHT")
+    f.phase:SetWordWrap(false)
+    f.council = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.council:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -ns.HEADER - 66)
+    f.council:SetWidth(WIDTH - 2 * PAD)
+    -- The candidates.
+    local tbl = ns.Panel(f)
+    tbl:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, TABLE_Y)
+    tbl:SetSize(WIDTH - 2 * PAD, 27 + ROWS * ROW_H)
+    f.table = tbl
+    local heads = { { COLS.name, L["CANDIDATE"] }, { COLS.wears, L["WEARS NOW"] },
+        { COLS.earlier, L["BEFORE TONIGHT"] }, { COLS.votes, L["VOTES"] } }
     for _, h in ipairs(heads) do
-        local fs = ns.Label(f, "GameFontNormalSmall")
-        fs:SetPoint("TOPLEFT", f, "TOPLEFT", h[1], -108)
+        local fs = ns.Label(tbl, "GameFontDisableSmall", ns.C.faint)
+        fs:SetPoint("LEFT", tbl, "TOPLEFT", h[1], -13)
         fs:SetText(h[2])
     end
-    for i = 1, ROWS do rows[i] = Row(i) end
-    f.more = ns.Label(f, "GameFontHighlightSmall")
-    f.more:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -132 - ROWS * ROW_H)
+    ns.Rule(tbl, -26)
+    for i = 1, ROWS do rows[i] = Row(i, tbl) end
+    f.offSpec = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.offSpec:SetPoint("TOPLEFT", tbl, "BOTTOMLEFT", 2, -10)
+    f.offSpec:SetWidth(WIDTH - 2 * PAD - 350)
+    f.offSpec:SetWordWrap(false)
     -- More candidates than rows: a page at a time, so every one can be voted for.
-    f.prev = ns.Button(f, L["< Previous"], 90, function() page = page - 1 Refresh() end)
-    f.prev:SetPoint("LEFT", f.more, "RIGHT", 10, 0)
-    f.nextPage = ns.Button(f, L["Next >"], 90, function() page = page + 1 Refresh() end)
-    f.nextPage:SetPoint("LEFT", f.prev, "RIGHT", 4, 0)
-    f.offSpec = ns.Label(f, "GameFontHighlightSmall")
-    f.offSpec:SetPoint("TOPLEFT", f.more, "BOTTOMLEFT", 0, -4)
-    f.offSpec:SetPoint("RIGHT", f, "RIGHT", -16, 0)
+    f.nextPage = ns.Button(f, L["Next >"], 80, function() page = page + 1 Refresh() end)
+    f.nextPage:SetHeight(20)
+    f.nextPage:SetPoint("TOPRIGHT", tbl, "BOTTOMRIGHT", 0, -6)
+    f.prev = ns.Button(f, L["< Previous"], 80, function() page = page - 1 Refresh() end)
+    f.prev:SetHeight(20)
+    f.prev:SetPoint("RIGHT", f.nextPage, "LEFT", -4, 0)
+    f.more = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.more:SetPoint("RIGHT", f.prev, "LEFT", -10, 0)
     -- Why a council member votes: ticked before or after voting.
-    f.whyLabel = ns.Label(f, "GameFontHighlightSmall")
-    f.whyLabel:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 18, 102)
+    f.whyLabel = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.whyLabel:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 114)
     f.whyLabel:SetText(L["Why you vote (at least one; posted in the loot log with the winner)"])
     f.why = {}
     for i, r in ipairs(ns.VOTE_REASONS) do
-        local c = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-        c:SetSize(24, 24)
-        c:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 14 + (i - 1) * 150, 72)
-        c.label = ns.Label(c)
-        c.label:SetPoint("LEFT", c, "RIGHT", 2, 0)
-        c.label:SetText(r.label)
+        local c = ns.Chip(f, r.label)
         c.key = r.key
         c:SetScript("OnClick", function(self) ns.SetVoteReason(self.key, self:GetChecked()) end)
         f.why[i] = c
     end
+    local x = PAD
+    for _, c in ipairs(f.why) do
+        c:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", x, 82)
+        x = x + c:GetWidth() + 6
+    end
     -- The loot master's controls.
-    f.reasonLabel = ns.Label(f, "GameFontHighlightSmall")
-    f.reasonLabel:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 18, 44)
+    f.reasonLabel = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.reasonLabel:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 50)
     f.reasonLabel:SetText(L["Reason for the award, posted in the loot log (required)"])
-    local reason = CreateFrame("EditBox", "NoctisLootCouncilCouncilReason", f, "InputBoxTemplate")
-    reason:SetSize(330, 22)
-    reason:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 22, 16)
-    reason:SetAutoFocus(false)
+    local reason = ns.Input(f, "NoctisLootCouncilCouncilReason", 330)
+    reason:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 16)
     reason:SetMaxLetters(120)
-    reason:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    reason:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    ns.SkinEditBox(reason)
     f.reason = reason
-    f.rolloff = ns.Button(f, L["Roll off"], 150, function(self)
+    f.rolloff = ns.Button(f, L["Roll off"], 160, function(self)
         if self.keys then ns.CouncilRollOff(self.keys) end
     end)
+    f.rolloff:SetHeight(26)
     f.rolloff:SetPoint("LEFT", reason, "RIGHT", 10, 0)
-    f.next = ns.Button(f, L["Count votes now"], 120, function() ns.StopCouncil() end)
-    f.next:SetPoint("LEFT", f.rolloff, "RIGHT", 6, 0)
-    f.cancel = ns.Button(f, L["Call off"], 80, function() ns.CancelCouncil() end)
+    f.next = ns.Button(f, L["Count votes now"], 120, function() ns.StopCouncil() end, "primary")
+    f.next:SetHeight(26)
+    f.next:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -PAD - 86, 16)
+    f.cancel = ns.Button(f, L["Call off"], 80, function() ns.CancelCouncil() end, "ghost")
+    f.cancel:SetHeight(26)
     f.cancel:SetPoint("LEFT", f.next, "RIGHT", 6, 0)
-    f.footer = ns.Label(f, "GameFontDisableSmall")
-    f.footer:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -16, 48)
+    f.footer = ns.Label(f, "GameFontDisableSmall", ns.C.faint)
+    f.footer:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -PAD, 50)
     f.footer:SetText(L["Votes are private to the council."])
     f:HookScript("OnShow", function()
         reason:SetText("")

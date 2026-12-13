@@ -28,7 +28,7 @@ test("it opens for the loot master with the item, its priority and the time left
     lootMaster()
     wow.type("/nlc start " .. SASH)
     assert(window():IsShown())
-    eq(window().item:GetText(), SASH)
+    eq(window().item:GetText(), wow.ns.ItemText(SASH))
     eq(window().priority:GetText(), "Warlock priority")
     eq(window().phase:GetText(), "Bids close in 0:30")
     wow.wait(5)
@@ -73,7 +73,7 @@ test("what a candidate wears shows the game's tooltip under the mouse, and so do
     local row = rowOf("Ilsa Marrow")
     -- Two slots (rings, trinkets): each its own, by the client's link; one not loaded is asked for once.
     assert(row.worn[1]:IsShown() and row.worn[2]:IsShown())
-    eq(row.worn[1].text:GetText(), BELT)
+    eq(row.worn[1].text:GetText(), wow.ns.ItemText(BELT))
     eq(row.worn[2].text:GetText(), "item:19999")
     wow.wait(3)
     local asks = 0

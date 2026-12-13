@@ -42,7 +42,7 @@ test("a roll from the window: standings with why each is placed, ignored rolls, 
     local ns = lootBoss()
     ns.db.log[1] = { id = 1, link = "x", who = "Bran Holloway", at = wow.clock + 1, how = "ms" }
     dropRow(CHOKER).start:Click()
-    eq(window().rollItem:GetText(), CHOKER)
+    eq(window().rollItem:GetText(), wow.ns.ItemText(CHOKER))
     eq(window().rollTime:GetText(), "0:30")
     assert(not dropRow(CHOKER).start:IsShown(), "running: no start button")
     wow.roll("Vespera Ashward", 40)

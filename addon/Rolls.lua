@@ -276,11 +276,11 @@ local function OnRoll(m, roll, low, high)
     end
     if e then return end -- the first roll counts
     if r.only then -- a roll-off: everyone in it rolls as an equal
-        r.rolls[m.key] = { name = m.name, key = m.key, unit = m.unit, tier = 1, trial = false, r = { roll } }
+        r.rolls[m.key] = { name = m.name, key = m.key, unit = m.unit, class = m.class, tier = 1, trial = false, r = { roll } }
         return
     end
     local tier = high == OS and 3 or (ns.WonTonight(m.key) and 2 or 1)
-    r.rolls[m.key] = { name = m.name, key = m.key, unit = m.unit, tier = tier, trial = m.trial or ns.IsTrial(m.unit), r = { roll } }
+    r.rolls[m.key] = { name = m.name, key = m.key, unit = m.unit, class = m.class, tier = tier, trial = m.trial or ns.IsTrial(m.unit), r = { roll } }
 end
 
 -- A roll line from chat, "%s rolls %d (%d-%d)" in the client's own words, as the group
@@ -325,7 +325,8 @@ function ns.RollStandings()
         elseif e.trial then why = L["trial: after members"]
         elseif e.tier == 2 then why = L["won a main-spec item tonight"]
         elseif e.tier == 3 then why = L["/roll 99"] end
-        out[#out + 1] = { name = e.name, roll = e.r[#e.r], kind = r.only and L["roll-off"] or TierName(e.tier), why = why or "" }
+        out[#out + 1] = { name = e.name, roll = e.r[#e.r], kind = r.only and L["roll-off"] or TierName(e.tier), why = why or "",
+            unit = e.unit, class = e.class }
     end
     return out
 end

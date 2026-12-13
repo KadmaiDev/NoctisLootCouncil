@@ -64,7 +64,7 @@ local function CreateWindow()
     frame = f
     f.hint = ns.Label(f)
     f.hint:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -36)
-    f.hint:SetPoint("RIGHT", f, "RIGHT", -18, 0)
+    f.hint:SetWidth(WIDTH - 36)
     box = ns.CopyBox(f, "NoctisLootCouncilExportBox", WIDTH - 52)
     box.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -62)
     box.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -34, 14)

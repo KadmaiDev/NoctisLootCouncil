@@ -9,9 +9,13 @@ local L = ns.L
 
 local ipairs, pairs, time, floor, concat, type, date, tostring = ipairs, pairs, time, math.floor, table.concat, type, date, tostring
 
-local WIDTH, HEIGHT = 960, 470
+local WIDTH, HEIGHT = 1060, 524
 local DROP_ROWS, ROLL_ROWS = 8, 10
-local LEFT_W = 460
+local PAD = 14
+local LEFT_W = 510                         -- the drops' cards
+local RIGHT_X = PAD + LEFT_W + 16          -- where the running roll starts
+local RIGHT_W = WIDTH - RIGHT_X - PAD
+local ROW_H = 22                           -- a line of the roll's table
 
 local frame
 local dropRows, rollRows = {}, {}
@@ -115,8 +119,9 @@ local function RefreshDrops()
         row:SetShown(drop ~= nil)
         if drop then
             local state, kind = ns.DropState(drop, handed)
-            local link = drop.link .. (drop.n > 1 and " ×" .. drop.n or "")
+            local link = ns.ItemText(drop.link) .. (drop.n > 1 and " ×" .. drop.n or "")
             row.item:SetText(link)
+            row.icon:SetItem(drop.link)
             row.state:SetText((drop.boss and drop.boss .. " · " or "") .. state)
             local idle = kind ~= "running" and kind ~= "done"
             row.start:SetShown(idle)
@@ -125,6 +130,11 @@ local function RefreshDrops()
             row.start:SetText(kind == "council" and L["Council"] or L["Roll"])
             row.other:SetText(kind == "council" and L["Roll instead"] or L["Council instead"])
             row.kind = kind
+            -- The one that's running stands out; what's been handed out steps back.
+            row:Tint(kind == "running" and "running" or "card")
+            row:SetAlpha(kind == "done" and 0.6 or 1)
+            local c = kind == "running" and ns.C.gold or kind == "council" and ns.C.amber or ns.C.dim
+            row.state:SetTextColor(c[1], c[2], c[3])
         end
     end
     frame.empty:SetShown(#list == 0)
@@ -134,11 +144,20 @@ local function RefreshRoll()
     local r = ns.CurrentRoll()
     local s = ns.CouncilSession()
     local council = s and s.phase ~= "done" and s.phase ~= "rolloff" and s.mine
-    frame.rollItem:SetText(r and r.link or council and s.link or L["Nothing running"])
+    local link = r and r.link or council and s.link
+    frame.rollItem:SetText(link and ns.ItemText(link) or L["Nothing running"])
+    frame.rollIcon:SetShown(link and true or false)
+    frame.rollIcon:SetItem(link or nil)
+    frame.rollItem:ClearAllPoints()
+    if link then
+        frame.rollItem:SetPoint("TOPLEFT", frame.rollIcon, "TOPRIGHT", 10, -4)
+        frame.rollSub:SetText(ns.ItemLine(link, r and (r.only and L["Roll-off"] or L["Rolling"]) or L["With the council"]))
+    else
+        frame.rollItem:SetPoint("TOPLEFT", frame.rollIcon, "TOPLEFT", 0, -4)
+        frame.rollSub:SetText(L["Start an item on the left, or it starts when you type /nlc start."])
+    end
     if r then
-        local left = r.ends and r.ends - time() or 0
-        if left < 0 then left = 0 end
-        frame.rollTime:SetText(("%d:%02d"):format(floor(left / 60), left % 60))
+        frame.rollTime:SetText(ns.Clock(r.ends and r.ends - time() or 0))
     else
         frame.rollTime:SetText("")
     end
@@ -152,18 +171,22 @@ local function RefreshRoll()
         row:SetShown(e ~= nil)
         if e then
             row.n:SetText(tostring(i))
-            row.name:SetText(e.name)
+            row.name:SetText(ns.ClassName(e.unit, e.name, e.class))
             row.roll:SetText(tostring(e.roll or "-"))
             row.kind:SetText(e.kind)
             row.why:SetText(e.why)
         end
     end
+    frame.table:SetShown(r ~= nil)
+    frame.noRolls:SetShown(r ~= nil and #standings == 0)
     local ignored = {}
     for _, g in ipairs(r and r.ignored or {}) do
         ignored[#ignored + 1] = L["%s rolled %d (%d-%d)"]:format(g.name, g.roll, g.low or 0, g.high or 0)
     end
     frame.ignored:SetText(#ignored > 0 and L["Ignored: %s. Only /roll and /roll 99 count."]:format(concat(ignored, "; ")) or "")
-    frame.leader:SetText(r and standings[1] and L["When the time is up: %s wins, announced in raid chat and logged."]:format(standings[1].name) or "")
+    local leader = r and standings[1]
+    frame.leader:SetText(leader and L["When the time is up: %s wins, announced in raid chat and logged."]:format(leader.name) or "")
+    frame.foot:SetShown(leader and true or false)
 end
 
 local function LogText()
@@ -179,7 +202,10 @@ end
 Refresh = function()
     if not frame or not frame:IsShown() then return end
     frame.decisions:SetText(DecisionsLine())
-    for name, b in pairs(frame.tabs) do b:SetEnabled(name ~= tab) end
+    for name, b in pairs(frame.tabs) do
+        b:SetEnabled(name ~= tab)
+        b:Paint()
+    end
     local drops = tab == "drops"
     frame.dropsPane:SetShown(drops)
     frame.text.scroll:SetShown(not drops)
@@ -212,8 +238,8 @@ local function Countdown()
     C_Timer.After(1, function() if tick == mine then Countdown() end end)
 end
 
-local function Cell(parent, x, w, template)
-    local fs = ns.Label(parent, template)
+local function Cell(parent, x, w, template, colour)
+    local fs = ns.Label(parent, template, colour)
     fs:SetPoint("LEFT", parent, "LEFT", x, 0)
     fs:SetWidth(w)
     fs:SetWordWrap(false)
@@ -223,77 +249,100 @@ end
 local function CreateWindow()
     local f = ns.Window("NoctisLootCouncilLoot", L["Noctis Loot Council"], WIDTH, HEIGHT)
     frame = f
+    -- The header: the tabs after the title, the decisions' date at the right.
     f.tabs = {}
-    local tabs = { { "drops", L["Drops"] }, { "items", L["Item list"] }, { "log", L["Loot log"] } }
+    local tabs = { { "drops", L["Drops"], 60 }, { "items", L["Item list"], 76 }, { "log", L["Loot log"], 76 } }
+    local after = f.title
     for i, t in ipairs(tabs) do
-        local b = ns.Button(f, t[2], 100, function()
+        local b = ns.Button(f, t[2], t[3], function()
             tab = t[1]
             Refresh()
-        end)
-        b:SetPoint("TOPLEFT", f, "TOPLEFT", 14 + (i - 1) * 104, -30)
+        end, "tab")
+        b:SetHeight(22)
+        b:SetPoint("LEFT", after, "RIGHT", i == 1 and 18 or 4, 0)
         f.tabs[t[1]] = b
+        after = b
     end
-    f.decisions = ns.Label(f, "GameFontHighlightSmall")
-    f.decisions:SetPoint("TOPRIGHT", f, "TOPRIGHT", -16, -36)
+    f.decisions = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.decisions:SetPoint("RIGHT", f.CloseButton, "LEFT", -10, 0)
 
     -- Text tabs.
-    f.text = ns.CopyBox(f, "NoctisLootCouncilLootText", WIDTH - 52)
-    f.text.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -62)
+    f.text = ns.CopyBox(f, "NoctisLootCouncilLootText", WIDTH - 56)
+    f.text.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", PAD + 4, -ns.HEADER - 12)
     f.text.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -34, 14)
 
-    -- Drops: the list on the left.
+    -- Drops: the list on the left, a card each.
     local pane = CreateFrame("Frame", nil, f)
-    pane:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -60)
+    pane:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -ns.HEADER)
     pane:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
     f.dropsPane = pane
-    f.empty = ns.Label(pane)
-    f.empty:SetPoint("TOPLEFT", pane, "TOPLEFT", 18, -8)
+    local head = ns.Label(pane, "GameFontDisableSmall", ns.C.faint)
+    head:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD + 2, -13)
+    head:SetText(L["TONIGHT'S DROPS"])
+    f.empty = ns.Label(pane, nil, ns.C.dim)
+    f.empty:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD + 2, -38)
     f.empty:SetText(L["No drops looted yet tonight."])
     for i = 1, DROP_ROWS do
-        local row = CreateFrame("Frame", nil, pane)
-        row:SetSize(LEFT_W, 44)
-        row:SetPoint("TOPLEFT", pane, "TOPLEFT", 14, -4 - (i - 1) * 46)
-        row.item = ns.Label(row, "GameFontNormal")
-        row.item:SetPoint("TOPLEFT", row, "TOPLEFT", 4, -4)
-        row.item:SetWidth(LEFT_W - 270)
-        row.item:SetWordWrap(false)
-        row.itemTip = ns.TipOver(row.item, row, function() return row.drop and row.drop.link end)
-        row.state = ns.Label(row, "GameFontHighlightSmall")
-        row.state:SetPoint("TOPLEFT", row.item, "BOTTOMLEFT", 0, -4)
-        row.state:SetWidth(LEFT_W - 270)
-        row.state:SetWordWrap(false)
-        row.start = ns.Button(row, L["Roll"], 80, function()
-            if row.drop then ns.StartItem(row.drop.id, row.drop.link, row.kind == "council" and "council" or "roll") end
-        end)
-        row.start:SetPoint("TOPRIGHT", row, "TOPRIGHT", -176, -4)
-        row.other = ns.Button(row, L["Council instead"], 92, function()
-            if row.drop then ns.StartItem(row.drop.id, row.drop.link, row.kind == "council" and "roll" or "council") end
-        end)
-        row.other:SetPoint("LEFT", row.start, "RIGHT", 4, 0)
+        local row = ns.Panel(pane)
+        row:SetSize(LEFT_W, 48)
+        row:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD, -32 - (i - 1) * 52)
+        row.icon = ns.ItemIcon(row, 32)
+        row.icon:SetPoint("LEFT", row, "LEFT", 8, 0)
         row.de = ns.Button(row, L["Disenchant"], 76, function()
             if row.drop then ns.Disenchant(row.drop.id, row.drop.link) end
+        end, "ghost")
+        row.de:SetHeight(22)
+        row.de:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -6)
+        row.other = ns.Button(row, L["Council instead"], 100, function()
+            if row.drop then ns.StartItem(row.drop.id, row.drop.link, row.kind == "council" and "roll" or "council") end
         end)
-        row.de:SetPoint("LEFT", row.other, "RIGHT", 4, 0)
+        row.other:SetHeight(22)
+        row.other:SetPoint("RIGHT", row.de, "LEFT", -4, 0)
+        row.start = ns.Button(row, L["Roll"], 64, function()
+            if row.drop then ns.StartItem(row.drop.id, row.drop.link, row.kind == "council" and "council" or "roll") end
+        end, "primary")
+        row.start:SetHeight(22)
+        row.start:SetPoint("RIGHT", row.other, "LEFT", -4, 0)
+        row.item = ns.Label(row, "GameFontNormal")
+        row.item:SetPoint("TOPLEFT", row, "TOPLEFT", 50, -9)
+        row.item:SetWidth(LEFT_W - 50 - 264)
+        row.item:SetWordWrap(false)
+        row.itemTip = ns.TipOver(row.item, row, function() return row.drop and row.drop.link end)
+        row.state = ns.Label(row, "GameFontHighlightSmall", ns.C.dim)
+        row.state:SetPoint("TOPLEFT", row, "TOPLEFT", 50, -29)
+        row.state:SetWidth(LEFT_W - 58)
+        row.state:SetWordWrap(false)
         dropRows[i] = row
     end
-    local hint = ns.Label(pane, "GameFontDisableSmall")
-    hint:SetPoint("BOTTOMLEFT", pane, "BOTTOMLEFT", 18, 14)
+    local hint = ns.Label(pane, "GameFontDisableSmall", ns.C.faint)
+    hint:SetPoint("BOTTOMLEFT", pane, "BOTTOMLEFT", PAD + 2, 14)
     hint:SetWidth(LEFT_W)
     hint:SetText(L["Council or roll comes from the officers' vote in Discord; you can still change it here."])
+    local split = pane:CreateTexture(nil, "BORDER")
+    split:SetColorTexture(ns.C.line[1], ns.C.line[2], ns.C.line[3], 1)
+    split:SetPoint("TOPLEFT", pane, "TOPLEFT", RIGHT_X - 8, 0)
+    split:SetPoint("BOTTOMLEFT", pane, "BOTTOMLEFT", RIGHT_X - 8, 1)
+    split:SetWidth(1)
 
-    -- The running roll on the right.
-    local x = LEFT_W + 40
+    -- The running roll on the right: the item, the time left, what you can do, the rolls.
+    local x = RIGHT_X + 6
+    local w = RIGHT_W - 6
+    f.rollIcon = ns.ItemIcon(pane, 40)
+    f.rollIcon:SetPoint("TOPLEFT", pane, "TOPLEFT", x, -14)
     f.rollItem = ns.Label(pane, "GameFontNormalLarge")
-    f.rollItem:SetPoint("TOPLEFT", pane, "TOPLEFT", x, -8)
-    f.rollItem:SetWidth(WIDTH - x - 80)
+    f.rollItem:SetPoint("TOPLEFT", f.rollIcon, "TOPRIGHT", 10, -4)
+    f.rollItem:SetWidth(w - 50 - 70)
+    f.rollItem:SetWordWrap(false)
     f.rollTip = ns.TipOver(f.rollItem, pane, function()
         local r, s = ns.CurrentRoll(), ns.CouncilSession()
         return r and r.link or s and s.phase ~= "done" and s.link
     end)
-    f.rollTime = ns.Label(pane, "GameFontNormalLarge")
-    f.rollTime:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -18, -8)
-    f.endNow = ns.Button(pane, L["End now"], 90, function() SlashCmdList.NOCTISLOOTCOUNCIL("stop") end)
-    f.endNow:SetPoint("TOPLEFT", pane, "TOPLEFT", x, -34)
+    f.rollSub = ns.Label(pane, "GameFontHighlightSmall", ns.C.dim)
+    f.rollSub:SetPoint("TOPLEFT", f.rollItem, "BOTTOMLEFT", 0, -5)
+    f.rollTime = ns.Label(pane, "GameFontNormalHuge", ns.C.gold)
+    f.rollTime:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -PAD, -22)
+    f.endNow = ns.Button(pane, L["End now"], 90, function() SlashCmdList.NOCTISLOOTCOUNCIL("stop") end, "primary")
+    f.endNow:SetPoint("TOPLEFT", pane, "TOPLEFT", x, -66)
     f.toCouncil = ns.Button(pane, L["Make it council"], 120, function()
         local r = ns.CurrentRoll()
         if not r then return end
@@ -302,33 +351,47 @@ local function CreateWindow()
         ns.StartItem(id, link, "council")
     end)
     f.toCouncil:SetPoint("LEFT", f.endNow, "RIGHT", 6, 0)
-    f.callOff = ns.Button(pane, L["Call off"], 80, function() SlashCmdList.NOCTISLOOTCOUNCIL("cancel") end)
+    f.callOff = ns.Button(pane, L["Call off"], 80, function() SlashCmdList.NOCTISLOOTCOUNCIL("cancel") end, "ghost")
     f.callOff:SetPoint("LEFT", f.toCouncil, "RIGHT", 6, 0)
-    f.openCouncil = ns.Button(pane, L["Open the council window"], 180, function() ns.ShowCouncilWindow() end)
-    f.openCouncil:SetPoint("TOPLEFT", pane, "TOPLEFT", x, -34)
-    local heads = { { 0, "#" }, { 24, L["Player"] }, { 180, L["Roll"] }, { 230, L["Rolls as"] }, { 340, L["Why here"] } }
+    f.openCouncil = ns.Button(pane, L["Open the council window"], 180, function() ns.ShowCouncilWindow() end, "primary")
+    f.openCouncil:SetPoint("TOPLEFT", pane, "TOPLEFT", x, -66)
+    -- The rolls, best first.
+    local tbl = ns.Panel(pane)
+    tbl:SetPoint("TOPLEFT", pane, "TOPLEFT", x, -102)
+    tbl:SetSize(w, 26 + ROLL_ROWS * ROW_H + 1)
+    f.table = tbl
+    local cols = { n = 10, name = 36, roll = 168, kind = 208, why = 328 }
+    local heads = { { cols.n, "#" }, { cols.name, L["PLAYER"] }, { cols.roll, L["ROLL"] }, { cols.kind, L["ROLLS AS"] }, { cols.why, L["WHY HERE"] } }
     for _, h in ipairs(heads) do
-        local fs = ns.Label(pane, "GameFontNormalSmall")
-        fs:SetPoint("TOPLEFT", pane, "TOPLEFT", x + h[1], -68)
+        local fs = ns.Label(tbl, "GameFontDisableSmall", ns.C.faint)
+        fs:SetPoint("LEFT", tbl, "TOPLEFT", h[1], -13)
         fs:SetText(h[2])
     end
+    ns.Rule(tbl, -26)
     for i = 1, ROLL_ROWS do
-        local row = CreateFrame("Frame", nil, pane)
-        row:SetSize(WIDTH - x - 20, 20)
-        row:SetPoint("TOPLEFT", pane, "TOPLEFT", x, -84 - (i - 1) * 21)
-        row.n = Cell(row, 0, 20)
-        row.name = Cell(row, 24, 150)
-        row.roll = Cell(row, 180, 40)
-        row.kind = Cell(row, 230, 106)
-        row.why = Cell(row, 340, WIDTH - x - 360)
+        local row = ns.Panel(tbl, i == 1 and "leader" or "none")
+        row:SetSize(w - 2, ROW_H)
+        row:SetPoint("TOPLEFT", tbl, "TOPLEFT", 1, -27 - (i - 1) * ROW_H)
+        if i > 1 then ns.Rule(row, 0) end
+        row.n = Cell(row, cols.n - 1, 20, nil, i == 1 and ns.C.green or ns.C.dim)
+        row.name = Cell(row, cols.name - 1, 126)
+        row.roll = Cell(row, cols.roll - 1, 36, "GameFontNormal", ns.C.white)
+        row.kind = Cell(row, cols.kind - 1, 118)
+        row.why = Cell(row, cols.why - 1, w - cols.why - 8, "GameFontHighlightSmall", ns.C.dim)
         rollRows[i] = row
     end
-    f.ignored = ns.Label(pane, "GameFontHighlightSmall")
-    f.ignored:SetPoint("TOPLEFT", pane, "TOPLEFT", x, -84 - ROLL_ROWS * 21 - 4)
-    f.ignored:SetWidth(WIDTH - x - 20)
-    f.leader = ns.Label(pane, "GameFontHighlight")
-    f.leader:SetPoint("BOTTOMLEFT", pane, "BOTTOMLEFT", x, 14)
-    f.leader:SetWidth(WIDTH - x - 20)
+    f.noRolls = ns.Label(tbl, nil, ns.C.dim)
+    f.noRolls:SetPoint("TOPLEFT", tbl, "TOPLEFT", 10, -36)
+    f.noRolls:SetText(L["Nobody has rolled yet."])
+    f.ignored = ns.Label(pane, "GameFontHighlightSmall", ns.C.dim)
+    f.ignored:SetPoint("TOPLEFT", tbl, "BOTTOMLEFT", 2, -8)
+    f.ignored:SetWidth(w - 4)
+    f.foot = ns.Panel(pane)
+    f.foot:SetPoint("BOTTOMLEFT", pane, "BOTTOMLEFT", x, 14)
+    f.foot:SetSize(w, 34)
+    f.leader = ns.Label(f.foot, "GameFontHighlightSmall")
+    f.leader:SetPoint("LEFT", f.foot, "LEFT", 10, 0)
+    f.leader:SetPoint("RIGHT", f.foot, "RIGHT", -10, 0)
     f:HookScript("OnShow", function()
         Refresh()
         Countdown()
