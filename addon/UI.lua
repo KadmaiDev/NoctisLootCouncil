@@ -241,6 +241,31 @@ function ns.Button(parent, text, width, onClick)
     return b
 end
 
+-- The game's own tooltip for an item (a link, or an item ID) beside a frame: its stats, as
+-- anywhere else in the game.
+function ns.ItemTip(owner, item)
+    if not GameTooltip or not ns.Plain(item) then return end
+    local link = type(item) == "number" and item > 0 and "item:" .. item or type(item) == "string" and item:match("item:[%-%d:]+")
+    if not link then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    if pcall(GameTooltip.SetHyperlink, GameTooltip, link) then GameTooltip:Show() else GameTooltip:Hide() end
+end
+
+function ns.HideTip()
+    if GameTooltip then GameTooltip:Hide() end
+end
+
+-- Makes a line of text that names an item show that item's tooltip under the mouse. item() gives
+-- the link or ID at that moment.
+function ns.TipOver(label, parent, item)
+    local hit = CreateFrame("Frame", nil, parent)
+    hit:SetAllPoints(label)
+    hit:EnableMouse(true)
+    hit:SetScript("OnEnter", function(self) ns.ItemTip(self, item()) end)
+    hit:SetScript("OnLeave", ns.HideTip)
+    return hit
+end
+
 function ns.Label(parent, template)
     local fs = parent:CreateFontString(nil, "OVERLAY", template or "GameFontHighlight")
     fs:SetJustifyH("LEFT")

@@ -72,6 +72,13 @@ test("preview: the loot master's window on a sample night, with a roll that runs
     assert(ns.CurrentRoll() and ns.CurrentRoll().id == MACE)
     assert(printed():find("Raid chat (preview): Roll for ", 1, true), printed())
     assert(popup():IsShown() and popup().title:GetText() == "Roll")
+    -- The sample items are real ones: the pop-up's and the drop's show the game's tooltip.
+    popup().itemTip:Run("OnEnter")
+    eq(GameTooltip.link, "item:278555::::::::60::::::::::")
+    dropRow(BREAST).itemTip:Run("OnEnter")
+    eq(GameTooltip.link, "item:279486::::::::60::::::::::")
+    lootWindow().rollTip:Run("OnEnter")
+    eq(GameTooltip.link, "item:278555::::::::60::::::::::")
     wow.wait(14)
     -- One of each: a main-spec roll leads, then the trial, the second main spec and the off spec.
     local s = ns.RollStandings()

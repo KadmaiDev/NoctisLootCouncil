@@ -64,6 +64,43 @@ local function rowOf(name)
     end
 end
 
+test("what a candidate wears shows the game's tooltip under the mouse, and so does the item itself", function()
+    lootMaster()
+    wow.type("/nlc start " .. SASH)
+    bid("Ilsa Marrow", "ms", "", "", "", "16818,19999")
+    bid("Vespera Ashward", "ms", "", "", "", "0")
+    bid("Odo Fenwick", "ms")
+    local row = rowOf("Ilsa Marrow")
+    -- Two slots (rings, trinkets): each its own, by the client's link; one not loaded is asked for once.
+    assert(row.worn[1]:IsShown() and row.worn[2]:IsShown())
+    eq(row.worn[1].text:GetText(), BELT)
+    eq(row.worn[2].text:GetText(), "item:19999")
+    wow.wait(3)
+    local asks = 0
+    for _, id in ipairs(wow.requested) do if id == 19999 then asks = asks + 1 end end
+    eq(asks, 1)
+    assert(not GameTooltip:IsShown())
+    row.worn[1]:Run("OnEnter")
+    assert(GameTooltip:IsShown())
+    eq(GameTooltip.link, "item:16818")
+    eq(GameTooltip.owner, row.worn[1])
+    row.worn[1]:Run("OnLeave")
+    assert(not GameTooltip:IsShown())
+    -- An empty slot and no addon: words, and nothing to show.
+    local empty = rowOf("Vespera Ashward")
+    eq(empty.worn[1].text:GetText(), "nothing")
+    assert(not empty.worn[2]:IsShown())
+    empty.worn[1]:Run("OnEnter")
+    assert(not GameTooltip:IsShown())
+    local none = rowOf("Odo Fenwick")
+    assert(not none.worn[1]:IsShown())
+    eq(none.wears:GetText(), "-")
+    -- The item being decided.
+    window().itemTip:Run("OnEnter")
+    assert(GameTooltip:IsShown())
+    eq(GameTooltip.link, "item:18000::::::::60:::::::::")
+end)
+
 test("voting from the window: the button sends the vote, and again takes it back", function()
     local ns = lootMaster()
     wow.type("/nlc start " .. SASH)

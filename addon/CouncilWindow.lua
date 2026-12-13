@@ -33,11 +33,20 @@ local function ClassColour(unit, name, class)
     return name
 end
 
+-- A worn item as the game writes it (its link: the name in its quality's colour). One the client
+-- hasn't loaded is asked for, once, and shows as its ID until it has.
+local asked = {}
 local function ItemName(id)
     if not id or id == 0 then return L["nothing"] end
     local GetInfo = C_Item and C_Item.GetItemInfo
-    local name = GetInfo and GetInfo(id)
+    local name, link
+    if GetInfo then name, link = GetInfo(id) end
+    if ns.Plain(link) and type(link) == "string" then return link end
     if ns.Plain(name) and type(name) == "string" then return name end
+    if not asked[id] and C_Item and C_Item.RequestLoadItemDataByID then
+        asked[id] = true
+        pcall(C_Item.RequestLoadItemDataByID, id)
+    end
     return "item:" .. id
 end
 
@@ -124,9 +133,19 @@ local function Refresh()
         row:SetShown(b ~= nil)
         if b then
             row.name:SetText(ClassColour(b.unit, b.name, b.class) .. (b.trial and " · " .. L["trial"] or ""))
-            local wears = {}
-            for _, id in ipairs(b.gear or {}) do wears[#wears + 1] = ItemName(id) end
-            row.wears:SetText(#wears > 0 and concat(wears, ", ") or "-")
+            -- What they wear in the item's slot (two for rings, trinkets and one-handers), each
+            -- with the game's tooltip under the mouse.
+            local gear = b.gear or {}
+            local n = math.min(#gear, #row.worn)
+            for i, cell in ipairs(row.worn) do
+                cell:SetShown(i <= n)
+                if i <= n then
+                    cell.id = gear[i]
+                    cell:SetWidth(n > 1 and 97 or 200)
+                    cell.text:SetText(ItemName(gear[i]))
+                end
+            end
+            row.wears:SetText(n == 0 and "-" or "")
             row.earlier:SetText(ns.EarlierLoot(b.key))
             row.votes:SetText(tostring(counts[b.key] or 0))
             local mine = s.votes[me] == b.key
@@ -196,6 +215,19 @@ local function Row(i)
     end
     f.name = Cell(COLS.name, 170, "GameFontNormal")
     f.wears = Cell(COLS.wears, 200)
+    f.worn = {}
+    for i = 1, 2 do
+        local cell = CreateFrame("Frame", nil, f)
+        cell:SetSize(97, 14)
+        cell:SetPoint("TOPLEFT", f, "TOPLEFT", COLS.wears - 16 + (i - 1) * 103, 0)
+        cell:EnableMouse(true)
+        cell.text = ns.Label(cell)
+        cell.text:SetAllPoints(cell)
+        cell.text:SetWordWrap(false)
+        cell:SetScript("OnEnter", function(self) ns.ItemTip(self, self.id) end)
+        cell:SetScript("OnLeave", ns.HideTip)
+        f.worn[i] = cell
+    end
     f.earlier = Cell(COLS.earlier, 190)
     f.votes = Cell(COLS.votes, 30)
     f.said = ns.Label(f, "GameFontHighlightSmall")
@@ -229,6 +261,12 @@ local function CreateWindow()
     f:SetPoint("CENTER", UIParent, "CENTER", 0, 60)
     f.item = ns.Label(f, "GameFontNormalLarge")
     f.item:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -34)
+    f.item:SetPoint("RIGHT", f, "RIGHT", -260, 0)
+    f.item:SetWordWrap(false)
+    f.itemTip = ns.TipOver(f.item, f, function()
+        local s = ns.CouncilSession()
+        return s and (s.link:find("|Hitem:") and s.link or s.id)
+    end)
     f.priority = ns.Label(f)
     f.priority:SetPoint("TOPLEFT", f.item, "BOTTOMLEFT", 0, -4)
     f.phase = ns.Label(f)

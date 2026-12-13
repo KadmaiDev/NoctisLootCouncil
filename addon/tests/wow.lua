@@ -304,6 +304,14 @@ function M.load(files, addonName)
         return f
     end
     UIParent = newObject("Frame", "UIParent")
+    -- The game's tooltip: what it was last asked to show is in .link, and whose it is in .owner.
+    function frameMethods:SetHyperlink(link)
+        assert(type(link) == "string" and link:match("^item:%d"), "not an item link: " .. tostring(link))
+        self.link = link
+    end
+    function frameMethods:SetOwner(owner) self.owner = owner end
+    GameTooltip = newObject("GameTooltip", "GameTooltip")
+    GameTooltip.shown = false
     UISpecialFrames = {}
     hooksecurefunc = function() end
 
