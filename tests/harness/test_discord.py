@@ -90,6 +90,29 @@ async def test_loot_remove_takes_an_item_off_the_list(guild, running):
     assert running.bot.store.item_state(18000).tally.total == 0 and officer.button_labels[-1] == "Set priority"
 
 
+async def test_loot_remove_not_loot_takes_off_what_has_dropped(guild, running):
+    store = running.bot.store
+    store.apply_upload(parse_upload(sample_body()), "discord:1", "Kadmai")
+    store.add_item(277172, "Corrupted Chillhowl Shard", by="Seren")
+    running.bot.notify()
+    await guild.wait_until(lambda: guild.channel("loot-items").find("Corrupted Chillhowl Shard"))
+    await guild.wait_until(lambda: guild.channel("loot-items").find("Felheart Gloves"))
+    seren = guild.officers[0]
+    # A drop stays unless the officer says it isn't loot; one that was handed out stays either way.
+    r = await guild.slash(seren, "loot remove", item="16805")
+    assert "has dropped for us, so it stays" in r.text and "`not_loot: True`" in r.text
+    r = await guild.slash(seren, "loot remove", item="16805", not_loot=True)
+    assert r.ephemeral and "**Felheart Gloves** was handed out in a raid, so it stays" in r.text
+    assert store.item_state(16805) is not None
+    r = await guild.slash(guild.raiders[0], "loot remove", item="277172", not_loot=True)
+    assert r.ephemeral and store.item_state(277172) is not None  # officers only
+    r = await guild.slash(seren, "loot remove", item="277172", not_loot=True)
+    assert r.ephemeral and "**Corrupted Chillhowl Shard** (277172) is off the list and stays off" in r.text
+    assert not guild.channel("loot-items").find("Corrupted Chillhowl Shard")
+    assert not guild.channel("loot-officers").find("Corrupted Chillhowl Shard")
+    assert store.item_state(277172) is None and store.is_not_loot(277172)
+
+
 async def test_loot_otherguild_marks_a_raid_night_as_not_ours(guild, running):
     store = running.bot.store
     store.apply_upload(parse_upload(sample_body()), "discord:1", "Kadmai")

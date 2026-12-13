@@ -44,7 +44,8 @@ CREATE TABLE IF NOT EXISTS removed_items (
     item_id    INTEGER PRIMARY KEY,
     name       TEXT NOT NULL,
     removed_at INTEGER NOT NULL,
-    removed_by TEXT
+    removed_by TEXT,
+    not_loot   INTEGER NOT NULL DEFAULT 0        -- 1: it drops but isn't loot, so uploads leave it off (0: off until it drops)
 );
 
 -- Raid nights that weren't ours (/loot otherguild): an officer raided with another guild, and their
@@ -320,7 +321,8 @@ ADDED_COLUMNS = {("suggestions", "user_name"): "TEXT", ("item_info", "env"): "TE
                  ("item_info", "boss"): "TEXT", ("item_info", "zone"): "TEXT",  # 2026-12-10, where Wowhead says it drops
                  ("revealed", "digest"): "TEXT", ("item_info", "stats"): "TEXT",
                  ("item_info", "material"): "INTEGER",  # 2026-12-11, enchanting materials stay off the list
-                 ("item_info", "tooltip"): "TEXT"}  # 2026-12-12, the loot page's tooltips
+                 ("item_info", "tooltip"): "TEXT",  # 2026-12-12, the loot page's tooltips
+                 ("removed_items", "not_loot"): "INTEGER NOT NULL DEFAULT 0"}  # 2026-12-13, drops that aren't loot
 
 
 def connect(path: pathlib.Path | str) -> sqlite3.Connection:

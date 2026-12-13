@@ -118,15 +118,24 @@ class Store:
     def item_posts(self, item_id: int) -> list[Post]:
         return [p for p in (self.get_post("officer", str(item_id)), self.get_post("items", str(item_id))) if p]
 
-    def remove_item(self, item_id: int, by: str | None = None, *, material: bool = False) -> bool:
+    def remove_item(self, item_id: int, by: str | None = None, *, material: bool = False,
+                    not_loot: bool = False) -> bool:
         """/loot remove: an item that hasn't dropped for us is taken off the list, with its votes,
         suggestions and priority. Its posts are the caller's to delete first (item_posts). The
         game is told to forget its decision ('none' in the decisions), and a copy the game still
         uploads doesn't bring it back. False if it isn't on the list or has dropped.
         `material`: an enchanting material (materials_listed) goes with the drops the game took
-        it for."""
+        it for.
+        `not_loot`: an officer says it drops but isn't loot the raid hands out (a shard every boss
+        gives, a quest piece). It goes with its drops, and the game's uploads leave it off from
+        then on (is_not_loot); False for one that was handed out, which is in the raids' record."""
         row = self.conn.execute("SELECT name FROM items WHERE id = ?", (item_id,)).fetchone()
-        if row is None or (self.has_dropped(item_id) and not (material and item_id in self.materials_listed())):
+        if row is None:
+            return False
+        if not_loot:
+            if self.was_awarded(item_id):
+                return False
+        elif self.has_dropped(item_id) and not (material and item_id in self.materials_listed()):
             return False
         with self.conn:
             for table in ("votes", "suggestions", "item_sources", "drops"):
@@ -134,10 +143,21 @@ class Store:
             self.conn.execute("DELETE FROM posts WHERE kind IN ('officer', 'items', 'discuss') AND key = ?",
                               (str(item_id),))
             self.conn.execute("DELETE FROM items WHERE id = ?", (item_id,))
-            self.conn.execute("INSERT OR REPLACE INTO removed_items(item_id, name, removed_at, removed_by) "
-                              "VALUES(?, ?, ?, ?)", (item_id, row["name"], self.now(), by))
+            self.conn.execute("INSERT OR REPLACE INTO removed_items(item_id, name, removed_at, removed_by, not_loot) "
+                              "VALUES(?, ?, ?, ?, ?)", (item_id, row["name"], self.now(), by, int(not_loot)))
             self._refresh_decisions_at()
         return True
+
+    def was_awarded(self, item_id: int) -> bool:
+        """The loot master handed one out in a raid of ours."""
+        return self.conn.execute("SELECT 1 FROM awards WHERE item_id = ?", (item_id,)).fetchone() is not None
+
+    def is_not_loot(self, item_id: int) -> bool:
+        """An officer took it off the list as something that drops but isn't loot (/loot remove
+        not_loot): what the game uploads about it is left out, until one is handed out or an
+        officer adds it again."""
+        return self.conn.execute("SELECT 1 FROM removed_items WHERE item_id = ? AND not_loot = 1",
+                                 (item_id,)).fetchone() is not None
 
     def is_material(self, item_id: int) -> bool:
         """Wowhead calls it an enchanting material: what disenchanting a drop gives, not a drop."""
@@ -517,12 +537,14 @@ class Store:
                                   (eid, name, inst))
             up, elsewhere = self._without_other_raids(up)
             # Enchanting materials a game noted from loot chat (someone disenchanted a drop) aren't
-            # drops: left out, unless one is on the list (an officer's doing) or was awarded.
+            # drops, and neither is what an officer took off the list as not loot: left out, unless
+            # one is on the list (an officer's doing) or was awarded.
             awarded = {aw.id for aw in up.awards}
-            materials = {it.id for it in up.items if it.id not in awarded and self.is_material(it.id)
-                         and not self.item_exists(it.id)}
-            up = dataclasses.replace(up, items=[it for it in up.items if it.id not in materials],
-                                     drops=[d for d in up.drops if d.id not in materials])
+            left_out = {i for i in {it.id for it in up.items} | {d.id for d in up.drops}
+                        if i not in awarded and not self.item_exists(i)
+                        and (self.is_material(i) or self.is_not_loot(i))}
+            up = dataclasses.replace(up, items=[it for it in up.items if it.id not in left_out],
+                                     drops=[d for d in up.drops if d.id not in left_out])
             listed = {it.id for it in up.items}
             for it in up.items:
                 new_items += self._merge_item(it, uploader, up.decisions_at)

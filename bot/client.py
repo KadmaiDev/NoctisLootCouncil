@@ -780,12 +780,17 @@ class LootBot(commands.Bot):
             if await self.remove_item(item_id, "the bot: an enchanting material", material=True):
                 log.info("%s (%s) is an enchanting material: taken off the list", state.name if state else "?", item_id)
 
-    async def remove_item(self, item_id: int, by: str | None = None, *, material: bool = False) -> bool:
+    async def remove_item(self, item_id: int, by: str | None = None, *, material: bool = False,
+                          not_loot: bool = False) -> bool:
         """Take an item off the list (/loot remove): its two posts are deleted, then it's forgotten.
         False, with nothing forgotten, if a post couldn't be deleted or the item can't be removed.
-        `material`: an enchanting material, which goes even if a game took it for a drop."""
+        `material`: an enchanting material, which goes even if a game took it for a drop.
+        `not_loot`: an officer says it drops but isn't loot: it goes unless one was handed out, and
+        the game's uploads leave it off from then on."""
         async with self._locks[f"item:{item_id}"]:
-            if not self.store.item_exists(item_id) or (self.store.has_dropped(item_id) and not material):
+            store = self.store
+            if not store.item_exists(item_id) or (store.was_awarded(item_id) if not_loot
+                                                  else store.has_dropped(item_id) and not material):
                 return False
             for post in self.store.item_posts(item_id):
                 channel = self._text_channel(post.channel_id)
@@ -798,7 +803,7 @@ class LootBot(commands.Bot):
                 except discord.HTTPException as exc:
                     log.warning("Could not delete the %s post for %s: %s", post.kind, item_id, exc)
                     return False
-            return self.store.remove_item(item_id, by, material=material)
+            return store.remove_item(item_id, by, material=material, not_loot=not_loot)
 
     async def _upsert_card(self, kind: str, key: str, channel_id: int, card: render.Card,
                            item_id: int | None = None) -> bool:

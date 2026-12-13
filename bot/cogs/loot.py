@@ -222,23 +222,35 @@ class LootCog(commands.Cog):
             text = f"Linked {title} ({kills}) to {', '.join(posts)}."
         await reply(interaction, text, ephemeral=True)
 
-    @loot.command(name="remove", description="Take an item that hasn't dropped for us off the list: its posts and votes go")
-    @app_commands.describe(item="The item: start typing its name, or give its ID")
+    @loot.command(name="remove", description="Take an item off the list: one that hasn't dropped for us, or one that isn't loot")
+    @app_commands.describe(item="The item: start typing its name, or give its ID",
+                           not_loot="True for what drops but isn't loot we hand out (a shard, a quest piece): "
+                                    "it goes and stays off")
     @app_commands.autocomplete(item=item_autocomplete)
     @officer_only()
-    async def remove(self, interaction: discord.Interaction, item: app_commands.Range[str, 1, 100]) -> None:
+    async def remove(self, interaction: discord.Interaction, item: app_commands.Range[str, 1, 100],
+                     not_loot: bool = False) -> None:
         await interaction.response.defer(ephemeral=True, thinking=True)
         store = self.bot.store
         item_id = int(item) if item.strip().isdigit() else next(iter(store.find_items(item, 1)), (None,))[0]
         state = store.item_state(item_id) if item_id else None
         if state is None:
             raise UserError(f"`{item}` isn't on the list.")
-        if store.has_dropped(item_id):
-            raise UserError(f"**{render.md(state.name)}** has dropped for us, so it stays: it's part of the raids' record.")
-        if not await self.bot.remove_item(item_id, interaction.user.display_name):
-            raise UserError(f"I couldn't delete **{render.md(state.name)}**'s posts, so it's still on the list. "
+        name = render.md(state.name)
+        if not_loot and store.was_awarded(item_id):
+            raise UserError(f"**{name}** was handed out in a raid, so it stays: it's part of the raids' record.")
+        if not not_loot and store.has_dropped(item_id):
+            raise UserError(f"**{name}** has dropped for us, so it stays: it's part of the raids' record. "
+                            "If it isn't loot we hand out (a boss's shard, a quest piece), give `not_loot: True`.")
+        if not await self.bot.remove_item(item_id, interaction.user.display_name, not_loot=not_loot):
+            raise UserError(f"I couldn't delete **{name}**'s posts, so it's still on the list. "
                             "Try again in a minute (see the bot's log).")
-        await reply(interaction, f"**{render.md(state.name)}** ({item_id}) is off the list: its posts, votes and "
+        if not_loot:
+            await reply(interaction, f"**{name}** ({item_id}) is off the list and stays off: what the game uploads "
+                                     "about it is left out from now on. `/loot add` puts it back, and so does "
+                                     "handing one out with the addon.", ephemeral=True)
+            return
+        await reply(interaction, f"**{name}** ({item_id}) is off the list: its posts, votes and "
                                  "priority are gone, and the game forgets its decision at the next login. "
                                  "`/loot add` puts it back.", ephemeral=True)
 
