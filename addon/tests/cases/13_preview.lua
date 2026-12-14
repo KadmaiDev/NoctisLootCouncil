@@ -41,6 +41,7 @@ end
 
 -- Nothing left the game, and the saved file knows nothing of the preview.
 local function untouched()
+    eq(wow.rolled, nil, "a real /roll")
     eq(#wow.sent, 0, "chat lines sent")
     eq(#wow.addon, 0, "addon messages sent")
     eq(next(NoctisLootCouncilDB.items), nil, "items in the saved data")
@@ -187,8 +188,9 @@ test("preview: a raider's view is the roll pop-up, then the council one", functi
     assert(p:IsShown())
     eq(p.what:GetText(), "Roll")
     assert(not p.note:IsShown())
-    p.ms:Click() -- a real /roll, as a raider's would be
-    eq(wow.rolled[1] .. "-" .. wow.rolled[2], "1-100")
+    p.ms:Click() -- the roll is the preview's own: nothing goes to the server
+    eq(wow.rolled, nil)
+    assert(printed():find("Your roll %(preview%): Kadmai Moonwhisper rolls %d+ %(1%-100%)"), printed())
     assert(not p:IsShown())
     wow.wait(4)
     assert(p:IsShown())
@@ -202,6 +204,39 @@ test("preview: a raider's view is the roll pop-up, then the council one", functi
     wow.wait(4)
     assert(printed():find("that's all a raider sees", 1, true), printed())
     eq(ns.CouncilSession(), nil)
+    untouched()
+end)
+
+test("preview: your own roll from the pop-up is made by the preview and counts in the roll", function()
+    local ns = start()
+    wow.type("/nlc preview master")
+    wow.wait(1)
+    popup().os:Click()
+    eq(wow.rolled, nil)
+    assert(printed():find("Your roll %(preview%): Kadmai Moonwhisper rolls %d+ %(1%-99%)"), printed())
+    local s = ns.RollStandings()
+    eq(#s, 1)
+    eq(s[1].name .. " " .. s[1].kind, "Kadmai Moonwhisper off spec")
+    untouched()
+end)
+
+test("preview: a pop-up closed by its cross is done with, and the raider's view goes on", function()
+    local ns = start()
+    wow.type("/nlc preview raider")
+    local p = popup()
+    assert(p:IsShown() and ns.PopupOpen())
+    p.CloseButton:Click()
+    assert(not p:IsShown())
+    eq(ns.PopupOpen(), nil)
+    wow.wait(4)
+    assert(p:IsShown())
+    eq(p.what:GetText(), "Council item")
+    eq(p.timer:GetText(), "0:29") -- its own clock, a second in
+    -- The council one too, well past the time the first would have run out.
+    p.CloseButton:Click()
+    wow.wait(40)
+    assert(not p:IsShown())
+    assert(printed():find("that's all a raider sees", 1, true), printed())
     untouched()
 end)
 

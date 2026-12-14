@@ -6,8 +6,8 @@
 --    council), so nothing of the preview is saved, and so nothing reaches the companion app or
 --    Discord. Everything else (window size, milestones) stays the real thing.
 --  * Nothing is sent: raid chat lines are shown to the player only, a broadcast comes straight
---    back as it would in a raid, and whispers to the sample raiders go nowhere (ns.previewing in
---    Core.lua and Comms.lua).
+--    back as it would in a raid, whispers to the sample raiders go nowhere (ns.previewing in
+--    Core.lua and Comms.lua), and the pop-up's roll is made here instead of by the game.
 --  * The raid is eight sample raiders who roll, bid and vote by themselves, through the same
 --    handlers the game's chat lines and addon messages arrive at.
 -- Only on your own: it won't start in a group, and joining one, a loading screen or a boss pull
@@ -210,6 +210,15 @@ end
 local function Rolls(name, roll, high)
     if type(RANDOM_ROLL_RESULT) ~= "string" then return end
     ns.Fire("CHAT_MSG_SYSTEM", RANDOM_ROLL_RESULT:format(name, roll, 1, high or 100))
+end
+
+-- Your own roll from the pop-up (Popup.lua): made here and shown to you, since a real /roll
+-- would go to the server.
+function ns.PreviewRoll(high)
+    if type(RANDOM_ROLL_RESULT) ~= "string" then return end
+    local roll = random(1, high)
+    ns.Say(L["Your roll (preview): %s"]:format(RANDOM_ROLL_RESULT:format(Me(), roll, 1, high)))
+    Rolls(Me(), roll, high)
 end
 
 -- A bid or a vote, as the message their addon would whisper us.

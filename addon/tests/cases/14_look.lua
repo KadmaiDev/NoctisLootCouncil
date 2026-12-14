@@ -51,8 +51,19 @@ test("what you wear in the slot is in the pop-up, with its tooltip", function()
     eq(f.worn[1].id, 12640)
     f.worn[1]:Run("OnEnter")
     eq(GameTooltip.link, "item:12640")
-    -- Something that isn't worn anywhere: no line at all.
+    -- A worn item the client hasn't loaded is its ID until it has, and what you ticked stays.
     wow.message("Seren Vale", "RAID", "E", 101)
+    wow.gear[1] = "|cffa335ee|Hitem:12641::::::::60:::::::::|h[]|h|r"
+    wow.message("Seren Vale", "RAID", "S", 103, 16866, "council", 30, "Seren Vale", "Seren Vale", HELM)
+    eq(f.worn[1].text:GetText(), "item:12641")
+    f.chips[1]:SetChecked(true)
+    f.note:SetText("for my tank set")
+    wow.itemLoads(12641, "Helm of the Unloaded", 4)
+    eq(f.worn[1].text:GetText(), wow.ns.ItemText(wow.link(12641, "Helm of the Unloaded", 4)))
+    assert(f.chips[1]:GetChecked())
+    eq(f.note:GetText(), "for my tank set")
+    -- Something that isn't worn anywhere: no line at all.
+    wow.message("Seren Vale", "RAID", "E", 103)
     wow.message("Seren Vale", "RAID", "S", 102, wow.link(19999, "Odd Thing", 4), "roll", 30)
     assert(not f.wearLabel:IsShown() and not f.worn[1]:IsShown())
 end)

@@ -25,13 +25,25 @@ local frame
 local open -- { sid, id, link, kind, lm, council = { names }, ends }
 local tick = 0
 
+-- An item's link. One the client hasn't loaded is asked for, once, and is its ID until it has.
+local asked = {}
 local function ItemLink(id, link)
     if link and link ~= "" then return link end
     local _, l
     if C_Item and C_Item.GetItemInfo then _, l = C_Item.GetItemInfo(id) end
     if ns.Plain(l) and type(l) == "string" then return l end
-    if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+    if not asked[id] and C_Item and C_Item.RequestLoadItemDataByID then
+        asked[id] = true
+        C_Item.RequestLoadItemDataByID(id)
+    end
     return "item:" .. tostring(id)
+end
+
+-- Your own roll, as /roll does it. In a preview nothing goes to the server: the preview makes
+-- the line the game would have shown.
+local function Roll(high)
+    if ns.previewing then return ns.PreviewRoll(high) end
+    if RandomRoll then RandomRoll(1, high) end
 end
 
 local function Close()
@@ -63,7 +75,7 @@ local function Choose(resp)
     local o = open
     if not o then return end
     if o.kind == "roll" then
-        if resp ~= "pass" and RandomRoll then RandomRoll(1, resp == "ms" and 100 or 99) end
+        if resp ~= "pass" then Roll(resp == "ms" and 100 or 99) end
     else
         local note = (frame.note:GetText() or ""):sub(1, ns.NOTE_MAX)
         local names = { o.lm }
@@ -75,7 +87,7 @@ local function Choose(resp)
         -- tags and note (kept private), as if bidding without the addon.
         if missed and resp ~= "pass" then
             ns.Say(L["Couldn't send your bid privately to %s, so it's a roll instead (no tags or note)."]:format(concat(missed, ", ")))
-            if RandomRoll then RandomRoll(1, resp == "ms" and 100 or 99) end
+            Roll(resp == "ms" and 100 or 99)
         elseif missed then
             ns.Say(L["Couldn't send your pass to %s."]:format(concat(missed, ", ")))
         end
@@ -179,7 +191,13 @@ local function CreateWindow()
     f.info:SetWordWrap(false)
     f.bar = ns.Bar(f, INNER)
     f.bar:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 14)
-    f:HookScript("OnHide", function() tick = tick + 1 end)
+    -- Closed by its cross or Escape: that's it for this item (a typed /roll still counts). Hidden
+    -- with the whole interface, it's still open, and its clock starts again when it's back.
+    f:HookScript("OnHide", function(self)
+        tick = tick + 1
+        if not self:IsShown() then open = nil end
+    end)
+    f:HookScript("OnShow", function() if open then Countdown() end end)
 end
 
 local function Show(o)
@@ -236,9 +254,15 @@ ns.OnMessage("E", function(m, sid)
     if open and tonumber(sid) == open.sid and m.key == open.from then Close() end
 end)
 
--- A council item the client hadn't loaded: its link once it has.
+-- An item the client hadn't loaded, once it has: what you wear, and a council item's own link.
 ns.On("GET_ITEM_INFO_RECEIVED", function(id)
-    if not open or not open.id or open.id ~= id or not open.link:find("^item:") then return end
+    if not open then return end
+    if frame then
+        for _, cell in ipairs(frame.worn) do
+            if cell:IsShown() and cell.id == id then cell.text:SetText(ns.ItemText(ItemLink(id))) end
+        end
+    end
+    if not open.id or open.id ~= id or not open.link:find("^item:") then return end
     open.link = ItemLink(open.id)
     if frame then
         frame.item:SetText(ns.ItemText(open.link))
