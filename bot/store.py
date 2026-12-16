@@ -27,9 +27,6 @@ FIGHT_SLACK = 120
 # A character is still in the guild if the newest roster that had them is at most this much older than
 # the newest roster read (officers' clocks differ a little).
 ROSTER_SLACK = 300
-# Wowhead is asked daily where an item drops for this long after the item was first heard of: it
-# learns a new raid's loot within weeks, and what it doesn't know by then it may never.
-SOURCE_WANTED_SECONDS = 45 * 86400
 REMADE_DROP = 3  # levels below the last read: a character made again, not officers' clocks out of step
 # revealed.message_id of an epic shown to the officers on the loot page alone (notices.py): no post to edit.
 ON_PAGE = -1
@@ -65,6 +62,16 @@ class Store:
     def _set_meta(self, key: str, value: str) -> None:
         self.conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) "
                           "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+    # ---- the raid check's live posts ----------------------------------------
+
+    def raid_watches(self) -> list[dict]:
+        """The raid checks being kept up to date, as cogs/raidcheck.py's Watch."""
+        return json.loads(self._meta("raid_watches") or "[]")
+
+    def save_raid_watches(self, watches: list[dict]) -> None:
+        with self.conn:
+            self._set_meta("raid_watches", json.dumps(watches))
 
     # ---- items -------------------------------------------------------------
 
@@ -749,41 +756,43 @@ class Store:
             "ON COALESCE(a.inst, '') = g.inst AND a.night = g.night WHERE g.dirty > 0")}
         soon |= {r["item_id"] for r in self.conn.execute(
             "SELECT item_id FROM revealed WHERE outcome IS NULL AND (message_id IS NULL OR message_id > 0)")}
-        rest = {r["id"] for r in self.conn.execute("SELECT id FROM items")} - soon
+        rest = {r["id"] for r in self.conn.execute(
+            "SELECT id FROM items UNION SELECT item_id FROM revealed WHERE outcome IS NULL")} - soon
         due = [i for i in (*sorted(soon), *sorted(rest)) if self.item_info_due(i)]
         return due[:limit]
 
     def item_info_due(self, item_id: int) -> bool:
-        """Never looked up; or, a day or more ago, not in Wowhead's Forever database, or in it without
-        what kind of thing it is, or without where the item drops while that still matters: it's on the list with no source of ours, or
-        waiting for the officers' answer, and has been for under SOURCE_WANTED_SECONDS."""
-        r = self.conn.execute("SELECT env, fetched_at, boss, zone, stats, material, tooltip FROM item_info WHERE item_id = ?",
+        """Never looked up; or, a day or more ago, and either Wowhead's Forever database didn't have it
+        (or what kind of thing it is), or it's on the list or waiting for the officers' answer: Blizzard
+        changes items (nearly every raid item in December 2026), and Wowhead learns where they drop."""
+        r = self.conn.execute("SELECT env, fetched_at, stats, material, tooltip FROM item_info WHERE item_id = ?",
                               (item_id,)).fetchone()
         # Looked up before its stats, or the whole tooltip, were kept.
         if r is None or (r["env"] == iteminfo.FOREVER and (r["stats"] is None or r["tooltip"] is None)):
             return True
         if self.now() - r["fetched_at"] < iteminfo.RETRY_SECONDS:
             return False
-        # Not in Forever's database; or what kind of thing it is isn't known (looked up before that
-        # was kept, or the feed didn't answer).
         if r["env"] != iteminfo.FOREVER or r["material"] is None:
             return True
-        if r["boss"] or r["zone"]:
-            return False
-        return self.conn.execute(
-            "SELECT EXISTS(SELECT 1 FROM items WHERE id = :id AND inst IS NULL AND source IS NULL "
-            "AND created_at >= :since) OR EXISTS(SELECT 1 FROM revealed WHERE item_id = :id AND outcome IS NULL "
-            "AND (message_id IS NULL OR message_id > 0) AND seen_at >= :since)",
-            {"id": item_id, "since": self.now() - SOURCE_WANTED_SECONDS}).fetchone()[0] == 1
+        return self.conn.execute("SELECT EXISTS(SELECT 1 FROM items WHERE id = :id) "
+                                 "OR EXISTS(SELECT 1 FROM revealed WHERE item_id = :id AND outcome IS NULL)",
+                                 {"id": item_id}).fetchone()[0] == 1
 
     def save_item_info(self, item_id: int, info: iteminfo.ItemInfo) -> None:
+        """Items are asked about again daily, so one answer without what's known mustn't lose it."""
         with self.conn:
+            if info.env != iteminfo.FOREVER and self.conn.execute(
+                    "SELECT 1 FROM item_info WHERE item_id = ? AND env = ?", (item_id, iteminfo.FOREVER)).fetchone():
+                self.conn.execute("UPDATE item_info SET fetched_at = ? WHERE item_id = ?", (self.now(), item_id))
+                return  # Forever's own version of it doesn't turn into Classic's, or into nothing
             self.conn.execute(
                 "INSERT INTO item_info(item_id, found, icon, slot, fetched_at, env, name, quality, boss, zone, stats, "
                 "material, tooltip) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(item_id) DO UPDATE SET found = excluded.found, icon = excluded.icon, "
                 "slot = excluded.slot, fetched_at = excluded.fetched_at, env = excluded.env, "
-                "name = excluded.name, quality = excluded.quality, stats = excluded.stats, tooltip = excluded.tooltip, "
+                "name = excluded.name, quality = excluded.quality, "
+                "stats = COALESCE(NULLIF(excluded.stats, ''), stats, ''), "
+                "tooltip = COALESCE(NULLIF(excluded.tooltip, ''), tooltip, ''), "
                 # A source once known stays if the feed can't be asked the next time.
                 "boss = COALESCE(excluded.boss, boss), zone = COALESCE(excluded.zone, zone), "
                 "material = COALESCE(excluded.material, material)",

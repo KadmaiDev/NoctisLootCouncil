@@ -334,18 +334,37 @@ def test_store_asks_again_daily_until_forever_has_it(store, clock):
     store.save_item_info(873, dataclasses.replace(iteminfo.parse(STAFF, FOREVER), zone="Stratholme"))
     clock.t += iteminfo.RETRY_SECONDS
     assert store.items_to_look_up() == [873, 16805, 99999]
-    store.save_item_info(873, dataclasses.replace(iteminfo.parse(STAFF, FOREVER), material=False))
+
+
+def test_changed_stats_are_picked_up_and_a_poor_answer_loses_nothing(store, clock):
+    def staff(stats):
+        return ItemInfo(found=True, env=FOREVER, name="Staff of Jordan", quality=4, slot="Two-Hand · Staff", stats=stats,
+                        tooltip=json.dumps([{"t": stats}]), boss="Ras Frostwhisper", zone="Stratholme", material=False)
+    store.add_item(873, "Staff of Jordan", source="Stratholme")
+    store.save_item_info(873, staff("+20 Intellect"))
+    clock.t += iteminfo.RETRY_SECONDS - 1
+    assert store.items_to_look_up() == []
+    clock.t += 1
+    assert store.items_to_look_up() == [873]  # all known, with a source of ours: still asked, once a day
+    store.save_item_info(873, staff("+24 Intellect"))
+    assert store.item_state(873).stats == "+24 Intellect" and store.items_to_look_up() == []
+    for poor in (ItemInfo(found=False), ItemInfo(found=True, env=CLASSIC, name="Staff of Jordan", slot="Off-hand"),
+                 ItemInfo(found=True, env=FOREVER, name="Staff of Jordan", quality=4, slot="Two-Hand · Staff")):
+        clock.t += iteminfo.RETRY_SECONDS
+        store.save_item_info(873, poor)
+        s = store.item_state(873)
+        assert (s.stats, s.tooltip, s.slot) == ("+24 Intellect", '[{"t": "+24 Intellect"}]', "Two-Hand · Staff")
+        assert store.items_to_look_up() == []
+
+
+def test_epics_waiting_on_the_page_are_asked_about_again_until_answered(store, clock):
+    store.conn.execute("INSERT INTO revealed(item_id, name, quality, seen_at, message_id) VALUES(5, 'Seen', 4, 0, -1)")
+    store.save_item_info(5, ItemInfo(found=True, env=FOREVER, name="Seen", stats="x", tooltip="[]", zone="Hyjal Summit", material=False))
+    assert store.items_to_look_up() == []
     clock.t += iteminfo.RETRY_SECONDS
-    assert store.items_to_look_up() == [16805, 99999]
-    # One with a source of ours isn't asked about either, nor one first heard of long ago.
-    store.add_item(5, "Typed in", source="Molten Core, Garr")
-    store.add_item(6, "No source")
-    for item_id in (5, 6):
-        store.save_item_info(item_id, dataclasses.replace(iteminfo.parse(STAFF, FOREVER), material=False))
-    clock.t += iteminfo.RETRY_SECONDS
-    assert store.items_to_look_up() == [6, 16805, 99999]
-    clock.t += 60 * 86400
-    assert store.items_to_look_up() == [16805, 99999]
+    assert store.items_to_look_up() == [5]
+    store.conn.execute("UPDATE revealed SET outcome = 'skipped'")
+    assert store.items_to_look_up() == []
 
 
 def test_item_state_gets_the_icon_slot_quality_and_link(store):

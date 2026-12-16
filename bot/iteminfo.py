@@ -3,13 +3,13 @@ then Classic's.
 
 Wowhead's Forever data has Forever's own version of an item, so its quality is used until the game
 reports one. Not every item is in it yet: for those, Classic's database gives the icon and slot only,
-since its pages show Season of Discovery's version of some items. An item not in Forever's data is
-asked about again a day later (Wowhead keeps adding them); one in neither simply goes without.
+since its pages show Season of Discovery's version of some items. One in neither simply goes without.
+Everything on the list, or waiting for the officers, is asked about again daily: Wowhead keeps adding
+items, and Blizzard keeps changing them.
 
 Where an item drops comes from Wowhead's item feed for Forever (`item=<id>&xml`): the boss and the
 zone its players' games have reported, which for a new raid's loot it learns over the first weeks.
-The zone's name is asked for once (`tooltip/zone/<id>`). An item it has no source for yet is asked
-about again a day later while that still matters (store.item_info_due).
+The zone's name is asked for once (`tooltip/zone/<id>`).
 
 The feed also says what kind of thing an item is. Enchanting materials (a Nexus Crystal, a shard)
 are what disenchanting a drop gives, and the game announces them in loot chat like a drop: the bot

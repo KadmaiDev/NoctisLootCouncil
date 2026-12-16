@@ -258,8 +258,10 @@ async def test_items_wowhead_places_outside_our_raids_are_not_shown(tmp_path, ch
     assert list(officers.messages) == [grasp] and officers.sends == 2 and officers.edits == 0
     assert [o[0].item_id for o in bot.store.revealed_open()] == [GRASP.item_id]
     assert wowhead.asked.count(GAUNTLETS.item_id) == 1  # one left out isn't asked about again
-    # The guild starts on that raid: both come back, with Import.
+    # The guild starts on that raid: both come back, with Import. The one last looked up a day ago is
+    # looked up again first, as its stats may have changed, and shown on the pass after.
     bot.config = dataclasses.replace(bot.config, raids=("Hyjal Summit", "Onyxia's Lair", "Barrow Deeps"))
+    await bot.sync_pending()
     await bot.sync_pending()
     assert officers.sends == 4 and len(bot.store.revealed_open()) == 3 and bot.store.revealed_set_aside() == []
     assert all(buttons(m) == ["Import", "Not this one"] for m in officers.messages.values())
