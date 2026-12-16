@@ -91,3 +91,4 @@ Off for everyone until an officer turns it on, and it only ever works on charact
 | `/nlc milestones sound on` / `off` | a sound when someone reaches a milestone, your cue to `/reload` so it reaches Discord (once per roster read, at your sound effects volume; turning it on plays it once) |
 | `/nlc milestones levels 10, 20, 30` | the levels told about in game (`default`: 10 to 60) |
 | `/nlc milestones scan` | read the roster now |
+| `/nlc logging on` / `off` / `auto` | keep the game's combat log running in raids, with Advanced Combat Logging, for Warcraft Logs and the Noctis bot's raid check. `auto`, the default, does it for officers only. `/nlc logging` says how things are. The files are in the game's `Logs` folder and can be large |

@@ -215,6 +215,8 @@ An item that hasn't dropped for us yet is behind a spoiler on #loot-items and #l
 
 ### The raid check
 
+The addon turns the game's combat log on by itself when an officer enters a raid (`/nlc logging`).
+
 Post a Warcraft Logs link, or the game's own combat log (`WoWCombatLog-….txt`, better as a `.zip` or `.gz`), in the `CHANNEL_RAID_LOGS` channel, and the bot answers with:
 
 - **what to fix first**, in words, and what was kept up well;

@@ -135,6 +135,7 @@ function M.load(files, addonName)
     C_Timer = { After = function(seconds, fn) M.timers[#M.timers + 1] = { at = M.now + seconds, fn = fn } end }
     C_ChatInfo = {
         InChatMessagingLockdown = function() return M.lockdown end,
+        IsLoggingCombat = function() return M.logging, M.cvars.advancedCombatLogging == "1" end,
         SendChatMessage = function(text, chatType)
             assert(#text <= 255, "chat line over 255 characters")
             M.sent[#M.sent + 1] = { text, chatType }
@@ -154,6 +155,13 @@ function M.load(files, addonName)
             return 0
         end,
     }
+    -- The combat log: M.logging, the settings and how often it was started or stopped. M.loggingBlocked: the game refuses.
+    M.logging, M.logSwitched, M.loggingBlocked, M.cvars = false, 0, nil, { advancedCombatLogging = "0" }
+    LoggingCombat = function(on)
+        if on ~= nil and not M.loggingBlocked and on ~= M.logging then M.logging, M.logSwitched = on, M.logSwitched + 1 end
+        return M.logging
+    end
+    SetCVar = function(name, value) if not M.loggingBlocked then M.cvars[name] = tostring(value) end end
     M.addon = {}       -- addon messages sent: { prefix, text, channel, target }
     M.addonResult, M.whisperFails = nil, nil
     M.nextRoll = 50    -- what RandomRoll rolls

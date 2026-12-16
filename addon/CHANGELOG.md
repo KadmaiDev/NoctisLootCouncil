@@ -1,5 +1,9 @@
 # Changelog
 
+## Noctis Loot Council 0.1.6
+
+- **Combat logging by itself in raids, for officers.** When an officer enters a raid, the addon turns the game's combat log on, with Advanced Combat Logging (without it the log leaves out flasks and food), and says so in your own chat window. That's the log Warcraft Logs and the Noctis bot's raid check read. It looks again at each ready check and pull in case something stopped it, and turns it off ten minutes after you've left the raid, if it was the addon that started it. `/nlc logging off` leaves it to you, `/nlc logging on` does it for anyone who isn't an officer, and `/nlc logging` says how things are. The addon itself reads and sends nothing of the log; the files are in the game's `Logs` folder and can be large, so delete old ones now and then.
+
 ## Noctis Loot Council 0.1.5
 
 - **Milestones: level-ups are no longer lost when the game doesn't give a realm name.** In such a session the addon started a second record of the guild, where everyone counted as new, so a level reached since the last session was never noted or sent to Discord. It now carries on in the guild's own record, and takes in what a second record noted: the level-ups it hid are noted at the next read of the roster.
