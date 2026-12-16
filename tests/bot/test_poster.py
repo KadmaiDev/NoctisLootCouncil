@@ -407,7 +407,7 @@ async def test_enchanting_materials_from_loot_chat_stay_off_the_list(tmp_path, c
 async def test_what_drops_but_isnt_loot_is_taken_off_and_stays_off(tmp_path, channels):
     bot = make_bot(tmp_path, channels)
     store = bot.store
-    shard = {"link": "|cnIQ3:|Hitem:277172::::::::60:1486:::::::::|h[Corrupted Chillhowl Shard]|h|r", "q": 3,
+    shard = {"link": "|cnIQ4:|Hitem:277172::::::::60:1486:::::::::|h[Corrupted Chillhowl Shard]|h|r", "q": 4,
              "first": RAID + 900, "last": RAID + 900, "seen": 1, "from": {"e663": 1}, "inst": 409,
              "slot": "INVTYPE_NON_EQUIP_IGNORE", "sub": "Other"}
     body = sample_body()
@@ -457,6 +457,42 @@ async def test_what_drops_but_isnt_loot_is_taken_off_and_stays_off(tmp_path, cha
     store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
     assert store.has_dropped(277172) and drops() == 2 and not store.is_not_loot(277172)
     assert not await bot.remove_item(277172, "Kadmai", not_loot=True) and store.item_state(277172) is not None
+
+
+async def test_rares_the_game_saw_drop_stay_off_the_list(tmp_path, channels):
+    bot = make_bot(tmp_path, channels)
+    store = bot.store
+    card = {"link": "|cnIQ3:|Hitem:19231::::::::60:1486:::::::::|h[Three of Beasts]|h|r", "q": 3,
+            "first": RAID + 900, "last": RAID + 900, "seen": 1, "from": {"e663": 1}, "inst": 409}
+    body = sample_body()
+    body["items"]["19231"] = card
+    body["drops"].append({"id": 19231, "at": RAID + 900, "src": "e663", "inst": 409, "n": 1})
+
+    def upload():
+        store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+        return store.conn.execute("SELECT COUNT(*) FROM drops WHERE item_id = 19231").fetchone()[0]
+
+    assert upload() == 0 and store.item_state(19231) is None and store.item_state(16805) is not None
+    await bot.sync_pending()
+    assert "Three of Beasts" not in " ".join(text(m) for m in channels[ITEMS].messages.values())
+    # One an officer adds is on the list, and its drops count from then on.
+    store.add_item(19231, "Three of Beasts", by="Seren")
+    assert upload() == 1 and store.has_dropped(19231)
+    assert store.remove_item(19231, "Seren", not_loot=True) and upload() == 0
+    # One the loot master hands out is part of the raid's record.
+    body["awards"].append({"id": 19231, "link": card["link"], "who": "Ilsa Marrow", "class": "WARLOCK",
+                           "at": RAID + 960, "how": "ms", "roll": 51, "inst": "Molten Core",
+                           "boss": "Lucifron", "nms": 4, "nos": 1})
+    assert upload() == 1 and store.has_dropped(19231)
+
+
+async def test_a_rare_decided_on_in_game_goes_on_the_list(tmp_path, channels):
+    store = make_bot(tmp_path, channels).store
+    body = sample_body()
+    body["items"]["19231"] = {"link": "|cnIQ3:|Hitem:19231::::::::60|h[Three of Beasts]|h|r", "q": 3, "first": RAID,
+                              "last": RAID, "seen": 1, "from": {"e663": 1}, "inst": 409, "handling": "council"}
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    assert store.item_state(19231) is not None
 
 
 async def test_a_raid_with_another_guild_doesnt_count_as_our_drops(tmp_path, channels):

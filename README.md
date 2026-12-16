@@ -268,6 +268,8 @@ Forever keeps raid loot out of the game files: an item's details reach a player'
 
 **Not enchanting materials.** What disenchanting gives (a Nexus Crystal, a shard) is announced in loot chat like a drop, and addon versions before 0.1.5 uploaded it as one. Once Wowhead's data says an item is an enchanting material the bot takes it off the list with its posts, and leaves it out of later uploads and of the epics shown to the officers; one an officer adds with `/loot add`, decides on or awards stays.
 
+**Epics and up.** Rares and below that the game saw drop don't go on the list. One an officer adds with `/loot add`, decides on in game or hands out with the addon does.
+
 **Only your raids.** An item Wowhead places in a raid, dungeon or zone that isn't in `RAIDS` gets no post, and one already posted is removed when Wowhead places it. One nobody can place yet is shown, for the officers to say. Add a raid to `RAIDS` and its items come back.
 
 **Where an item drops.** For every item on the list that hasn't dropped for us and has no source typed in, the bot asks Wowhead's item feed for Forever (`wowhead.com/forever/item=<id>&xml`) what drops it and in which zone, and shows that as the item's source ("Hyjal Summit, Bandalar, Summit Guardian") until our own raid or an officer says otherwise. Wowhead learns a new raid's loot from its users over the first weeks, so the bot asks again daily. This comes with `WOWHEAD_LOOKUP`.

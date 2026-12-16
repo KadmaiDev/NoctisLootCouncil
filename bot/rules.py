@@ -15,6 +15,7 @@ DISENCHANT = "de"  # an award's how: handed to the disenchanter, never a win
 
 # Drops seen by several officers are the same sighting if they are within 15 minutes of each
 # other (sync-format.md, section 2). A boss drops once per kill, so this can't merge two kills.
+MIN_QUALITY = 4  # epic and up: what the game saw drop below this doesn't go on the list
 DROP_WINDOW_SECONDS = 900
 
 # A raid night runs past midnight: anything before 06:00 local time belongs to the evening before.

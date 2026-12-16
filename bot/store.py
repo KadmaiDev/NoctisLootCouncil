@@ -545,11 +545,14 @@ class Store:
             up, elsewhere = self._without_other_raids(up)
             # Enchanting materials a game noted from loot chat (someone disenchanted a drop) aren't
             # drops, and neither is what an officer took off the list as not loot: left out, unless
-            # one is on the list (an officer's doing) or was awarded.
+            # one is on the list (an officer's doing) or was awarded. So are rares and below (the
+            # officers' choice, 2026-12-17), unless one was decided on in game.
             awarded = {aw.id for aw in up.awards}
+            low = {it.id for it in up.items
+                   if it.quality is not None and it.quality < rules.MIN_QUALITY and it.handling is None}
             left_out = {i for i in {it.id for it in up.items} | {d.id for d in up.drops}
                         if i not in awarded and not self.item_exists(i)
-                        and (self.is_material(i) or self.is_not_loot(i))}
+                        and (i in low or self.is_material(i) or self.is_not_loot(i))}
             up = dataclasses.replace(up, items=[it for it in up.items if it.id not in left_out],
                                      drops=[d for d in up.drops if d.id not in left_out])
             listed = {it.id for it in up.items}
