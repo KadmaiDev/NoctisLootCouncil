@@ -546,7 +546,7 @@ class Store:
             # Enchanting materials a game noted from loot chat (someone disenchanted a drop) aren't
             # drops, and neither is what an officer took off the list as not loot: left out, unless
             # one is on the list (an officer's doing) or was awarded. So are rares and below (the
-            # officers' choice, 2026-12-17), unless one was decided on in game.
+            # officers' choice, 2026-12-16), unless one was decided on in game.
             awarded = {aw.id for aw in up.awards}
             low = {it.id for it in up.items
                    if it.quality is not None and it.quality < rules.MIN_QUALITY and it.handling is None}
