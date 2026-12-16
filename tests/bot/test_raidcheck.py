@@ -65,15 +65,41 @@ def test_raid_buffs_are_read_from_what_falls_off_at_a_death():
     assert "Arcane Intellect" not in c.buffs  # no mage to ask
 
 
-def test_no_flask_is_held_against_someone_only_when_a_death_shows_it():
-    hidden = [pull(i * 200_000, players=["Quiet"], at_pull={"Quiet": set()}) for i in range(4)]
-    assert not any("flask" in line for line in raidcheck.to_fix(raidcheck.check(raid(hidden, Quiet="Priest"))))
-    bare = [pull(i * 200_000, players=["Moo"], at_pull={"Moo": set()},
-                 **died(i * 200_000 + 50_000, "Moo", "Prayer of Fortitude")) for i in range(3)]
-    assert "**Died with no flask or elixir**: Moo (3 times)." in raidcheck.to_fix(raidcheck.check(raid(bare, Moo="Druid")))
-    phalanx = [pull(0, players=["Moo"], at_pull={"Moo": set()}, **died(50_000, "Moo", "Elixir of the Phalanx"))]
-    r = raidcheck.check(raid(phalanx)).raiders[0]
-    assert (r.flask, r.bare) == (1, 0)  # not listed, but it fell off
+HOUR = 3_600_000
+
+
+def flasks(worn, at_pull=(), deaths=(), starts=(0, HOUR, 2 * HOUR, 3 * HOUR)):
+    """In how many pulls (one an hour) a raider whose flasks and elixirs came and went like this is seen with one."""
+    pulls = [pull(t, players=["Slim"], at_pull={"Slim": set(at_pull)},
+                  deaths=[(d, "Slim") for d in deaths if t <= d <= t + 100_000]) for t in starts]
+    r = raid(pulls, Slim="Warrior")
+    r.worn = [Aura(at, on, spell, "Slim") for at, on, spell in worn]
+    return raidcheck.check(r).raiders[0].flask
+
+
+def test_a_flask_the_game_doesnt_list_counts_from_when_it_runs_out():
+    accuracy = "Flask of Natural Accuracy"
+    assert flasks([(2 * HOUR - 60_000, False, accuracy)]) == 2  # drunk before the log began, as Slim Wadey's was
+    assert flasks([(2 * HOUR - 60_000, False, accuracy)], deaths=[50_000, HOUR + 50_000]) == 2  # it outlasts deaths
+    assert flasks([(HOUR - 5, True, accuracy)]) == 2  # put on in the log's sight, for its two hours
+    assert flasks([(HOUR - 5, True, accuracy), (2 * HOUR - 5, False, accuracy)]) == 1
+    assert flasks([(50_000, False, accuracy), (2 * HOUR + 50_000, False, accuracy)]) == 3  # two, one after the other
+    assert flasks([(2 * HOUR - 60_000, False, accuracy)], at_pull=["Supreme Power"]) == 4
+
+
+def test_an_elixir_lasts_an_hour_and_not_past_a_death():
+    phalanx, half = "Elixir of the Phalanx", HOUR // 2
+    starts = (0, half // 2, half)
+    assert flasks([(half + 50_000, False, phalanx)], starts=starts) == 3
+    assert flasks([(half + 50_000, False, phalanx)], starts=starts, deaths=[50_000]) == 2  # so drunk after that death
+    assert flasks([(half + 50_000, False, phalanx)], starts=starts, deaths=[half + 50_020]) == 3  # it fell off because of this one
+
+
+def test_nobody_is_called_out_over_flasks_or_food():
+    pulls = [pull(i * 200_000, players=["Moo"], at_pull={"Moo": set()},
+                  **died(i * 200_000 + 50_000, "Moo", "Prayer of Fortitude")) for i in range(9)]
+    said = " ".join(raidcheck.to_fix(raidcheck.check(raid(pulls, Moo="Druid"))))
+    assert "potion" in said and "flask" not in said.lower() and "food" not in said.lower()
 
 
 def test_what_counts_as_what():

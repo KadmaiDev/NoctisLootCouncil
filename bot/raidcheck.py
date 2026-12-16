@@ -7,9 +7,14 @@ What a log can and can't say decides how each thing is measured:
 
 * Debuffs on the boss: every application and removal is logged, so their uptime is exact (and the
   same as Warcraft Logs shows: the share of the whole fight).
-* Flasks, elixirs and food: at each pull the game lists what every player has on (COMBATANT_INFO),
-  but not quite everything: some elixirs (the Phalanx's, the Cleric's) only show when they fall off.
-  So a pull without any says nothing by itself; dying with none listed and none falling off does.
+* Flasks and elixirs: at each pull the game lists what every player has on (COMBATANT_INFO), but
+  leaves some out: WoW: Forever's own (the Flasks of Natural Accuracy, Aggression and Precision, the
+  Phalanx's and Cleric's elixirs ...). Those show only when they run out, and then we know they were
+  on for as long as they last before that. Someone whose flask ran out between pulls, or hasn't yet,
+  can't be told from someone without: so none seen is never held against anyone. (It was at first,
+  and all three it named in the guild's first report were on one of those flasks.)
+* Food: only ever on that list; Forever logs nothing when it's eaten or runs out. Whether the list has
+  every food isn't known, so it's shown as seen or not, and not held against anyone either.
 * Raid buffs (Fortitude, Mark, Kings ...) aren't on that list. But when someone dies, everything that
   falls off them is logged in the same instant, so each first death tells exactly which they had.
 """
@@ -23,6 +28,7 @@ from typing import Iterable, NamedTuple
 
 MIN_PULL_MS = 20_000  # shorter ones are resets, not pulls
 DEATH_MS = 1500  # what falls off within this of a death fell off because of it
+FLASK_MS, ELIXIR_MS = 2 * 3_600_000, 3_600_000  # how long they last
 LOW, GOOD = 60, 85  # uptime percentages: under LOW is poor, GOOD and up is fine
 BUFF_OK = 90  # raid buffs: the share of deaths they should be on
 FEW = 5  # fewer deaths than this say too little about raid buffs
@@ -96,6 +102,10 @@ def is_elixir(name: str) -> bool:
     return ("Elixir" in name and not name.startswith("Noggenfogger")) or name in ELIXIRS
 
 
+def is_drunk(name: str) -> bool:
+    return is_flask(name) or is_elixir(name)
+
+
 def is_food(name: str) -> bool:
     return name in FOODS
 
@@ -147,6 +157,7 @@ class Raid:
     classes: dict[str, str]  # player -> class, where it's known
     pulls: list[Pull]
     url: str = ""
+    worn: list[Aura] = field(default_factory=list)  # flasks and elixirs put on and gone, the whole night, in time order
     ended_at: int = 0  # seconds since the epoch: the last thing a report holds, so far
 
 
@@ -183,8 +194,7 @@ class Raider:
     cls: str = ""
     pulls: int = 0
     listed: int = 0  # pulls where the game listed what they had on
-    flask: int = 0  # of those, with a flask, or with elixirs instead
-    bare: int = 0  # of those, died with neither
+    flask: int = 0  # of those, with a flask or an elixir that we know of
     food: int = 0
     potions: int = 0
     deaths: int = 0
@@ -258,12 +268,44 @@ def _had_at_pull(pull: Pull) -> dict[str, set[str]]:
     return had
 
 
+def _drunk(raid: Raid) -> dict[str, list[tuple[int, int]]]:
+    """Player -> when they had a flask or an elixir on, as far as it coming and going tells."""
+    deaths: dict[str, list[int]] = {}
+    for p in raid.pulls:
+        for at, name in p.deaths:
+            deaths.setdefault(name, []).append(at)
+    out: dict[str, list[tuple[int, int]]] = {}
+    on: dict[tuple[str, str], tuple[int, int]] = {}  # when it was put on, and last renewed
+    gone: dict[tuple[str, str], int] = {}
+    for a in raid.worn:
+        key = (a.target, a.spell)
+        if a.on:
+            on[key] = (on[key][0] if key in on else a.at, a.at)
+            continue
+        if key in on:
+            start = on.pop(key)[0]
+        else:  # put on where the log didn't see it: no longer ago than it lasts, nor than it was last gone
+            start = max(a.at - _lasts(a.spell), gone.get(key, 0))
+            if not is_flask(a.spell):  # an elixir doesn't outlast a death, unlike a flask
+                start = max([start, *(d for d in deaths.get(a.target, ()) if d < a.at - DEATH_MS)])
+        gone[key] = a.at
+        out.setdefault(a.target, []).append((start, a.at))
+    for (name, spell), (start, renewed) in on.items():  # never seen to go
+        out.setdefault(name, []).append((start, renewed + _lasts(spell)))
+    return out
+
+
+def _lasts(spell: str) -> int:
+    return FLASK_MS if is_flask(spell) else ELIXIR_MS
+
+
 def check(raid: Raid) -> Check:
     pulls = [p for p in raid.pulls if p.length >= MIN_PULL_MS]
     bosses: dict[str, Boss] = {}
     raiders: dict[str, Raider] = {}
     buffs = {b.label: [0, 0] for b in BUFFS}
     deaths = 0
+    drunk = _drunk(raid)
     for p in pulls:
         boss = bosses.setdefault(p.boss, Boss(p.boss))
         boss.pulls += 1
@@ -280,10 +322,9 @@ def check(raid: Raid) -> Check:
         lost_by = _lost_at_first_deaths(p)
         for name, spells in _had_at_pull(p).items():
             r = raiders.setdefault(name, Raider(name, raid.classes.get(name, ""), pulls=1))
-            drank = any(is_flask(s) or is_elixir(s) for s in spells)
             r.listed += 1
-            r.flask += drank
-            r.bare += not drank and name in lost_by
+            r.flask += (any(is_flask(s) or is_elixir(s) for s in spells)
+                        or any(start <= p.start < end for start, end in drunk.get(name, ())))
             r.food += any(is_food(s) for s in spells)
         for name in p.used:
             if name in raiders:
@@ -352,26 +393,10 @@ def to_fix(c: Check, md=lambda s: s) -> list[str]:
     for label, (had, of) in c.buffs.items():
         if of >= FEW and 100 * had / of < BUFF_OK:
             lines.append(f"**{label}**: missing at {of - had} of {of} deaths.")
-    bare = sorted((r for r in c.raiders if no_flask(r)), key=lambda r: -r.bare)
-    if bare:
-        lines.append("**Died with no flask or elixir**: "
-                     + _names([f"{md(r.name)} ({r.bare} time{'s' if r.bare > 1 else ''})" for r in bare]) + ".")
-    hungry = sorted((r for r in c.raiders if no_food(r)), key=lambda r: r.food / r.listed)
-    if hungry:
-        lines.append("**No food** on most pulls: " + _names([md(r.name) for r in hungry]) + ".")
     dry = [md(r.name) for r in c.raiders if no_potion(r)]
     if dry:
         lines.append(f"**No potion, rune or healthstone** all raid: {_names(dry)}.")
     return lines
-
-
-def no_flask(r: Raider) -> bool:
-    """Died without more often than they were seen with one, and not just the once."""
-    return r.bare >= 2 and r.bare > r.flask
-
-
-def no_food(r: Raider) -> bool:
-    return r.listed >= 3 and r.food / r.listed < 0.5
 
 
 def no_potion(r: Raider) -> bool:

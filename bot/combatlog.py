@@ -85,6 +85,7 @@ class _Reader:
         self.on: dict[str, set[str]] = {}  # GUID -> those buffs, as seen since the log began
         self.listed: list[tuple[Pull, str, set[int]]] = []  # named at the end, when all names are in
         self.pulls: list[Pull] = []
+        self.worn: list[Aura] = []  # flasks and elixirs coming and going, all night
         self.pull: Pull | None = None
         self.zone = ""
         self.last_at = 0
@@ -142,6 +143,8 @@ class _Reader:
             self.spells[number] = spell
             has = self.on.setdefault(target, set())
             has.add(spell) if on else has.discard(spell)
+            if raidcheck.is_drunk(spell):
+                self.worn.append(Aura(at, on, spell, target, source))
             if self.pull is not None:
                 self.pull.buffs.append(Aura(at, on, spell, target, source))
         elif self.pull is not None and spell in raidcheck.DEBUFF_SPELLS:
@@ -178,7 +181,7 @@ class _Reader:
             p.used = [name(g) for g in p.used]
         return Raid(title=self.zone or (self.pulls[0].boss if self.pulls else "Raid"),
                     night=rules.night_of((self.pulls[0].start if self.pulls else self.last_at) // 1000, dt.timezone.utc),
-                    pulls=self.pulls,
+                    pulls=self.pulls, worn=[a._replace(target=name(a.target)) for a in self.worn],
                     classes={name(g): c for g, c in self.classes.items()})
 
 

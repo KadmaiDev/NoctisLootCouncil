@@ -148,12 +148,14 @@ HEAD = {"title": "Raid", "startTime": 1792572620683, "endTime": 1792572880683, "
                     "endTime": 101000, "friendlyPlayers": [1, 2], "enemyNPCs": [{"id": 8}, {"id": 9}]},
                    {"id": 4, "name": "Old Gloomlurker", "kill": None, "inProgress": True, "startTime": 200000,
                     "endTime": 260000, "friendlyPlayers": [1, 2], "enemyNPCs": [{"id": 9}]}],
+        "all": [{"id": 2, "startTime": 0, "endTime": 900}, {"id": 3, "startTime": 1000, "endTime": 101000}],
         "masterData": {"actors": [{"id": 1, "name": "Apex Lykan", "type": "Player", "subType": "Warrior"},
                                   {"id": 2, "name": "Azoic Walker", "type": "Player", "subType": "Priest"},
                                   {"id": 8, "name": "Gloomling", "type": "NPC", "subType": "NPC"},
                                   {"id": 9, "name": "Old Gloomlurker", "type": "NPC", "subType": "Boss"}],
                        "abilities": [{"gameID": 11581, "name": "Thunder Clap"}, {"gameID": 17531, "name": "Restore Mana"},
-                                     {"gameID": 10938, "name": "Power Word: Fortitude"}, {"gameID": 5, "name": None}]}}
+                                     {"gameID": 10938, "name": "Power Word: Fortitude"}, {"gameID": 5, "name": None},
+                                     {"gameID": 1293740, "name": "Flask of Natural Accuracy"}]}}
 
 
 class EventSession:
@@ -178,11 +180,17 @@ class EventSession:
         elif kind == "Debuffs":
             data = [{**e, "timestamp": 31000, "type": "removedebuff", "sourceID": 1, "targetID": 9, "abilityGameID": 11581}]
         else:
+            if kind == "Buffs" and v["filter"] == "ability.id in (1293740)":  # flasks, in the trash between bosses too
+                assert v["fights"] == [2, 3]
+                return FakeResponse(200, {"data": {"reportData": {"report": {"events": {"data": [
+                    {"fight": 2, "timestamp": 1500, "type": "removebuff", "sourceID": 2, "targetID": 2, "abilityGameID": 1293740}],
+                    "nextPageTimestamp": None}}}}})
             data = {"Buffs": [{**e, "timestamp": 50010, "type": "removebuff", "sourceID": 2, "targetID": 1, "abilityGameID": 10938}],
                     "Casts": [{**e, "timestamp": 40000, "type": "cast", "sourceID": 2, "abilityGameID": 17531}],
                     "Deaths": [{**e, "timestamp": 50000, "type": "death", "targetID": 1}],
                     "CombatantInfo": [{**e, "timestamp": 1000, "type": "combatantinfo", "sourceID": 1,
-                                       "auras": [{"name": "Flask of the Titans"}]}]}[kind]
+                                       "auras": [{"name": "Flask of the Titans"}]},
+                                      {**e, "timestamp": 1000, "type": "combatantinfo", "sourceID": 2, "auras": []}]}[kind]
         return FakeResponse(200, {"data": {"reportData": {"report": {"events": {"data": data, "nextPageTimestamp": more}}}}})
 
 
@@ -197,7 +205,7 @@ async def test_the_raid_checks_pulls():
     c = raidcheck.check(raid)
     assert c.bosses[0].uptime("Thunder Clap") == 30 and c.bosses[0].result == "1 wipe, best 42%"
     assert c.buffs == {"Fortitude": (1, 1)}
-    assert [(r.name, r.flask, r.potions, r.deaths) for r in c.raiders] == [("Azoic Walker", 0, 1, 0), ("Apex Lykan", 1, 0, 1)]
+    assert [(r.name, r.flask, r.potions, r.deaths) for r in c.raiders] == [("Azoic Walker", 1, 1, 0), ("Apex Lykan", 1, 0, 1)]
 
 
 async def test_how_far_a_report_has_got():

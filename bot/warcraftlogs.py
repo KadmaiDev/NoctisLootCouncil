@@ -37,7 +37,7 @@ QUERY = ("query($code: String) { reportData { report(code: $code) { title startT
          "fights(killType: Kills) { id name endTime } } } }")
 RAID_QUERY = ("query($code: String) { reportData { report(code: $code) { title startTime endTime zone { name } "
               "fights(killType: Encounters) { id name kill inProgress bossPercentage startTime endTime friendlyPlayers "
-              "enemyNPCs { id } } "
+              "enemyNPCs { id } } all: fights { id startTime endTime } "
               "masterData { actors { id name type subType } abilities { gameID name } } } } }")
 PROGRESS_QUERY = ("query($code: String) { reportData { report(code: $code) { endTime "
                   "fights(killType: Encounters) { name inProgress } } } }")
@@ -205,6 +205,9 @@ class Api:
         return parse_raid(host, code, head, {
             "debuffs": await events("Debuffs", "Enemies", ids(raidcheck.DEBUFF_SPELLS.__contains__)),
             "buffs": await events("Buffs", "Friendlies", ids(raidcheck.is_kept_buff)),
+            # Flasks and elixirs in the fights between the bosses too: one running out tells when it was on.
+            "worn": await self._events(session, host, code, head.get("all") or fights, "Buffs", "Friendlies",
+                                       ids(raidcheck.is_drunk)),
             "casts": await events("Casts", "Friendlies", ids(raidcheck.is_potion)),
             "deaths": await events("Deaths"), "pulls": await events("CombatantInfo")}, tz)
 
@@ -251,6 +254,8 @@ def parse_raid(host: str, code: str, head: dict, events: dict[str, list[dict]], 
             into.append(Aura(e["timestamp"], not e["type"].startswith("remove"), spells.get(e["abilityGameID"], ""),
                              target, str(e.get("sourceID", ""))))
 
+    worn = [Aura(e["timestamp"], not e["type"].startswith("remove"), spells.get(e["abilityGameID"], ""),
+                 players[e["targetID"]]) for e in events.get("worn") or [] if e.get("targetID") in players]
     auras("debuffs", str)
     auras("buffs", players.get)
     for e in events.get("deaths") or []:
@@ -265,6 +270,6 @@ def parse_raid(host: str, code: str, head: dict, events: dict[str, list[dict]], 
                 raidcheck.NAMED.get(a.get("ability"), a.get("name") or "") for a in e.get("auras") or []}
     return Raid(title=str((head.get("zone") or {}).get("name") or head.get("title") or "Raid"),
                 night=rules.night_of(int(head["startTime"]) // 1000, tz), pulls=list(pulls.values()), url=report_url(host, code),
-                ended_at=int(head.get("endTime") or 0) // 1000,
+                ended_at=int(head.get("endTime") or 0) // 1000, worn=worn,
                 classes={a["name"]: a["subType"] for a in actors.values()
                          if a["type"] == "Player" and a.get("subType") not in (None, "", "Unknown")})

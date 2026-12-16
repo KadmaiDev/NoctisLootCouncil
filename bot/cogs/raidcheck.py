@@ -36,7 +36,8 @@ LIVE_FOR = 60 * 60  # a report whose last event is this old isn't being logged a
 FOLLOW_FOR = 12 * 60 * 60  # and no raid is longer than this
 MOST_FOLLOWED = 5  # reports at once: a look costs the hour's 1000 points about one each
 NOTES = ("Uptime is the share of the whole fight, all pulls together, resets under 20 seconds left out. Flask or elixir and "
-         "food: seen on them at the pull. A few elixirs don't show there, so only raiders who died without one are marked. "
+         "food: pulls where the log shows one on them. The game leaves some out (the Flasks of Natural Accuracy, Aggression "
+         "and Precision show only when they run out), so a low number isn't proof of going without. "
          "Potions count runes and healthstones too, in boss pulls only.")
 
 

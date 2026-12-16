@@ -127,8 +127,8 @@ def raiders(c: Check) -> list[bytes]:
 
 def _raiders(group: list[Raider]) -> bytes:
     row, head = 62, 140
-    img, draw = _canvas(head + row * len(group) + 16, "What each raider brought")
-    cols = {"Flask or elixir": 490, "Food": 690, "Potions": 872, "Deaths": 980}
+    img, draw = _canvas(head + row * len(group) + 16, "What the log saw of each raider")
+    cols = {"Flask or elixir": 490, "Food seen": 690, "Potions": 872, "Deaths": 980}
     for label, x in cols.items():
         draw.text((x, 112), label, font=_font(23), fill=DIM, anchor="lm")
     for n, r in enumerate(group):
@@ -140,14 +140,13 @@ def _raiders(group: list[Raider]) -> bytes:
         name = _fit(r.name, font, 300)
         draw.text((PAD + 22, y), name, font=font, fill=TEXT, anchor="lm")
         draw.text((PAD + 22 + font.getlength(name) + 12, y + 2), r.cls, font=_font(21), fill=DIM, anchor="lm")
-        for label, count, bad in (("Flask or elixir", r.flask, raidcheck.no_flask(r)), ("Food", r.food, raidcheck.no_food(r))):
+        for label, count in (("Flask or elixir", r.flask), ("Food seen", r.food)):
             if not r.listed:
                 draw.text((cols[label], y), "not listed", font=_font(22), fill=DIM, anchor="lm")
                 continue
             share = count / r.listed
-            # Some elixirs aren't listed at the pull, so few seen isn't poor unless a death showed it.
-            colour = BAD if bad else GOOD if share >= 0.85 else DIM if label != "Food" else WARN
-            _meter(draw, cols[label], y, 150, share, colour, f"{count} of {r.listed}", bad)
+            # What the game lists isn't everything (raidcheck.py): few seen isn't marked as poor.
+            _meter(draw, cols[label], y, 150, share, GOOD if share >= 0.85 else DIM, f"{count} of {r.listed}", False)
         dry = raidcheck.no_potion(r)
         draw.text((cols["Potions"], y), str(r.potions), font=_font(29), fill=TEXT, anchor="lm")
         if dry:
