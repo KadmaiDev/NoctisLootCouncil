@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import io
+import time
 import zipfile
 
 import pytest
@@ -24,14 +25,23 @@ class FakeWcl:
 
     def __init__(self):
         self.lines, self.asked, self.error = raid_night().lines, [], ""
+        self.ended_at = 0  # long over, unless a test says it's being logged
 
     async def raid(self, session, host, code, tz):
         self.asked.append((host, code))
         if self.error:
             raise WclError(self.error)
-        raid = combatlog.read(self.lines, dt.date(2026, 12, 16))
+        raid = combatlog._Reader(dt.date(2026, 12, 16))
+        for line in self.lines:
+            raid.take(combatlog._STAMP.match(line), line)
+        raid = raid.raid()
         raid.url = f"https://{host}/reports/{code}"
+        raid.ended_at = self.ended_at
         return raid
+
+    async def progress(self, session, host, code):
+        raid = await self.raid(session, host, code, None)
+        return raid.ended_at, len(raid.pulls)
 
 
 @pytest.fixture
@@ -126,3 +136,98 @@ async def test_the_command_answers_only_the_officer(guild, running):
     running.bot.wcl = None
     it = await guild.slash(guild.officers[0], "raidcheck", link=LINK)
     assert "isn't set up" in it.messages[0].text
+
+
+# ---- a report that's still being logged --------------------------------------
+
+async def until(check):
+    """The bot notes what it follows after its last request, so wait_until may not look again."""
+    for _ in range(100):
+        if check():
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+def cut_after(lines, n):
+    """The log as far as the end of its nth pull."""
+    ends = [i for i, line in enumerate(lines) if "ENCOUNTER_END" in line]
+    return lines[:ends[n - 1] + 1] if n else lines[:2]
+
+
+async def test_one_post_follows_the_raid(guild, logs, checking):
+    wcl, cog = checking.bot.wcl, checking.bot.get_cog("RaidCheckCog")
+    full = wcl.lines
+    wcl.lines, wcl.ended_at = cut_after(full, 0), int(time.time()) - 60
+    await guild.fake.say(guild.officers[0], logs, LINK)
+    await until(lambda: cog.watches)
+    (post,) = replies(guild, logs)
+    assert "Waiting for the first boss pull" in post.text and post.payload["attachments"] == []
+
+    wcl.lines = cut_after(full, 1)
+    await cog.look(cog.watches[0])
+    assert "**Pull 1**, Old Gloomlurker, wipe after 1:40: Thunder Clap 10%" in post.text and "1 boss pull" in post.text
+    assert len(post.payload["attachments"]) == 2
+    edited = post.payload["edited_timestamp"]
+    await cog.look(cog.watches[0])
+    assert post.payload["edited_timestamp"] == edited  # nothing new: left alone
+
+    wcl.lines = full
+    await cog.look(cog.watches[0])
+    assert "**Pull 2**, Old Gloomlurker, killed after 1:40" in post.text and "Live:" in post.text
+
+    wcl.ended_at = int(time.time()) - 2 * 60 * 60
+    await cog.look(cog.watches[0])
+    assert "Pull 2" not in post.text and "Live:" not in post.text and "2 boss pulls" in post.text
+    assert cog.watches == [] and len(replies(guild, logs)) == 1
+
+
+async def test_following_survives_a_restart(guild, logs, tmp_path):
+    running = await start_bot(guild.fake, tmp_path / "bot.db", ch_raid_logs=logs.id)
+    wcl = running.bot.wcl = FakeWcl()
+    full = wcl.lines
+    wcl.lines, wcl.ended_at = cut_after(full, 1), int(time.time())
+    await guild.fake.say(guild.officers[0], logs, LINK)
+    await until(lambda: running.bot.get_cog("RaidCheckCog").watches)
+    await stop_bot(running)
+    running = await start_bot(guild.fake, tmp_path / "bot.db", ch_raid_logs=logs.id)
+    cog, running.bot.wcl, wcl.lines = running.bot.get_cog("RaidCheckCog"), wcl, full
+    (watch,) = cog.watches
+    await cog.look(watch)
+    assert "**Pull 2**" in replies(guild, logs)[0].text
+    await stop_bot(running)
+
+
+async def test_a_deleted_post_a_new_one_and_trouble(guild, logs, checking):
+    wcl, cog = checking.bot.wcl, checking.bot.get_cog("RaidCheckCog")
+    wcl.ended_at = int(time.time())
+    for n in (1, 2):  # the same report posted twice: the newest post is the one that's kept up
+        await guild.fake.say(guild.officers[0], logs, LINK)
+        await until(lambda: len(replies(guild, logs)) == n and cog.watches
+                    and cog.watches[0].message_id == replies(guild, logs)[-1].id)
+    (watch,) = cog.watches
+    wcl.error = "Warcraft Logs isn't answering"
+    await cog.look(watch)
+    assert cog.watches == [watch]  # tried again next time
+    wcl.error = ""
+    replies(guild, logs)[-1].deleted = True
+    watch.pulls = 0
+    await cog.look(watch)
+    assert cog.watches == []
+
+
+async def test_a_report_that_never_gets_a_pull(guild, logs, checking):
+    wcl, cog = checking.bot.wcl, checking.bot.get_cog("RaidCheckCog")
+    wcl.lines, wcl.ended_at = cut_after(wcl.lines, 0), int(time.time())
+    await guild.fake.say(guild.officers[0], logs, LINK)
+    await until(lambda: cog.watches)
+    wcl.ended_at -= 2 * 60 * 60
+    await cog.look(cog.watches[0])
+    assert "No boss pulls were logged." in replies(guild, logs)[0].text and cog.watches == []
+
+
+async def test_an_old_report_isnt_followed(guild, logs, checking):
+    await guild.fake.say(guild.officers[0], logs, LINK)
+    await guild.wait_until(lambda: replies(guild, logs), what="the raid check")
+    assert "Live:" not in replies(guild, logs)[0].text
+    assert checking.bot.get_cog("RaidCheckCog").watches == []

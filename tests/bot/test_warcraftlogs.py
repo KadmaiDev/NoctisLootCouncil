@@ -143,9 +143,11 @@ def test_another_nights_report_is_not_used(store):
 # ---- the raid check's pulls -------------------------------------------------
 
 FOREVER = "forever.warcraftlogs.com"
-HEAD = {"title": "Raid", "startTime": 1792572620683, "zone": {"name": "Hyjal Summit"},
+HEAD = {"title": "Raid", "startTime": 1792572620683, "endTime": 1792572880683, "zone": {"name": "Hyjal Summit"},
         "fights": [{"id": 3, "name": "Old Gloomlurker", "kill": False, "bossPercentage": 42.5, "startTime": 1000,
-                    "endTime": 101000, "friendlyPlayers": [1, 2], "enemyNPCs": [{"id": 8}, {"id": 9}]}],
+                    "endTime": 101000, "friendlyPlayers": [1, 2], "enemyNPCs": [{"id": 8}, {"id": 9}]},
+                   {"id": 4, "name": "Old Gloomlurker", "kill": None, "inProgress": True, "startTime": 200000,
+                    "endTime": 260000, "friendlyPlayers": [1, 2], "enemyNPCs": [{"id": 9}]}],
         "masterData": {"actors": [{"id": 1, "name": "Apex Lykan", "type": "Player", "subType": "Warrior"},
                                   {"id": 2, "name": "Azoic Walker", "type": "Player", "subType": "Priest"},
                                   {"id": 8, "name": "Gloomling", "type": "NPC", "subType": "NPC"},
@@ -191,10 +193,15 @@ async def test_the_raid_checks_pulls():
     assert raid.classes == {"Apex Lykan": "Warrior", "Azoic Walker": "Priest"}
     assert [a for a in session.asked if a[0] == "Debuffs"] == [("Debuffs", 1000, "ability.id in (11581)"),
                                                                ("Debuffs", 2000, "ability.id in (11581)")]
+    assert raid.ended_at == 1792572880 and len(raid.pulls) == 1  # the pull still going on isn't counted
     c = raidcheck.check(raid)
     assert c.bosses[0].uptime("Thunder Clap") == 30 and c.bosses[0].result == "1 wipe, best 42%"
     assert c.buffs == {"Fortitude": (1, 1)}
     assert [(r.name, r.flask, r.potions, r.deaths) for r in c.raiders] == [("Azoic Walker", 0, 1, 0), ("Apex Lykan", 1, 0, 1)]
+
+
+async def test_how_far_a_report_has_got():
+    assert await warcraftlogs.Api("id", "secret").progress(EventSession(), FOREVER, CODE) == (1792572880, 1)
 
 
 async def test_why_a_site_refuses_the_key():

@@ -225,7 +225,9 @@ Post a Warcraft Logs link, or the game's own combat log (`WoWCombatLog-….txt`,
 
 Raid buffs (Fortitude, Mark of the Wild, Kings, Intellect, Spirit) are read from what falls off people as they die, the only moment a log shows them for certain. A few elixirs aren't in the game's list at the pull either, so nobody is told off for having none unless they died without one.
 
-**Check again** under the answer reads a Warcraft Logs report once more, for one posted while the raid was still being logged. Nothing is stored: a file is read in memory and forgotten. Files can be 100 MB at most (and no bigger than Discord lets you post). The file reader follows the modern client's log format and hasn't been tried on a file from WoW: Forever yet.
+**During a raid**, run Warcraft Logs' uploader in live mode and post the report's link once, before the first pull if you like. The bot keeps that one post up to date: within a minute or two of each pull reaching Warcraft Logs, the figures take it in, with a line for the last pull on its own ("**Pull 14**, Ancient of Decay, wipe at 12% after 2:10: Thunder Clap 8%, Demo Shout or Roar 50%."). It stops an hour after the last thing in the report, or when the post is deleted. Looking costs about 1 of the API's 1000 points an hour each minute, and bringing the post up to date about 12.
+
+**Check again** under the answer reads a Warcraft Logs report once more, whenever you like. Nothing of a log is stored: a file is read in memory and forgotten, and for a report being followed only the link and where the post is are kept, until it's over. Files can be 100 MB at most (and no bigger than Discord lets you post). The file reader follows the modern client's log format and hasn't been tried on a file from WoW: Forever yet.
 
 ### The loot page
 
@@ -268,7 +270,9 @@ Forever keeps raid loot out of the game files: an item's details reach a player'
 
 **Only your raids.** An item Wowhead places in a raid, dungeon or zone that isn't in `RAIDS` gets no post, and one already posted is removed when Wowhead places it. One nobody can place yet is shown, for the officers to say. Add a raid to `RAIDS` and its items come back.
 
-**Where an item drops.** For every item on the list that hasn't dropped for us and has no source typed in, the bot asks Wowhead's item feed for Forever (`wowhead.com/forever/item=<id>&xml`) what drops it and in which zone, and shows that as the item's source ("Hyjal Summit, Bandalar, Summit Guardian") until our own raid or an officer says otherwise. Wowhead learns a new raid's loot from its users over the first weeks, so an item it has no source for is asked about again daily, for 45 days. This comes with `WOWHEAD_LOOKUP`.
+**Where an item drops.** For every item on the list that hasn't dropped for us and has no source typed in, the bot asks Wowhead's item feed for Forever (`wowhead.com/forever/item=<id>&xml`) what drops it and in which zone, and shows that as the item's source ("Hyjal Summit, Bandalar, Summit Guardian") until our own raid or an officer says otherwise. Wowhead learns a new raid's loot from its users over the first weeks, so the bot asks again daily. This comes with `WOWHEAD_LOOKUP`.
+
+**When Blizzard changes an item**, the new stats are picked up the same way: everything on the list, and everything waiting for the officers, is asked about again once a day. An item keeps its number, and with it its votes and priority.
 
 **Stats.** An item Wowhead's Forever database has shows its tooltip under its name on the officers' post and in #loot-items (there behind the spoiler until it drops for us): item level and binding, then one line for each number ("529 Armor", "+24 Strength"; a weapon's damage and speed share one, as in the game) and each Equip, Use or Chance on hit effect. They are Wowhead's, read once when the item is looked up.
 

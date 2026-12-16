@@ -35,10 +35,12 @@ _LINK = re.compile(r"^(?:https?://)?((?:[a-z]+\.)?warcraftlogs\.com)/reports/([A
 
 QUERY = ("query($code: String) { reportData { report(code: $code) { title startTime endTime "
          "fights(killType: Kills) { id name endTime } } } }")
-RAID_QUERY = ("query($code: String) { reportData { report(code: $code) { title startTime zone { name } "
-              "fights(killType: Encounters) { id name kill bossPercentage startTime endTime friendlyPlayers "
+RAID_QUERY = ("query($code: String) { reportData { report(code: $code) { title startTime endTime zone { name } "
+              "fights(killType: Encounters) { id name kill inProgress bossPercentage startTime endTime friendlyPlayers "
               "enemyNPCs { id } } "
               "masterData { actors { id name type subType } abilities { gameID name } } } } }")
+PROGRESS_QUERY = ("query($code: String) { reportData { report(code: $code) { endTime "
+                  "fights(killType: Encounters) { name inProgress } } } }")
 EVENTS_QUERY = ("query($code: String, $fights: [Int], $from: Float, $to: Float, $filter: String) "
                 "{ reportData { report(code: $code) { events(dataType: %s, hostilityType: %s, fightIDs: $fights, "
                 "startTime: $from, endTime: $to, limit: 10000, filterExpression: $filter) "
@@ -187,9 +189,9 @@ class Api:
         return out
 
     async def raid(self, session: aiohttp.ClientSession, host: str, code: str, tz: dt.tzinfo) -> Raid:
-        """A report's boss pulls, for the raid check. About ten requests, whatever the raid's length."""
+        """A report's boss pulls, for the raid check. About ten requests and 12 of the hour's points."""
         head = await self._ask(session, host, RAID_QUERY, {"code": code})
-        fights = [f for f in head.get("fights") or [] if f.get("name")]
+        fights = head["fights"] = _finished(head)
         if not fights:
             return parse_raid(host, code, head, {}, tz)
         names = _spells(head["masterData"])
@@ -205,6 +207,18 @@ class Api:
             "buffs": await events("Buffs", "Friendlies", ids(raidcheck.is_kept_buff)),
             "casts": await events("Casts", "Friendlies", ids(raidcheck.is_potion)),
             "deaths": await events("Deaths"), "pulls": await events("CombatantInfo")}, tz)
+
+
+    async def progress(self, session: aiohttp.ClientSession, host: str, code: str) -> tuple[int, int]:
+        """How far a report has got: its last moment (seconds since the epoch) and its finished boss pulls.
+        Cheap (about one point), for asking every minute."""
+        head = await self._ask(session, host, PROGRESS_QUERY, {"code": code})
+        return int(head.get("endTime") or 0) // 1000, len(_finished(head))
+
+
+def _finished(head: dict) -> list[dict]:
+    """The boss pulls that are over: a report being logged live can end in the middle of one."""
+    return [f for f in head.get("fights") or [] if f.get("name") and not f.get("inProgress")]
 
 
 def _spells(master: dict) -> dict[int, str]:
@@ -251,5 +265,6 @@ def parse_raid(host: str, code: str, head: dict, events: dict[str, list[dict]], 
                 raidcheck.NAMED.get(a.get("ability"), a.get("name") or "") for a in e.get("auras") or []}
     return Raid(title=str((head.get("zone") or {}).get("name") or head.get("title") or "Raid"),
                 night=rules.night_of(int(head["startTime"]) // 1000, tz), pulls=list(pulls.values()), url=report_url(host, code),
+                ended_at=int(head.get("endTime") or 0) // 1000,
                 classes={a["name"]: a["subType"] for a in actors.values()
                          if a["type"] == "Player" and a.get("subType") not in (None, "", "Unknown")})

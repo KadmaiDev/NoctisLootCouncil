@@ -1,15 +1,22 @@
 """The raid check: an officer posts a Warcraft Logs link or the game's combat log file in the raid logs
 channel (CHANNEL_RAID_LOGS) and the bot answers with what was kept up and what wasn't. /raidcheck does
-the same privately, anywhere. Nothing is stored: the reply is all there is.
+the same privately, anywhere. Nothing of a log is stored: the reply is all there is.
+
+A report that's still being logged (Warcraft Logs' uploader in live mode) is followed: every minute the
+bot asks how far it has got, and after each finished pull its one post is brought up to date. Which
+posts those are is kept in the database, so a restart in the middle of a raid doesn't lose them.
 
 Only officers' messages are looked at. Reading them needs the Message Content intent."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime as dt
 import io
 import logging
 import re
+import time
+from dataclasses import dataclass
 
 import discord
 from discord import app_commands
@@ -24,9 +31,28 @@ log = logging.getLogger("noctis")
 COLOUR = 0xFFD100
 MAX_FILE = 100 * 1024 * 1024
 MOST_AT_ONCE = 3  # logs from one message
+LOOK_EVERY = 60  # seconds between looks at the reports being followed
+LIVE_FOR = 60 * 60  # a report whose last event is this old isn't being logged any more (a long break is shorter)
+FOLLOW_FOR = 12 * 60 * 60  # and no raid is longer than this
+MOST_FOLLOWED = 5  # reports at once: a look costs the hour's 1000 points about one each
 NOTES = ("Uptime is the share of the whole fight, all pulls together, resets under 20 seconds left out. Flask or elixir and "
          "food: seen on them at the pull. A few elixirs don't show there, so only raiders who died without one are marked. "
          "Potions count runes and healthstones too, in boss pulls only.")
+
+
+@dataclass
+class Watch:
+    """A post kept up to date with a report that's still being logged."""
+    host: str
+    code: str
+    channel_id: int
+    message_id: int
+    since: int  # when it was first followed
+    pulls: int = 0  # finished ones, as of the post
+
+
+def is_live(ended_at: int, now: float) -> bool:
+    return now - ended_at < LIVE_FOR
 
 
 class AgainButton(discord.ui.DynamicItem[discord.ui.Button],
@@ -52,12 +78,30 @@ class AgainButton(discord.ui.DynamicItem[discord.ui.Button],
         await interaction.response.defer(ephemeral=True, thinking=True)
         cog: RaidCheckCog = interaction.client.get_cog("RaidCheckCog")  # type: ignore[attr-defined]
         try:
-            view, files = await cog.from_report(self.host, self.code, again=True)
+            view, files, raid = await cog.from_report(self.host, self.code, again=True)
             await interaction.message.edit(view=view, attachments=files, allowed_mentions=NO_MENTIONS)
+            cog.follow(self.host, self.code, interaction.message, raid)
             said = "Checked again."
         except UserError as exc:
             said = str(exc)
         await interaction.followup.send(said, ephemeral=True)
+
+
+LIVE_NOTE = "-# Live: brought up to date after each pull, until an hour after the last one."
+
+
+def waiting(raid: raidcheck.Raid, again: tuple[str, str], over: bool) -> discord.ui.LayoutView:
+    """The post for a report that has no pulls yet, but is being logged (or was, and never had any)."""
+    box = discord.ui.Container(accent_colour=COLOUR)
+    box.add_item(discord.ui.TextDisplay(f"-# RAID CHECK\n### {render.md(raid.title)}\n"
+                                        f"-# {rules.short_day_label(raid.night)} · [Warcraft Logs]({raid.url})"))
+    box.add_item(discord.ui.Separator())
+    box.add_item(discord.ui.TextDisplay("No boss pulls were logged." if over else
+                                        "Waiting for the first boss pull.\n" + LIVE_NOTE))
+    view = discord.ui.LayoutView(timeout=None)
+    view.add_item(box)
+    view.add_item(discord.ui.ActionRow(AgainButton(*again)))
+    return view
 
 
 def words(check: raidcheck.Check) -> tuple[str, str]:
@@ -75,12 +119,17 @@ def words(check: raidcheck.Check) -> tuple[str, str]:
     return head, body + (f"\n\n**Kept up well:** {good}." if good else "")
 
 
-def post(check: raidcheck.Check, again: tuple[str, str] | None = None) -> tuple[discord.ui.LayoutView, list[discord.File]]:
-    """The reply: words, then the pictures. Slow enough (the drawing) to be called in a thread."""
+def post(check: raidcheck.Check, again: tuple[str, str] | None = None,
+         live: str = "") -> tuple[discord.ui.LayoutView, list[discord.File]]:
+    """The reply: words, then the pictures. `live`: the last pull's line, while the raid goes on. Slow
+    enough (the drawing) to be called in a thread."""
     head, body = words(check)
     box = discord.ui.Container(accent_colour=COLOUR)
     box.add_item(discord.ui.TextDisplay(head))
     box.add_item(discord.ui.Separator())
+    if live:
+        box.add_item(discord.ui.TextDisplay(f"{live}\n{LIVE_NOTE}"))
+        box.add_item(discord.ui.Separator())
     box.add_item(discord.ui.TextDisplay(body[:3000]))
     files = []
     for kind, pictures, alt in (("debuffs", raidpicture.bosses(check), "How long each debuff was on each boss"),
@@ -103,8 +152,85 @@ class RaidCheckCog(commands.Cog):
     def __init__(self, bot: LootBot):
         self.bot = bot
         self._one_at_a_time = asyncio.Lock()  # a night's log is a lot to hold twice
+        self.watches = [Watch(**w) for w in bot.store.raid_watches()]
+        self._task: asyncio.Task | None = None
 
-    async def from_report(self, host: str, code: str, again: bool):
+    async def cog_load(self) -> None:
+        self._task = asyncio.create_task(self._keep_looking())
+
+    async def cog_unload(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+
+    # ---- following a report that's being logged ------------------------------
+
+    def follow(self, host: str, code: str, message: discord.Message, raid: raidcheck.Raid) -> None:
+        """Keep this post up to date, if its report is still being logged. One post a report: the newest."""
+        now = int(time.time())
+        before = next((w for w in self.watches if w.message_id == message.id), None)
+        if not is_live(raid.ended_at, now):
+            return
+        others = [w for w in self.watches if (w.host, w.code) != (host, code) and w.message_id != message.id]
+        self._save([*others, Watch(host, code, message.channel.id, message.id, before.since if before else now,
+                                   len(raid.pulls))][-MOST_FOLLOWED:])
+
+    def _save(self, watches: list[Watch]) -> None:
+        self.watches = watches
+        self.bot.store.save_raid_watches([dataclasses.asdict(w) for w in watches])
+
+    def _drop(self, watch: Watch) -> None:
+        self._save([w for w in self.watches if w.message_id != watch.message_id])
+
+    async def _keep_looking(self) -> None:
+        await self.bot.wait_until_ready()
+        while True:
+            for watch in list(self.watches):
+                try:
+                    await self.look(watch)
+                except Exception:
+                    log.exception("Could not follow report %s", watch.code)
+            await asyncio.sleep(LOOK_EVERY)
+
+    async def look(self, watch: Watch) -> None:
+        """One look at a followed report: bring its post up to date after a pull, and for the last time
+        once the raid is over."""
+        now = time.time()
+        if now - watch.since > FOLLOW_FOR + LIVE_FOR:
+            return self._drop(watch)  # its report can't be read any more
+        if self.bot.wcl is None:
+            return
+        try:
+            ended_at, pulls = await self.bot.wcl.progress(self.bot._session(), watch.host, watch.code)
+        except warcraftlogs.WclError as exc:
+            log.warning("Could not look at report %s: %s", watch.code, exc)
+            return
+        over = not is_live(ended_at, now) or now - watch.since > FOLLOW_FOR
+        if pulls == watch.pulls and not over:
+            return
+        channel = self.bot.get_partial_messageable(watch.channel_id, guild_id=self.bot.config.guild_id)
+        message = channel.get_partial_message(watch.message_id)
+        try:
+            view, files, raid = await self.from_report(watch.host, watch.code, again=True, over=over)
+            if watch not in self.watches:
+                return  # posted again, or checked again by hand, in the meantime
+            await message.edit(view=view, attachments=files, allowed_mentions=NO_MENTIONS)
+        except UserError as exc:  # not now: the next look tries again
+            log.warning("Could not bring report %s up to date: %s", watch.code, exc)
+            return
+        except discord.NotFound:
+            return self._drop(watch)  # someone deleted the post: that's an answer
+        except discord.HTTPException as exc:
+            log.warning("Could not edit the raid check of report %s: %s", watch.code, exc)
+            return
+        if over:
+            return self._drop(watch)
+        watch.pulls = len(raid.pulls)
+        self._save(self.watches)
+
+    # ---- reading a log ---------------------------------------------------------
+
+    async def from_report(self, host: str, code: str, again: bool, over: bool = False):
+        """The answer's view and files, and the raid. `again`: in a channel, so it can be brought up to date."""
         if self.bot.wcl is None:
             raise UserError("Warcraft Logs isn't set up: add WCL_CLIENT_ID and WCL_CLIENT_SECRET to the bot's .env.")
         async with self._one_at_a_time:
@@ -112,7 +238,10 @@ class RaidCheckCog(commands.Cog):
                 raid = await self.bot.wcl.raid(self.bot._session(), host, code, self.bot.tz)
             except warcraftlogs.WclError as exc:
                 raise UserError(str(exc)) from exc
-            return await self._answer(raid, (host, code) if again else None)
+            live = again and not over and is_live(raid.ended_at, time.time())
+            if (live or over) and not raidcheck.latest(raid):
+                return waiting(raid, (host, code), over), [], raid
+            return *await self._answer(raid, (host, code) if again else None, live), raid
 
     async def from_file(self, attachment: discord.Attachment):
         if attachment.size > MAX_FILE:
@@ -127,30 +256,31 @@ class RaidCheckCog(commands.Cog):
                 raise UserError(str(exc)) from exc
             except discord.HTTPException as exc:
                 raise UserError(f"I couldn't download {attachment.filename} from Discord; post it again.") from exc
-            return await self._answer(raid, None)
+            return *await self._answer(raid, None), raid
 
     @staticmethod
-    async def _answer(raid: raidcheck.Raid, again: tuple[str, str] | None):
+    async def _answer(raid: raidcheck.Raid, again: tuple[str, str] | None, live: bool = False):
         check = raidcheck.check(raid)
         if not check.bosses:
             raise UserError("There are no boss pulls in that log yet (resets under 20 seconds don't count). "
                             "Post it again after the raid.")
-        return await asyncio.to_thread(post, check, again)
+        return await asyncio.to_thread(post, check, again, raidcheck.latest(raid, render.md) if live else "")
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
         if message.channel.id != self.bot.config.ch_raid_logs or message.author.bot \
                 or not is_officer(message.author, self.bot.config.officer_role_id):
             return
-        work = [self.from_report(*link, again=True) for link in warcraftlogs.find_links(message.content)]
-        work += [self.from_file(a) for a in message.attachments if combatlog.is_log_name(a.filename)]
-        for skipped in work[MOST_AT_ONCE:]:
-            skipped.close()
+        work: list = [*warcraftlogs.find_links(message.content),
+                      *(a for a in message.attachments if combatlog.is_log_name(a.filename))]
         for job in work[:MOST_AT_ONCE]:
             try:
                 async with message.channel.typing():
-                    view, files = await job
-                await message.reply(view=view, files=files, mention_author=False, allowed_mentions=NO_MENTIONS)
+                    view, files, raid = await (self.from_report(*job, again=True) if isinstance(job, tuple)
+                                               else self.from_file(job))
+                sent = await message.reply(view=view, files=files, mention_author=False, allowed_mentions=NO_MENTIONS)
+                if isinstance(job, tuple):
+                    self.follow(*job, sent, raid)
             except UserError as exc:
                 await message.reply(str(exc), mention_author=False, allowed_mentions=NO_MENTIONS)
             except discord.HTTPException as exc:
@@ -169,12 +299,12 @@ class RaidCheckCog(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
         links = warcraftlogs.find_links(link or "")
         if links:
-            view, files = await self.from_report(*links[0], again=False)
+            view, files, _ = await self.from_report(*links[0], again=False)
         elif link:
             raise UserError("That isn't a Warcraft Logs report link; they look like "
                             "https://forever.warcraftlogs.com/reports/AbCd1234EfGh5678.")
         elif file:
-            view, files = await self.from_file(file)
+            view, files, _ = await self.from_file(file)
         else:
             raise UserError("Give me a Warcraft Logs link, or the game's WoWCombatLog file.")
         await interaction.followup.send(view=view, files=files, ephemeral=True, allowed_mentions=NO_MENTIONS)

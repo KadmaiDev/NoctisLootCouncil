@@ -15,6 +15,7 @@ What a log can and can't say decides how each thing is measured:
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 from collections import Counter
 from dataclasses import dataclass, field
@@ -146,6 +147,7 @@ class Raid:
     classes: dict[str, str]  # player -> class, where it's known
     pulls: list[Pull]
     url: str = ""
+    ended_at: int = 0  # seconds since the epoch: the last thing a report holds, so far
 
 
 # ---- what came of it --------------------------------------------------------
@@ -305,6 +307,21 @@ def check(raid: Raid) -> Check:
         raiders=sorted(raiders.values(), key=lambda r: (r.cls or "~", r.name)), deaths=deaths,
         buffs={b.label: (buffs[b.label][0], buffs[b.label][1]) for b in BUFFS
                if buffs[b.label][1] and (buffs[b.label][0] or here.intersection(b.givers))})
+
+
+def latest(raid: Raid, md=lambda s: s) -> str:
+    """The last pull on its own: '**Pull 14**, Ancient of Decay, wipe at 12%: Thunder Clap 8%.'"""
+    pulls = [p for p in raid.pulls if p.length >= MIN_PULL_MS]
+    if not pulls:
+        return ""
+    last = pulls[-1]
+    c = check(dataclasses.replace(raid, pulls=[last]))
+    boss = c.bosses[0]
+    end = "killed" if last.kill else "wipe" + (f" at {last.left:.0f}%" if last.left is not None else "")
+    low = [f"{d.label} {boss.uptime(d.label)}%" for d in c.debuffs if not d.optional and boss.uptime(d.label) < GOOD]
+    minutes, seconds = divmod(last.length // 1000, 60)
+    return (f"**Pull {len(pulls)}**, {md(boss.short)}, {end} after {minutes}:{seconds:02d}: "
+            + (", ".join(low) if low else "every debuff kept up") + ".")
 
 
 # ---- in words ---------------------------------------------------------------
