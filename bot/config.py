@@ -29,6 +29,7 @@ class Config:
     # The raids an item seen by other players can be put under when an officer imports it.
     raids: tuple[str, ...] = ("Barrow Deeps", "Hyjal Summit", "Onyxia's Lair")
     ch_in_game_chat: int = 0  # the game's guild chat channel, to clear of "not linked" lines (cogs/chatcleanup.py)
+    ch_raid_logs: int = 0  # where officers post logs for the raid check (cogs/raidcheck.py)
     # The loot page (web.py, auth.py): on once it has its public address and the application's client secret.
     web_url: str = ""                  # e.g. https://loot.example.org, as people type it
     client_secret: str = ""            # the Discord application's, for "Sign in with Discord"
@@ -85,6 +86,7 @@ def load(require_discord: bool = True) -> Config:
         revealed_watch=os.getenv("REVEALED_WATCH", "0").strip().lower() in ("1", "yes", "on", "true"),
         raids=tuple(r.strip()[:100] for r in os.getenv("RAIDS", "").split(",") if r.strip()) or Config.raids,
         ch_in_game_chat=_int("CHANNEL_IN_GAME_CHAT"),
+        ch_raid_logs=_int("CHANNEL_RAID_LOGS"),
         web_url=os.getenv("WEB_URL", "").strip().rstrip("/"),
         client_secret=os.getenv("DISCORD_CLIENT_SECRET", "").strip(),
         viewer_role_ids=_ids("VIEWER_ROLE_IDS"),

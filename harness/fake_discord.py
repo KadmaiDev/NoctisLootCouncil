@@ -444,11 +444,24 @@ class FakeDiscord:
         """A message from someone other than the bot, already there when the bot looks."""
         return self._new_message(channel, {"content": content, "flags": flags}, author=member)
 
-    async def say(self, member: Member, channel: Channel, content: str, flags: int = 0) -> Message:
+    async def say(self, member: Member, channel: Channel, content: str, flags: int = 0,
+                  files: list[FileUpload] | None = None) -> Message:
         """A message from someone other than the bot, arriving now."""
         msg = self.post_as(member, channel, content, flags)
-        await self._dispatch("MESSAGE_CREATE", msg.payload)
+        for f in files or []:
+            msg.payload["attachments"].append(self._uploaded(f))
+        # As Discord: the gateway says who the author is in the server (their roles) beside the message.
+        author = {k: v for k, v in member.member_payload().items() if k != "user"}
+        await self._dispatch("MESSAGE_CREATE", {**msg.payload, "member": author})
         return msg
+
+    def _uploaded(self, f: FileUpload) -> dict:
+        """A person's file on the CDN, as an attachment."""
+        aid = str(next(_attachment_ids))
+        self.cdn[aid] = f.data
+        url = f"{self.url}/cdn/{aid}/{f.filename}"
+        return {"id": aid, "filename": f.filename, "size": len(f.data), "url": url, "proxy_url": url,
+                "content_type": f.content_type}
 
     async def _dispatch(self, event: str, data: dict) -> None:
         if self._ws is None:
@@ -564,6 +577,8 @@ class FakeDiscord:
             return self._error(404, 10003, "Unknown Channel")
         if p[2] == "" and method == "GET":
             return 200, ch.payload(self.guild_id)
+        if p[2] == "typing" and method == "POST":
+            return 204, None
         if p[2] != "messages":
             return None
         if p[3] == "" and method == "POST":
@@ -731,13 +746,9 @@ class FakeDiscord:
         resolved: dict[str, dict] = {}
         for name, value in list(values.items()):
             if isinstance(value, FileUpload):  # as Discord: the option is the attachment's id, resolved beside it
-                aid = str(next(_attachment_ids))
-                self.cdn[aid] = value.data
-                url = f"{self.url}/cdn/{aid}/{value.filename}"
-                resolved.setdefault("attachments", {})[aid] = {
-                    "id": aid, "filename": value.filename, "size": len(value.data), "url": url,
-                    "proxy_url": url, "content_type": value.content_type}
-                values[name] = aid
+                attachment = self._uploaded(value)
+                resolved.setdefault("attachments", {})[attachment["id"]] = attachment
+                values[name] = attachment["id"]
             elif isinstance(value, Channel):  # a channel option: its id, the channel resolved beside it
                 resolved.setdefault("channels", {})[str(value.id)] = {
                     **value.payload(self.guild_id), "permissions": str((1 << 41) - 1)}

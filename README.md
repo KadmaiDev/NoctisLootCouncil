@@ -78,7 +78,7 @@ Decisions made in Discord always win. A decision set in game (`/nlc council ...`
 ### 1. Create the Discord application
 
 1. Go to https://discord.com/developers/applications, **New Application**, name it "Noctis Loot".
-2. **Bot** tab: **Reset Token** and copy the token (it goes in `.env` as `DISCORD_TOKEN`). No privileged intents are needed (Message Content only if you use `CHANNEL_IN_GAME_CHAT`, below).
+2. **Bot** tab: **Reset Token** and copy the token (it goes in `.env` as `DISCORD_TOKEN`). No privileged intents are needed (Message Content only if you use `CHANNEL_IN_GAME_CHAT` or `CHANNEL_RAID_LOGS`, below).
 3. **OAuth2 → URL Generator**: scopes **`bot`** and **`applications.commands`**; bot permissions **View Channels, Send Messages, Embed Links, Attach Files, Read Message History**. (Attach Files is for the drawn item titles on #loot-items and #loot-officers. Manage Messages isn't needed: the bot only edits its own posts.) Open the generated link and add the bot to the server. The same link by hand, with your application ID:
    `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=117760`
 
@@ -100,10 +100,11 @@ Copy `.env.example` to `.env` and fill it in. Turn on Developer Mode in Discord 
 | `OFFICER_ROLE_ID` | the officers' role |
 | `CHANNEL_LOOT_OFFICERS`, `CHANNEL_LOOT_ITEMS`, `CHANNEL_LOOT_PRIORITIES`, `CHANNEL_LOOT_LOG` | channel IDs |
 | `CHANNEL_IN_GAME_CHAT` | optional: the channel the game's guild chat link posts in. The bot deletes that link's "Sent a message to guild chat but has not yet linked their Discord account." lines there, as they arrive and when it starts; nothing else in the channel is touched, and no text is kept. Needs **Message Content Intent** on (Bot tab; turn it on first, or the bot can't connect) and **Manage Messages** in that channel |
+| `CHANNEL_RAID_LOGS` | optional: the channel where officers post raid logs and the bot answers with a raid check (below). Only officers' messages are looked at. Needs **Message Content Intent** on (turn it on first, or the bot can't connect), and View, Send, Attach Files and Read History in that channel |
 | `API_HOST`, `API_PORT` | where the API listens (default `127.0.0.1:8080`) |
 | `VOTES_TO_DECIDE` | votes an option needs (default 3) |
 | `DB_PATH` | the SQLite database (default `data/noctis-loot.db`) |
-| `WCL_CLIENT_ID`, `WCL_CLIENT_SECRET` | optional, for `/loot wcl`: a client from warcraftlogs.com → API clients (any redirect URL, not a public client) |
+| `WCL_CLIENT_ID`, `WCL_CLIENT_SECRET` | optional, for `/loot wcl` and the raid check: a client from warcraftlogs.com → API clients (any redirect URL, not a public client). For WoW: Forever's reports, the client's owner also has to choose "Use New Limits" on forever.warcraftlogs.com/profile |
 | `TIMEZONE` | for raid nights and dates in posts (default `Europe/London`; a raid night runs until 06:00) |
 | `RELEASE_CHECK` | `0` turns off the companion's update notice (the bot asks GitHub for the newest companion release about once an hour; default on) |
 | `REVEALED_WATCH` | `1` turns on [epics seen by other players](#epics-seen-by-other-players): the bot reads one page of foreverchanges.pro every six hours (default off) |
@@ -206,10 +207,23 @@ Everything is in the one SQLite file. A consistent copy while the bot runs: `sql
 | `/roster settings [channel] [min_level] [hide_ranks] [alt_ranks] [show]` | officers | Just for you: shows or changes the [guild roster channel](#guild-roster-channel). |
 | `/roster forecast [channel] [show]` | officers | Just for you: shows or changes the [road to max level](#road-to-max-level) channel. |
 | `/loot wcl <link>` | officers | Links a Warcraft Logs report to its night's #loot-log post: "Warcraft Logs" under the heading, and each boss heading to that boss's kill (the last one before its loot went out). The post that takes it is the one on the report's night whose loot falls in the report's time; a report linked before the upload is used once the loot comes. Linking another report that holds that night's loot replaces it. The report must be public or unlisted. Needs `WCL_CLIENT_ID` and `WCL_CLIENT_SECRET`. |
+| `/raidcheck [link] [file]` | officers | The raid check (below) for a Warcraft Logs report or a combat log file, shown only to you. |
 
 The posts are edited in place as votes, priorities, suggestions and uploads change things; restarting the bot never reposts. If a post is deleted, the bot posts it again on the next change.
 
 An item that hasn't dropped for us yet is behind a spoiler on #loot-items and #loot-priorities (its name, picture and details; tap to see them), for raiders who'd rather not see loot before it drops. Its status, priority and Suggest button stay visible. The officers' post shows it plainly, with where it was found. The spoiler goes once it drops in our raid.
+
+### The raid check
+
+Post a Warcraft Logs link, or the game's own combat log (`WoWCombatLog-….txt`, better as a `.zip` or `.gz`), in the `CHANNEL_RAID_LOGS` channel, and the bot answers with:
+
+- **what to fix first**, in words, and what was kept up well;
+- **a picture of the debuffs on each boss**: Thunder Clap, Demoralizing Shout or Roar, Sunder or Expose Armor, Curse of the Elements, Faerie Fire, Judgement of Wisdom, Hunter's Mark. Only those the raid has a class for. Uptime is the share of the whole fight, as Warcraft Logs shows it, with all pulls of a boss added up; pulls under 20 seconds are left out;
+- **a picture of the raiders**: flask or elixir and food at each pull, potions used in boss pulls (runes and healthstones too) and deaths.
+
+Raid buffs (Fortitude, Mark of the Wild, Kings, Intellect, Spirit) are read from what falls off people as they die, the only moment a log shows them for certain. A few elixirs aren't in the game's list at the pull either, so nobody is told off for having none unless they died without one.
+
+**Check again** under the answer reads a Warcraft Logs report once more, for one posted while the raid was still being logged. Nothing is stored: a file is read in memory and forgotten. Files can be 100 MB at most (and no bigger than Discord lets you post). The file reader follows the modern client's log format and hasn't been tried on a file from WoW: Forever yet.
 
 ### The loot page
 

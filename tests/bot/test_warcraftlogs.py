@@ -1,9 +1,10 @@
 """Warcraft Logs reports on the loot log: the link, the API, and matching a report to its night."""
 import base64
+import datetime as dt
 
 import pytest
 
-from bot import render, warcraftlogs
+from bot import raidcheck, render, warcraftlogs
 from bot.upload import parse_upload
 from bot.warcraftlogs import Fight, Report, WclError
 
@@ -137,3 +138,76 @@ def test_another_nights_report_is_not_used(store):
     store.apply_upload(parse_upload(sample_body()), "discord:1", "Kadmai")
     assert store.save_report(report(start=RAID + 7 * 86400, end=RAID + 7 * 86400 + 3600)) == []
     assert store.log_group("Molten Core", "2026-10-26").report_url is None
+
+
+# ---- the raid check's pulls -------------------------------------------------
+
+FOREVER = "forever.warcraftlogs.com"
+HEAD = {"title": "Raid", "startTime": 1792572620683, "zone": {"name": "Hyjal Summit"},
+        "fights": [{"id": 3, "name": "Old Gloomlurker", "kill": False, "bossPercentage": 42.5, "startTime": 1000,
+                    "endTime": 101000, "friendlyPlayers": [1, 2], "enemyNPCs": [{"id": 8}, {"id": 9}]}],
+        "masterData": {"actors": [{"id": 1, "name": "Apex Lykan", "type": "Player", "subType": "Warrior"},
+                                  {"id": 2, "name": "Azoic Walker", "type": "Player", "subType": "Priest"},
+                                  {"id": 8, "name": "Gloomling", "type": "NPC", "subType": "NPC"},
+                                  {"id": 9, "name": "Old Gloomlurker", "type": "NPC", "subType": "Boss"}],
+                       "abilities": [{"gameID": 11581, "name": "Thunder Clap"}, {"gameID": 17531, "name": "Restore Mana"},
+                                     {"gameID": 10938, "name": "Power Word: Fortitude"}, {"gameID": 5, "name": None}]}}
+
+
+class EventSession:
+    """The API's answers to the raid check's questions, Thunder Clap's in two pages."""
+
+    def __init__(self, refuse=None):
+        self.refuse, self.asked = refuse, []
+
+    def post(self, url, *, data=None, json=None, headers=None, timeout=None):
+        if "oauth" in url:
+            return FakeResponse(200, {"access_token": "t"})
+        if self.refuse:
+            return FakeResponse(*self.refuse)
+        v = json["variables"]
+        if "events(" not in json["query"]:
+            return FakeResponse(200, {"data": {"reportData": {"report": HEAD}}})
+        kind = json["query"].split("dataType: ")[1].split(",")[0]
+        self.asked.append((kind, v["from"], v["filter"]))
+        e, more = {"fight": 3}, None
+        if kind == "Debuffs" and v["from"] == 1000:
+            data, more = [{**e, "timestamp": 1000, "type": "applydebuff", "sourceID": 1, "targetID": 9, "abilityGameID": 11581}], 2000
+        elif kind == "Debuffs":
+            data = [{**e, "timestamp": 31000, "type": "removedebuff", "sourceID": 1, "targetID": 9, "abilityGameID": 11581}]
+        else:
+            data = {"Buffs": [{**e, "timestamp": 50010, "type": "removebuff", "sourceID": 2, "targetID": 1, "abilityGameID": 10938}],
+                    "Casts": [{**e, "timestamp": 40000, "type": "cast", "sourceID": 2, "abilityGameID": 17531}],
+                    "Deaths": [{**e, "timestamp": 50000, "type": "death", "targetID": 1}],
+                    "CombatantInfo": [{**e, "timestamp": 1000, "type": "combatantinfo", "sourceID": 1,
+                                       "auras": [{"name": "Flask of the Titans"}]}]}[kind]
+        return FakeResponse(200, {"data": {"reportData": {"report": {"events": {"data": data, "nextPageTimestamp": more}}}}})
+
+
+async def test_the_raid_checks_pulls():
+    session = EventSession()
+    raid = await warcraftlogs.Api("id", "secret").raid(session, FOREVER, CODE, dt.timezone.utc)
+    assert (raid.title, raid.url) == ("Hyjal Summit", f"https://{FOREVER}/reports/{CODE}")
+    assert raid.classes == {"Apex Lykan": "Warrior", "Azoic Walker": "Priest"}
+    assert [a for a in session.asked if a[0] == "Debuffs"] == [("Debuffs", 1000, "ability.id in (11581)"),
+                                                               ("Debuffs", 2000, "ability.id in (11581)")]
+    c = raidcheck.check(raid)
+    assert c.bosses[0].uptime("Thunder Clap") == 30 and c.bosses[0].result == "1 wipe, best 42%"
+    assert c.buffs == {"Fortitude": (1, 1)}
+    assert [(r.name, r.flask, r.potions, r.deaths) for r in c.raiders] == [("Azoic Walker", 0, 1, 0), ("Apex Lykan", 1, 0, 1)]
+
+
+async def test_why_a_site_refuses_the_key():
+    async def ask(*refuse):
+        with pytest.raises(WclError) as e:
+            await warcraftlogs.Api("id", "secret").raid(EventSession(refuse), FOREVER, CODE, dt.timezone.utc)
+        return str(e.value)
+    assert f"https://{FOREVER}/profile" in await ask(401, {"error": "the API key must be opted into the new API rate limits"})
+    assert "HTTP 401" in await ask(401, None)
+    assert "this hour" in await ask(429, {})
+
+
+def test_find_links():
+    text = f"logs: <https://{FOREVER}/reports/{CODE}#fight=2>, and again https://{FOREVER}/reports/{CODE}. Nice (https://example.com)"
+    assert warcraftlogs.find_links(text) == [(FOREVER, CODE)]
+    assert warcraftlogs.find_links("") == []

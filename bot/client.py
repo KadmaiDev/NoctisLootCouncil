@@ -65,7 +65,7 @@ class LootBot(commands.Bot):
     def __init__(self, config: Config):
         intents = discord.Intents.default()
         # Privileged: Discord refuses the connection unless it's switched on for the application.
-        intents.message_content = bool(config.ch_in_game_chat)
+        intents.message_content = bool(config.ch_in_game_chat or config.ch_raid_logs)
         super().__init__(command_prefix=commands.when_mentioned, intents=intents, help_command=None)
         self.config = config
         self.tz = ZoneInfo(config.timezone)
@@ -88,7 +88,7 @@ class LootBot(commands.Bot):
         self._lookup_paused_until = 0.0
         self._app_emojis: dict[str, str] | None = None
         self._emoji_failed: set[str] = set()
-        # Warcraft Logs (warcraftlogs.py), for /loot wcl: None until its client is in .env. Tests swap it.
+        # Warcraft Logs (warcraftlogs.py), for /loot wcl and the raid check: None until its client is in .env. Tests swap it.
         self.wcl = (warcraftlogs.Api(config.wcl_client_id, config.wcl_client_secret)
                     if config.wcl_client_id and config.wcl_client_secret else None)
 
@@ -98,6 +98,7 @@ class LootBot(commands.Bot):
         await self.load_extension("bot.cogs.loot")
         await self.load_extension("bot.cogs.milestones")
         await self.load_extension("bot.cogs.roster")
+        await self.load_extension("bot.cogs.raidcheck")
         if self.config.ch_in_game_chat:
             await self.load_extension("bot.cogs.chatcleanup")
         self.add_dynamic_items(*DYNAMIC_ITEMS)
