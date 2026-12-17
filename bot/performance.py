@@ -246,8 +246,9 @@ class Cooldowns:
 class Baseline:
     """What a pull is held against: their own, always."""
     played: Sequence[Played]
-    said: str = "your earlier tries"
-    pace: str = "your usual pace"
+    said: str = "earlier tries"
+    pace: str = "pace on earlier tries"
+    than: str = "your earlier tries"
     same_boss: bool = True
 
 
@@ -266,11 +267,11 @@ def baseline(now: Played, tonight: Sequence[Played], nights: Sequence[tuple[dt.d
     for day, played in nights:
         same = [x for x in played if x[0].boss == pull.boss and _same_job(n, x[1])]
         if same:
-            return Baseline(same, f"last time, {_day(day, today)}", f"the pace you had {_day(day, today)}")
+            return Baseline(same, "last time", "last time's pace", f"last time, {_day(day, today)}")
     for day, played in nights:
         fit = [x for x in played if _same_job(n, x[1]) and not x[1].running]
         if len(fit) >= 2:
-            return Baseline(fit, f"your usual {_day(day, today)}", f"the pace you had {_day(day, today)}", same_boss=False)
+            return Baseline(fit, "usual", "usual pace", "usual", same_boss=False)
     return None
 
 
@@ -388,23 +389,23 @@ def _against(now: Played, base: Baseline, cd: Cooldowns, good: list, bad: list) 
             weigh(v - u, f"{spell} up {v:.0f}% of the time ({base.said}: {u:.0f}%)")
     u = _usual(t.cover for t in then)
     if spec and n.cover is not None and u is not None and min(u, n.cover) >= 25:  # else one wasn't their turn to tank
-        weigh(n.cover - u, f"{spec.cover} was up for {n.cover:.0f}% of the hits you took ({base.said}: {u:.0f}%)")
+        weigh(n.cover - u, f"{spec.cover} up for {n.cover:.0f}% of hits ({base.said}: {u:.0f}%)")
     for group in spec.core if spec else ():
         uses, room = _pace(n, group, cd)
         u = _usual(_share(t, group, cd) for t in then)
         if u is not None and (base.same_boss or u >= 15) and abs(uses - (usual := round(u / 100 * room))) >= 2:  # one press is chance
-            weigh(_share(n, group, cd) - u, f"{' or '.join(group)} {uses} times; at {base.pace} it would have been about {usual}")
+            weigh(_share(n, group, cd) - u, f"{' or '.join(group)} {uses} times ({base.pace}: about {usual})")
     if n.role == HEALER:
         u = _usual(t.over for t in then)
         if n.over is not None and u is not None and abs(n.over - u) >= CLEAR - 2:
             if n.over < u:
                 good.append((5, f"Less overhealing: {n.over:.0f}% ({base.said}: {u:.0f}%)"))
             else:
-                bad.append((4, f"More overhealing than usual: {n.over:.0f}% ({base.said}: {u:.0f}%)"))
+                bad.append((4, f"More overhealing: {n.over:.0f}% ({base.said}: {u:.0f}%)"))
     elif base.same_boss:
         more = _usual(_ratio(now, x) for x in base.played)
         if more is not None and 100 * abs(more - 1) >= CLEAR:
-            line = (f"{100 * abs(more - 1):.0f}% {'more' if more > 1 else 'less'} damage than {base.said}, over the same "
+            line = (f"{100 * abs(more - 1):.0f}% {'more' if more > 1 else 'less'} damage than {base.than}, over the same "
                     "part of the fight")
             if more > 1:
                 good.append((1 if n.role == TANK else 7, line))
@@ -485,15 +486,15 @@ def _held(value: int, what: str, before: Sequence[tuple[int, dt.date]], today: d
     """This kill's value beside the best of those before it. `what`: how it's said, with {} for the number."""
     said = what.format(value)
     if not before:
-        return Record(f"First one on record: {said}")
+        return Record(said)
     best, day = (min if less else max)(before, key=lambda x: x[0])
     when = "earlier that night" if day == today else _day(day, today)
     sign = "%" if "{}%" in what else ""
     if value == best:
-        return Record(f"{said}, level with your best, {when}")
+        return Record(f"{said} (level with your best)")
     if (value < best) == less:
-        return Record(f"New personal best: {said} (before: {best}{sign}, {when})", True)
-    return Record(f"{said} (your best: {best}{sign}, {when})")
+        return Record(f"Personal best: {said} (before: {best}{sign}, {when})", True)
+    return Record(f"{said} (best: {best}{sign})")
 
 
 def records(now: Played, kills: Sequence[Kill], today: dt.date) -> list[Record]:
@@ -510,17 +511,17 @@ def records(now: Played, kills: Sequence[Kill], today: dt.date) -> list[Record]:
                 out.append(_held(round(n.over), "{}% overhealing", [(round(x[1].over), day) for day, x in then
                                  if x[1].over is not None and _healed_enough(x, among)], today, less=True))
             else:
-                out.append(Record(f"{round(n.over)}% overhealing. You healed less than usual, so it isn't held against your best"))
+                out.append(Record(f"{round(n.over)}% overhealing (you healed less than usual, so not compared)"))
         return out
     out = []
     cover = SPECS[n.spec].cover if n.spec in SPECS else ""
     if cover and n.cover is not None and (blocked := [(round(x[1].cover), day) for day, x in then if x[1].cover is not None]):
-        out.append(_held(round(n.cover), cover + " up for {}% of the hits you took", blocked, today))
+        out.append(_held(round(n.cover), cover + " up for {}% of hits", blocked, today))
     if _comparable(now):
         out.append(_held(_dps(now), "{} DPS", [(_dps(x), day) for day, x in then], today))
     else:
-        why = "running from the boss" if n.running else "on dispels"
-        out.append(Record(f"{_dps(now)} DPS. You were {why} for much of it, so it isn't held against your best"))
+        why = "running from the boss" if n.running else "busy dispelling"
+        out.append(Record(f"{_dps(now)} DPS (you were {why}, so not compared)"))
     return out
 
 
@@ -530,7 +531,7 @@ class Best:
     boss: str
     spec: str
     kills: int
-    said: list[str]
+    said: list[tuple[str, str]]  # what, and the kill it was on
 
 
 def bests(kills: Sequence[Kill]) -> list[Best]:
@@ -554,7 +555,7 @@ def bests(kills: Sequence[Kill]) -> list[Best]:
             if cover := SPECS[spec].cover if spec in SPECS else "":
                 best(lambda x: None if x[1].cover is None else round(x[1].cover), cover + " up for {}% of hits")
             best(_dps, "{} DPS")
-        said = [f"{', '.join(what)} · {kill}" for kill, what in of.items()]
+        said = [(", ".join(what), kill) for kill, what in of.items()]
         if said:
             out.append(Best(boss, spec, sum(x[0].boss == boss and x[1].spec == spec for _, x in kills), said))
     return out
@@ -604,7 +605,7 @@ def summary(now: Played, base: Baseline | None, cd: Cooldowns, tries: Sequence[P
     """What to say about one pull. `held`: its records()."""
     pull, n = now
     good, bad = lines(now, base, cd, tries)
-    for what, line in ((" DPS", " more damage than "), (" of the hits you took", " of the hits you took"), ("% overhealing", "Less overhealing")):
+    for what, line in ((" DPS", " more damage than "), ("% of hits", "% of hits"), ("% overhealing", "Less overhealing")):
         if any(r.best and what in r.text for r in held):
             good = [x for x in good if line not in x[1]]  # said already, and better
     out = _about(pull, raid_tries)

@@ -80,10 +80,15 @@ class JoinButton(discord.ui.DynamicItem[discord.ui.Button], template=r"nlc:myrai
         await interaction.response.send_modal(JoinForm())
 
 
-WHAT = ("A short private message about your own raiding: what went well and what to try next time, after each boss pull "
-        "and at the end of the night. You're only ever compared with your own earlier pulls, and it goes to you alone.\n"
+WHAT = ("A private message about your own raiding: what went well, what to try next time, and your personal best on each boss. "
+        "You're only ever compared with yourself, and nobody else is sent yours.\n\n"
+        "**When:** after each boss pull while the raid is logged live, and one for the whole night at the end. Only want the one "
+        "for the night? `/myraid when`\n"
+        "**Opting out:** `/myraid stop`, any time. What was kept about your play is deleted.\n\n"
+        "🧪 **This is an experiment.** It reads the raid's Warcraft Logs and will get things wrong, so please tell us what's "
+        "useful, what's off and what you'd like to see.\n"
         "-# It works on trust: whoever first gives a character's name gets its summaries, and those of its earlier raids. If "
-        "someone else has yours, an officer can undo that (`/myraid unlink`), and see who gets which (`/myraid list`).")
+        "someone else has yours, tell an officer: they can see who gets which (`/myraid list`) and undo it (`/myraid unlink`).")
 
 
 class MyRaidCog(commands.Cog):

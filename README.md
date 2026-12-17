@@ -260,12 +260,12 @@ For raiders who want it: a short private message about their own play, after eac
 
 > **Ancient of Decay**
 > Try 15 · 3:48
-> ▰▰▰▱▱▱▱▱▱▱ boss at 30%
+> ▰▰▰▱▱▱▱▱▱▱ boss at 30% · **the raid's best try so far**
 >
-> **🟢 Went well**
-> - **Holy Shield** was up for 100% of the hits you took (your earlier tries: 83%).
+> **Went well**
+> - **Holy Shield** up for 100% of hits (earlier tries: 83%).
 >
-> **🎯 For next time**
+> **💡 For next time**
 > - You died at 2:43 to **Rotting Breath** and melee hits. **Templar's Bulwark** was ready: press it when you get low.
 
 Each is a card, green for a kill and amber for a wipe; the night's is one card with every boss on it.

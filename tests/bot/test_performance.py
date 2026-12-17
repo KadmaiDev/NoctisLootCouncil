@@ -87,7 +87,7 @@ def test_compared_with_their_own_earlier_tries():
     text = said(played(m, ROGUE), before)
     assert text.startswith("**Ancient of Decay** · try 4, boss at 20% · 2:00 · the raid's best try so far")
     assert "50% more damage than your earlier tries, over the same part of the fight." in text
-    assert "Slice and Dice up 50% of the time (your earlier tries: 100%)." in text
+    assert "Slice and Dice up 50% of the time (earlier tries: 100%)." in text
 
 
 def test_a_first_try_is_held_against_the_last_raid():
@@ -97,9 +97,9 @@ def test_a_first_try_is_held_against_the_last_raid():
     m.events["buffs"] = []
     m.aura("buffs", ROGUE, ROGUE, SND, 0, 24)
     assert "killed first try" in said(played(m, ROGUE), (), monday)
-    assert "Slice and Dice up 20% of the time (your usual on 7 December: 100%)." in said(played(m, ROGUE), (), monday)
+    assert "Slice and Dice up 20% of the time (usual: 100%)." in said(played(m, ROGUE), (), monday)
     same = [(dt.date(2026, 12, 9), pulls(1, ROGUE))]
-    assert "(last time, on Wednesday: 100%)" in said(played(m, ROGUE), (), same)  # the same boss beats a newer night
+    assert "(last time: 100%)" in said(played(m, ROGUE), (), same)  # the same boss beats a newer night
 
 
 def test_a_defensive_is_ready_only_if_that_is_certain():
@@ -383,17 +383,17 @@ def held(now, *kills) -> list[tuple[str, bool]]:
 
 
 def test_a_kill_is_held_against_their_best_one():
-    assert held(a_kill(612)) == [("First one on record: 612 DPS", False)]
-    assert held(a_kill(612), a_kill(574), a_kill(540)) == [("New personal best: 612 DPS (before: 574, on Monday)", True)]
-    assert held(a_kill(560), a_kill(574), a_kill(540)) == [("560 DPS (your best: 574, on Monday)", False)]
-    assert held(a_kill(574), a_kill(574)) == [("574 DPS, level with your best, on Monday", False)]
+    assert held(a_kill(612)) == [("612 DPS", False)]
+    assert held(a_kill(612), a_kill(574), a_kill(540)) == [("Personal best: 612 DPS (before: 574, on Monday)", True)]
+    assert held(a_kill(560), a_kill(574), a_kill(540)) == [("560 DPS (best: 574)", False)]
+    assert held(a_kill(574), a_kill(574)) == [("574 DPS (level with your best)", False)]
     assert performance.records(a_kill(612), [(THURSDAY, a_kill(500))], THURSDAY)[0].text.endswith("(before: 500, earlier that night)")
 
 
 def test_only_kills_that_compare_count_for_a_best():
-    assert held(a_kill(400), a_kill(900, spec="Fury Warrior"), a_kill(900, dispels=50)) == [("First one on record: 400 DPS", False)]
+    assert held(a_kill(400), a_kill(900, spec="Fury Warrior"), a_kill(900, dispels=50)) == [("400 DPS", False)]
     assert held(a_kill(400, dispels=50), a_kill(300)) == [
-        ("400 DPS. You were on dispels for much of it, so it isn't held against your best", False)]
+        ("400 DPS (you were busy dispelling, so not compared)", False)]
     pull, n = a_kill(400)
     assert performance.records((dataclasses.replace(pull, kill=False), n), [], THURSDAY) == []
     n.life = [[0, 20_000]]  # dead after 20 seconds
@@ -404,20 +404,20 @@ def test_a_tanks_bests_are_the_block_and_the_damage():
     def tank(dps, cover):
         return a_kill(dps, spec="Protection Paladin", cover=cover)
     assert held(tank(200, 91.2), tank(260, 84.0)) == [
-        ("New personal best: Holy Shield up for 91% of the hits you took (before: 84%, on Monday)", True),
-        ("200 DPS (your best: 260, on Monday)", False)]
-    assert held(tank(200, None)) == [("First one on record: 200 DPS", False)]  # someone else had the boss
-    assert held(tank(200, 91.0)) == [("First one on record: 200 DPS", False)]  # the block is among what went well
+        ("Personal best: Holy Shield up for 91% of hits (before: 84%, on Monday)", True),
+        ("200 DPS (best: 260)", False)]
+    assert held(tank(200, None)) == [("200 DPS", False)]  # someone else had the boss
+    assert held(tank(200, 91.0)) == [("200 DPS", False)]  # the block is among what went well
 
 
 def test_a_healers_best_is_the_least_overhealing_unless_they_healed_less():
     def healer(over, hps):
         return a_kill(0, spec="Holy Priest", over=over, healed=None if hps is None else hps * 200)
     assert held(healer(15.0, 700), healer(18.2, 720)) == [
-        ("700 healing per second", False), ("New personal best: 15% overhealing (before: 18%, on Monday)", True)]
+        ("700 healing per second", False), ("Personal best: 15% overhealing (before: 18%, on Monday)", True)]
     assert held(healer(5.0, 300), healer(18.0, 700), healer(19.0, 720))[1] == (
-        "5% overhealing. You healed less than usual, so it isn't held against your best", False)
-    assert held(healer(16.0, 700), healer(4.0, 100), healer(18.0, 720))[1][0].startswith("New personal best: 16%")
+        "5% overhealing (you healed less than usual, so not compared)", False)
+    assert held(healer(16.0, 700), healer(4.0, 100), healer(18.0, 720))[1][0].startswith("Personal best: 16%")
     assert held(healer(16.0, 700), healer(18.0, None))[1][1]  # from before healing was kept
 
 
@@ -431,15 +431,15 @@ def test_a_new_best_isnt_said_twice():
 
 def test_both_of_a_tanks_bests_may_be_one_kill():
     kills = [(MONDAY, a_kill(200, spec="Protection Paladin", cover=80.0)), (THURSDAY, a_kill(210, spec="Protection Paladin", cover=90.0))]
-    assert performance.bests(kills)[0].said == ["Holy Shield up for 90% of hits, 210 DPS · 17 Dec, 3:20 kill"]
+    assert performance.bests(kills)[0].said == [("Holy Shield up for 90% of hits, 210 DPS", "17 Dec, 3:20 kill")]
     kills[0][1][1].cover = 95.0
-    assert performance.bests(kills)[0].said == ["Holy Shield up for 95% of hits · 14 Dec, 3:20 kill", "210 DPS · 17 Dec, 3:20 kill"]
+    assert performance.bests(kills)[0].said == [("Holy Shield up for 95% of hits", "14 Dec, 3:20 kill"), ("210 DPS", "17 Dec, 3:20 kill")]
 
 
 def test_all_of_someones_bests():
     kills = [(MONDAY, a_kill(400, n=1)), (THURSDAY, a_kill(600, seconds=190, n=2)), (THURSDAY, a_kill(300, boss="Chillhowl", n=3)),
              (THURSDAY, a_kill(0, spec="Holy Priest", over=12.0, healed=100_000, n=4))]
     assert [(b.boss, b.spec, b.kills, b.said) for b in performance.bests(kills)] == [
-        ("Amethrax", "Combat Rogue", 2, ["600 DPS · 17 Dec, 3:10 kill"]),
-        ("Chillhowl", "Combat Rogue", 1, ["300 DPS · 17 Dec, 3:20 kill"]),
-        ("Amethrax", "Holy Priest", 1, ["12% overhealing · 17 Dec, 3:20 kill"])]
+        ("Amethrax", "Combat Rogue", 2, [("600 DPS", "17 Dec, 3:10 kill")]),
+        ("Chillhowl", "Combat Rogue", 1, [("300 DPS", "17 Dec, 3:20 kill")]),
+        ("Amethrax", "Holy Priest", 1, [("12% overhealing", "17 Dec, 3:20 kill")])]

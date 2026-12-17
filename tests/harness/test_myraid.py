@@ -123,12 +123,12 @@ async def test_joining_once_covers_every_raid(guild, channels, open_to_all):
     wcl.pull(60, left=50)
     await linked(guild, open_to_all, channels[1], stranger)  # anyone's link, in a channel it only reads
     await look(open_to_all)
-    assert told(guild, rogue)[1].startswith("-# HYJAL SUMMIT\n### Ancient of Decay\nTry 1 · 2:00\n▰▰▰▰▰▱▱▱▱▱ boss at 50%\n")
+    assert told(guild, rogue)[1].startswith("-# HYJAL SUMMIT\n### Ancient of Decay\n-# Try 1 · 2:00\n▰▰▰▰▰▱▱▱▱▱ boss at 50%\n")
     await look(open_to_all)  # nothing new: no request for the pull, no message
     assert wcl.fetched == [(CODE, 1)] and len(told(guild, rogue)) == 2
     wcl.pull(0, kill=True)
     await look(open_to_all)
-    assert "### ✅ Ancient of Decay\nKilled on try 2 · 2:00" in told(guild, rogue)[2] and wcl.fetched == [(CODE, 1), (CODE, 2)]
+    assert "### Ancient of Decay\n-# Killed on try 2 · 2:00" in told(guild, rogue)[2] and wcl.fetched == [(CODE, 1), (CODE, 2)]
     wcl.ended_at = time.time() - 3700  # the raid is over
     await look(open_to_all)
     assert "Your raid on " in told(guild, rogue)[3] and "Corvin Dusk · Compared only with your own pulls" in told(guild, rogue)[3]
@@ -137,9 +137,9 @@ async def test_joining_once_covers_every_raid(guild, channels, open_to_all):
     await linked(guild, open_to_all, channels[1], stranger)  # the same report again
     await look(open_to_all)
     assert len(told(guild, rogue)) == 4 and len(wcl.fetched) == 2
-    assert "📊 First one on record: " in told(guild, rogue)[2] and "📊 First one on record: " in told(guild, rogue)[3]
+    assert " DPS**" in told(guild, rogue)[2] and " DPS**" in told(guild, rogue)[3]
     it = await guild.slash(rogue, "myraid bests")
-    assert it.ephemeral and "### Personal bests\n-# Corvin Dusk" in it.text and "**Ancient of Decay** · 1 kill\n🏆 " in it.text
+    assert it.ephemeral and "## 🏆 Personal bests\n-# Corvin Dusk" in it.text and "### Ancient of Decay\n**" in it.text
     it = await guild.slash(rogue, "myraid last")
     assert "Killed on try 2" in it.text and it.ephemeral
 
@@ -240,7 +240,8 @@ async def test_the_join_button(guild, open_to_all):
     raider = guild.raiders[0]
     assert "That's for officers." in (await guild.slash(raider, "myraid panel")).text
     panel = (await guild.slash(guild.officers[0], "myraid panel")).messages[0]
-    assert not panel.ephemeral and "it goes to you alone" in panel.text and "`/myraid unlink`" in panel.text
+    assert not panel.ephemeral and all(
+        what in panel.text for what in ("nobody else is sent yours", "an experiment", "`/myraid stop`", "`/myraid unlink`"))
     opened = await guild.fake.click(raider, panel, "Send me mine")
     assert "Done" in (await guild.fake.submit(raider, opened, "Corvin Dusk")).text
 
