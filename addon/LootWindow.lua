@@ -7,7 +7,7 @@ local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
 
-local ipairs, pairs, time, floor, concat, type, date, tostring = ipairs, pairs, time, math.floor, table.concat, type, date, tostring
+local ipairs, pairs, time, floor, max, concat, type, date, tostring = ipairs, pairs, time, math.floor, math.max, table.concat, type, date, tostring
 
 local WIDTH, HEIGHT = 1060, 524
 local DROP_ROWS, ROLL_ROWS = 8, 10
@@ -19,6 +19,8 @@ local ROW_H = 22                           -- a line of the roll's table
 
 local frame
 local dropRows, rollRows = {}, {}
+local pickRows = {}                        -- the picker's names
+local picking                              -- nil, or { drop = drop|nil }: who disenchants is being picked
 local tab = "drops"
 local tick = 0
 
@@ -110,7 +112,56 @@ local function DecisionsLine()
     return L["No decisions from Discord yet · %d council, %d roll"]:format(council, roll)
 end
 
+local PICK_COLS, PICK_H = 3, 25
+local PICK_W = floor((LEFT_W - 4 * (PICK_COLS - 1)) / PICK_COLS)
+
+local function Pick(name)
+    local drop = picking and picking.drop
+    picking = nil
+    ns.db.disenchanter = name
+    if name and drop then ns.Disenchant(drop.id, drop.link) end
+    Refresh()
+end
+
+-- Who disenchants what nobody wants: the group's names in place of the drops. Opened by the
+-- button over the drops, or by Disenchant when nobody is set or they aren't in the group (the
+-- item then goes to whoever is picked).
+local function RefreshPicker()
+    local name = ns.db.disenchanter
+    local now = name and ns.GroupMember(name)
+    frame.disenchanter:SetText(name and L["Disenchanter: %s"]:format(now and now.name or name) or L["Set a disenchanter"])
+    frame.disenchanter:SetShown(not picking)
+    frame.picker:SetShown(picking ~= nil)
+    frame.dropsHead:SetText(not picking and L["TONIGHT'S DROPS"] or L["WHO DISENCHANTS WHAT NOBODY WANTS?"])
+    if not picking then return end
+    frame.pickFor:SetText(picking.drop and L["%s goes to whoever you pick, and so does the next item nobody wants."]:format(ns.ItemText(picking.drop.link))
+        or L["Everyone in your group. Items go to them with the Disenchant button on a drop."])
+    local list = ns.GroupMembers()
+    for i = 1, max(#list, #pickRows) do
+        local b, m = pickRows[i], list[i]
+        if not b then
+            b = ns.Button(frame.picker, "", PICK_W, function(self) Pick(self.who) end)
+            b:SetHeight(PICK_H - 3)
+            b:SetPoint("TOPLEFT", frame.picker, "TOPLEFT", ((i - 1) % PICK_COLS) * (PICK_W + 4), -26 - floor((i - 1) / PICK_COLS) * PICK_H)
+            pickRows[i] = b
+        end
+        b:SetShown(m ~= nil)
+        if m then
+            b.who = m.name
+            b:SetText(ns.ClassName(m.unit, m.name, m.class))
+            b:SetStyle(now and now.key == m.key and "primary" or nil)
+        end
+    end
+    frame.pickNobody:SetShown(name ~= nil)
+end
+
 local function RefreshDrops()
+    RefreshPicker()
+    if picking then
+        for _, row in ipairs(dropRows) do row:Hide() end
+        frame.empty:Hide()
+        return
+    end
     local list, handed = ns.tonight, Handed()
     local first = #list > DROP_ROWS and #list - DROP_ROWS + 1 or 1 -- the newest drops
     for i = 1, DROP_ROWS do
@@ -278,7 +329,27 @@ local function CreateWindow()
     f.dropsPane = pane
     local head = ns.Label(pane, "GameFontDisableSmall", ns.C.faint)
     head:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD + 2, -13)
-    head:SetText(L["TONIGHT'S DROPS"])
+    f.dropsHead = head
+    f.disenchanter = ns.Button(pane, "", 230, function()
+        picking = {}
+        Refresh()
+    end, "ghost")
+    f.disenchanter:SetHeight(20)
+    f.disenchanter:SetPoint("TOPRIGHT", pane, "TOPLEFT", PAD + LEFT_W, -7)
+    f.picker = CreateFrame("Frame", nil, pane)
+    f.picker:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD, -32)
+    f.picker:SetSize(LEFT_W, HEIGHT - ns.HEADER - 32 - 40)
+    f.pickFor = ns.Label(f.picker, "GameFontHighlightSmall", ns.C.dim)
+    f.pickFor:SetPoint("TOPLEFT", f.picker, "TOPLEFT", 2, -4)
+    f.pickFor:SetWidth(LEFT_W - 4)
+    f.pickFor:SetWordWrap(false)
+    local cancel = ns.Button(f.picker, L["Cancel"], 80, function()
+        picking = nil
+        Refresh()
+    end, "ghost")
+    cancel:SetPoint("BOTTOMRIGHT", f.picker, "BOTTOMRIGHT", 0, 0)
+    f.pickNobody = ns.Button(f.picker, L["No disenchanter"], 120, function() Pick(nil) end, "ghost")
+    f.pickNobody:SetPoint("RIGHT", cancel, "LEFT", -6, 0)
     f.empty = ns.Label(pane, nil, ns.C.dim)
     f.empty:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD + 2, -38)
     f.empty:SetText(L["No drops looted yet tonight."])
@@ -289,7 +360,11 @@ local function CreateWindow()
         row.icon = ns.ItemIcon(row, 32)
         row.icon:SetPoint("LEFT", row, "LEFT", 8, 0)
         row.de = ns.Button(row, L["Disenchant"], 76, function()
-            if row.drop then ns.Disenchant(row.drop.id, row.drop.link) end
+            local drop, who = row.drop, ns.db.disenchanter
+            if not drop then return end
+            if who and ns.GroupMember(who) then return ns.Disenchant(drop.id, drop.link) end
+            picking = { drop = drop }
+            Refresh()
         end, "ghost")
         row.de:SetHeight(22)
         row.de:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -6)
@@ -396,7 +471,10 @@ local function CreateWindow()
         Refresh()
         Countdown()
     end)
-    f:HookScript("OnHide", function() tick = tick + 1 end)
+    f:HookScript("OnHide", function()
+        tick = tick + 1
+        picking = nil
+    end)
 end
 
 function ns.ShowLootWindow(which)

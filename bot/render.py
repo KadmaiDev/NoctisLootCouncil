@@ -82,9 +82,14 @@ class Card:
     spoiler: bool = False
     # An item's stats (Wowhead's tooltip, a line each), shown under the heading as a quote.
     stats: str = ""
+    # Parts of the body with a divider before each (the raid progress: one a raid).
+    sections: tuple[str, ...] = ()
 
     def digest(self) -> str:
-        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
+        data = asdict(self)
+        if not self.sections:
+            del data["sections"]  # as the posts from before there were any
+        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
     def head_parts(self) -> tuple[str, str, str]:
         """The kicker, the heading and the subtitle, as markdown."""
@@ -109,7 +114,7 @@ class Card:
 
     def text(self) -> str:
         """Everything the post says, as Discord markdown (views.py splits it into its parts)."""
-        return "\n".join(p for p in (self.head(), self.stats_text(), self.body, small(self.footer)) if p)
+        return "\n".join(p for p in (self.head(), self.stats_text(), self.body, *self.sections, small(self.footer)) if p)
 
 
 def small(text: str) -> str:

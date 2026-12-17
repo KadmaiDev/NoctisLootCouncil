@@ -476,6 +476,7 @@ ns.Command("disenchanter", function(text)
     else
         ns.Say(L["No disenchanter set."])
     end
+    if ns.DropsChanged then ns.DropsChanged() end
 end, L["[First Last|none]: who disenchants items nobody wants (logged, never a win)"])
 
 ns.Command("trials", function(text)

@@ -117,12 +117,12 @@ end)
 
 test("Disenchant gives an item nobody wants to the disenchanter: announced, logged, never a win", function()
     local ns = lootBoss()
-    dropRow(GLOVES).de:Click()
+    clearPrinted()
+    ns.Disenchant(16805, GLOVES)
     assert(printed():find("No disenchanter set: /nlc disenchanter First Last.", 1, true), printed())
-    eq(#ns.db.log, 0)
     wow.type("/nlc disenchanter Someone Else")
     clearPrinted()
-    dropRow(GLOVES).de:Click()
+    ns.Disenchant(16805, GLOVES)
     assert(printed():find("Someone Else isn't in the group", 1, true), printed())
     eq(#ns.db.log, 0)
     wow.type("/nlc disenchanter bran") -- a first name is enough when only one raider has it
@@ -146,6 +146,51 @@ test("Disenchant gives an item nobody wants to the disenchanter: announced, logg
     wow.type("/nlc undo")
     eq(#ns.db.log, 0)
     assert(dropRow(GLOVES).de:IsShown(), "undone: it can be handed out again")
+end)
+
+-- The picker's button for a raider.
+local function pick(name)
+    for _, f in ipairs(wow.frames) do
+        if f.who == name and f:IsShown() then return f end
+    end
+end
+
+test("the disenchanter is picked from the group in the window", function()
+    local ns = lootBoss()
+    eq(window().disenchanter:GetText(), "Set a disenchanter")
+    window().disenchanter:Click()
+    assert(not dropRow(GLOVES), "the names are in place of the drops")
+    assert(pick("Vespera Ashward") and pick("Odo Fenwick") and pick("Bran Holloway") and pick("Kadmai Moonwhisper"))
+    assert(not window().pickNobody:IsShown(), "nobody to take off")
+    pick("Bran Holloway"):Click()
+    eq(ns.db.disenchanter, "Bran Holloway")
+    eq(window().disenchanter:GetText(), "Disenchanter: Bran Holloway")
+    eq(#ns.db.log, 0)
+    assert(not window().picker:IsShown())
+    dropRow(GLOVES).de:Click()
+    eq(ns.db.log[1].who, "Bran Holloway")
+    window().disenchanter:Click()
+    eq(pick("Bran Holloway").style, "primary")
+    window().pickNobody:Click()
+    eq(ns.db.disenchanter, nil)
+    eq(window().disenchanter:GetText(), "Set a disenchanter")
+end)
+
+test("Disenchant with nobody set, or someone who isn't here, asks who and gives it to them", function()
+    local ns = lootBoss()
+    dropRow(GLOVES).de:Click()
+    assert(window().picker:IsShown())
+    assert(window().pickFor:GetText():find("Felheart Gloves", 1, true))
+    window():Hide() -- closed without picking: forgotten
+    wow.type("/nlc show")
+    assert(dropRow(GLOVES) and not window().picker:IsShown())
+    wow.type("/nlc disenchanter Someone Else")
+    eq(window().disenchanter:GetText(), "Disenchanter: Someone Else")
+    dropRow(GLOVES).de:Click()
+    pick("Odo Fenwick"):Click()
+    eq(ns.db.disenchanter, "Odo Fenwick")
+    eq(ns.db.log[1].who, "Odo Fenwick")
+    eq(dropRow(GLOVES).state:GetText(), "Lucifron · Done · Odo Fenwick, disenchanted")
 end)
 
 test("no Disenchant while the item is being rolled; the disenchanter is kept between sessions", function()

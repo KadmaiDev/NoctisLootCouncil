@@ -73,6 +73,7 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --         nms, nos = how many wanted it main spec / off spec|nil }
 --   undone = { { id = itemID, who, at } }, -- awards taken back with /nlc undo, so the bot removes them too
 --   drops = { { id = itemID, at = time(), src|nil, inst|nil, n = copies } }, -- each sighting that added to an item's count, for the bot to merge officers' uploads
+--   got = { { id = itemID, who = "First Last", class|nil, at = time(), inst = instanceID } }, -- who loot chat said received a raid drop, oldest first
 --   night = time()|nil,                 -- /nlc newnight: wins before this don't count as tonight's
 --   trialRanks = { "rank name", ... }|nil, -- guild ranks that are trials (nil = any rank with "trial" in its name)
 --   me = "First Last",                  -- who last logged in with this file (for the companion app's uploads)
@@ -97,7 +98,7 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     instances = "table", minQuality = "number", dungeons = "boolean", log = "table", night = "number",
     trialRanks = "table", drops = "table", me = "string", decisionsAt = "number", scale = "number",
     council = "table", popupOff = "boolean", autoOpenOff = "boolean", undone = "table", disenchanter = "string",
-    milestones = "table", logging = "boolean", loggingOurs = "boolean" }
+    milestones = "table", logging = "boolean", loggingOurs = "boolean", got = "table" }
 ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "number", seen = "number",
     from = "table", inst = "number", handling = "string", note = "string",
     slot = "string", sub = "string" }
@@ -106,6 +107,7 @@ local LOG_FIELDS = { id = "number", link = "string", who = "string", class = "st
     how = "string", roll = "number", note = "string", inst = "string", boss = "string", nms = "number", nos = "number",
     tags = "string" }
 local DROP_FIELDS = { id = "number", at = "number", src = "string", inst = "number", n = "number" }
+local GOT_FIELDS = { id = "number", who = "string", class = "string", at = "number", inst = "number" }
 local UNDONE_FIELDS = { id = "number", who = "string", at = "number" }
 local MS_FIELDS = { on = "boolean", tell = "boolean", sound = "boolean", levels = "table", guilds = "table" }
 local MS_GUILD_FIELDS = { name = "string", realm = "string", scanned = "number", members = "table", levels = "table" }
@@ -202,6 +204,11 @@ function ns.Repair(db)
         KeepTyped(u, UNDONE_FIELDS)
         return u.id ~= nil and u.who ~= nil and u.at ~= nil
     end)
+    db.got = Compact(db.got or {}, function(g)
+        if type(g) ~= "table" then return false end
+        KeepTyped(g, GOT_FIELDS)
+        return g.id ~= nil and g.who ~= nil and g.at ~= nil
+    end)
     if db.trialRanks then
         db.trialRanks = Compact(db.trialRanks, function(r) return type(r) == "string" end)
     end
@@ -283,6 +290,22 @@ function ns.GroupMember(name)
         end
     end
     if firsts == 1 then return byFirst end
+end
+
+-- Everyone in the group, by name: { name = "First Last", key, unit } (the preview's sample
+-- raiders have their class instead of a unit).
+function ns.GroupMembers()
+    local out = {}
+    if ns.previewing then
+        out = ns.PreviewMembers()
+    else
+        for _, unit in ipairs(Units()) do
+            local name = ns.PlayerName(unit)
+            if name then out[#out + 1] = { name = name, key = ns.NameKey(name), unit = unit } end
+        end
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    return out
 end
 
 -- Posts a line in raid (or party) chat. Solo, or when the game won't let addons send chat,

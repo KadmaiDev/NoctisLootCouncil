@@ -102,7 +102,9 @@ Copy `.env.example` to `.env` and fill it in. Turn on Developer Mode in Discord 
 | `CHANNEL_IN_GAME_CHAT` | optional: the channel the game's guild chat link posts in. The bot deletes that link's "Sent a message to guild chat but has not yet linked their Discord account." lines there, as they arrive and when it starts; nothing else in the channel is touched, and no text is kept. Needs **Message Content Intent** on (Bot tab; turn it on first, or the bot can't connect) and **Manage Messages** in that channel |
 | `CHANNEL_RAID_LOGS` | optional: the channel where officers post raid logs and the bot answers with a raid check (below). Only officers' messages are looked at. Needs **Message Content Intent** on (turn it on first, or the bot can't connect), and View, Send, Attach Files and Read History in that channel |
 | `RAID_SUMMARIES` | optional: [personal raid summaries](#personal-raid-summaries). `owner` to try them yourself first (only the bot's owner can join), `on` for everyone, empty for off. Needs `WCL_CLIENT_ID` and `WCL_CLIENT_SECRET` |
-| `CHANNEL_RAID_LINKS` | optional, for the summaries: another channel where people link Warcraft Logs reports. The bot only reads it (View and Read History are enough; **Message Content Intent** on) |
+| `CHANNEL_RAID_LINKS` | optional, for the summaries and the raid progress: another channel where people link Warcraft Logs reports. The bot only reads it (View and Read History are enough; **Message Content Intent** on) |
+| `CHANNEL_RAID_PROGRESS` | optional: the channel for the [raid progress](#raid-progress) post. Reads the reports linked in `CHANNEL_RAID_LOGS` and `CHANNEL_RAID_LINKS`; needs `WCL_CLIENT_ID` and `WCL_CLIENT_SECRET`, and View, Send, Embed Links and Read History in that channel |
+| `CHANNEL_LOOT_HISTORY` | optional: the channel for the [loot history](#loot-history) (same permissions, and Use External Emojis isn't needed) |
 | `OWNER_ID` | optional: the Discord user ID of whoever is told when a log has a boss or spec the summaries don't know (default: the Discord application's owner) |
 | `API_HOST`, `API_PORT` | where the API listens (default `127.0.0.1:8080`) |
 | `VOTES_TO_DECIDE` | votes an option needs (default 3) |
@@ -235,6 +237,22 @@ Raid buffs (Fortitude, Mark of the Wild, Kings, Intellect, Spirit) are read from
 **During a raid**, run Warcraft Logs' uploader in live mode and post the report's link once, before the first pull if you like. The bot keeps that one post up to date: within a minute or two of each pull reaching Warcraft Logs, the figures take it in, with a line for the last pull on its own ("**Pull 14**, Ancient of Decay, wipe at 12% after 2:10: Thunder Clap 8%, Demo Shout or Roar 50%."). It stops an hour after the last thing in the report, or when the post is deleted. Looking costs about 1 of the API's 1000 points an hour each minute, and bringing the post up to date about 12 (less with the summaries below on: pulls already fetched for them aren't asked for again).
 
 **Check again** under the answer reads a Warcraft Logs report once more, whenever you like. The raid check stores nothing of a log: a file is read in memory and forgotten, and for a report being followed only the link and where the post is are kept, until it's over. Files can be 100 MB at most (and no bigger than Discord lets you post). The file reader follows the modern client's log format and hasn't been tried on a file from WoW: Forever yet.
+
+### Raid progress
+
+With `CHANNEL_RAID_PROGRESS` set, the bot keeps one post there with every WoW: Forever raid and how far the guild is: bosses down, when each first died and after how many tries, and for those still standing the best try so far. While a raid is being logged live, a **Raiding now** line on top shows the boss, the tries tonight and the best one, within a minute or two of each pull reaching Warcraft Logs.
+
+- It reads the Warcraft Logs reports anyone links in `CHANNEL_RAID_LOGS` or `CHANNEL_RAID_LINKS`. A report counts if at least half the people in it are in the guild's roster (from the level milestones' upload), or if it was uploaded to the guild on Warcraft Logs. Two people's logs of one raid count once, and pulls under 20 seconds don't count.
+- `/progress add <link>` (officers) counts an older report, or one it left out; `/progress remove <link>` takes one off for good.
+- Kills nobody logged aren't on it. The raids and bosses are Warcraft Logs' list, asked for once a day, so a new raid appears by itself. A minute's look costs about 1 of the API's 1000 points an hour, shared with the raid check's.
+
+### Loot history
+
+With `CHANNEL_LOOT_HISTORY` set, the bot keeps a post there for each raid night: every drop by boss, and who got it. `CHANNEL_LOOT_LOG` has only what was handed out with the addon; this has everything the officers' games saw.
+
+- Who got it comes from the award, when the addon was used (with how: the council's vote, the roll, disenchanted), otherwise from the game's loot chat, which the addon notes from 0.1.7 on and the companion sends from 0.2.6 on. Under master loot that's whoever the item was handed to: one traded on afterwards still shows the first.
+- `/loot winner` (officers) corrects or fills in one: pick the drop, then the raider, or `Disenchanted`; `none` goes back to what the game saw.
+- Raids marked with `/loot otherguild`, and items taken off as not loot, aren't on it.
 
 ### Personal raid summaries
 
@@ -427,7 +445,7 @@ It **writes**:
 
 It **talks to** the bot address in `companion.ini`, and nowhere else:
 
-- `POST /api/upload`, with what the saved file holds about raid loot: the items (name, link, quality, where and when they dropped, the decision and note), the drops it saw and the awards (who won what, their class, how, the roll, the note and bid tags) and those taken back with `/nlc undo`, and the name of the character that uploaded. The account folder's name stays on your PC.
+- `POST /api/upload`, with what the saved file holds about raid loot: the items (name, link, quality, where and when they dropped, the decision and note), the drops it saw, who the game's loot chat said received each one (name and class), and the awards (who won what, their class, how, the roll, the note and bid tags) and those taken back with `/nlc undo`, and the name of the character that uploaded. The account folder's name stays on your PC.
 - `GET /api/decisions`: the council and roll decisions, and the newest companion version (for the update notice).
 - With milestones on in game only: `GET /api/milestones` (whether the bot is taking level-ups, and for which guild; asked at most every 10 minutes), then, while it is, `POST /api/milestones` with that guild's roster as your addon saw it (each member's name, class, level, rank and when your addon last saw them in the roster, and when it last read the roster, so the bot can tell who has left), the level-ups it noticed (who, from which level to which, when, and when it last saw them at the old level) and the name of the character that uploaded. The rosters of any other guild your characters are in stay on your PC.
 

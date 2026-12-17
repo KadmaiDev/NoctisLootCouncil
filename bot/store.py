@@ -12,12 +12,12 @@ from collections.abc import Iterable
 from typing import Callable
 from zoneinfo import ZoneInfo
 
-from . import forecast, iteminfo, milestones, revealed, roster, rules, warcraftlogs
+from . import forecast, history, iteminfo, milestones, progress, revealed, roster, rules, warcraftlogs
 from .performance import Numbers, Played, Pull
 from .importer import OTHER_RAID
 from .model import AwardInfo, ItemState, LogGroup, Post, RosterPost, UploadResult
 from .rules import COUNCIL, DISENCHANT, HANDLINGS, Vote
-from .upload import Upload, UploadDrop, UploadItem, UploadUndone, name_from_link
+from .upload import Upload, UploadDrop, UploadItem, UploadReceipt, UploadUndone, name_from_link
 
 TOKEN_PREFIX = "nlc_"
 # Loot counts as in a Warcraft Logs report from an hour before it starts (logging switched on late)
@@ -73,6 +73,55 @@ class Store:
     def save_raid_watches(self, watches: list[dict]) -> None:
         with self.conn:
             self._set_meta("raid_watches", json.dumps(watches))
+
+    # ---- raid progress (progress.py) -------------------------------------------
+
+    def progress_follows(self) -> list[dict]:
+        """The reports being read for it, as cogs/progress.py's Follow."""
+        return json.loads(self._meta("progress_follows") or "[]")
+
+    def save_progress_follows(self, follows: list[dict]) -> None:
+        with self.conn:
+            self._set_meta("progress_follows", json.dumps(follows))
+
+    def progress_live(self) -> str:
+        """The report of the raid that's going on now, or ''."""
+        return self._meta("progress_live") or ""
+
+    def set_progress_live(self, code: str) -> None:
+        with self.conn:
+            self._set_meta("progress_live", code)
+
+    def progress_zones(self) -> list[dict]:
+        return json.loads(self._meta("progress_zones") or "[]")
+
+    def save_progress_zones(self, zones: list[dict]) -> None:
+        with self.conn:
+            self._set_meta("progress_zones", json.dumps(zones))
+
+    def save_progress_pulls(self, code: str, host: str, pulls: list[progress.Pull]) -> None:
+        with self.conn:
+            self.conn.executemany(
+                "INSERT OR REPLACE INTO progress_pulls(code, fight, host, boss, start, length, kill, left, night) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [(code, p.fight, host, p.boss, p.start, p.length, int(p.kill), p.left, p.night) for p in pulls])
+
+    def progress_pulls(self, code: str | None = None) -> list[progress.Pull]:
+        return [progress.Pull(r["code"], r["fight"], r["boss"], r["start"], r["length"], bool(r["kill"]), r["left"], r["night"])
+                for r in self.conn.execute("SELECT * FROM progress_pulls WHERE ?1 IS NULL OR code = ?1 ORDER BY start", (code,))]
+
+    def remove_progress_report(self, code: str) -> int:
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO progress_removed(code, at) VALUES(?, ?)", (code, self.now()))
+            return self.conn.execute("DELETE FROM progress_pulls WHERE code = ?", (code,)).rowcount
+
+    def progress_removed(self, code: str) -> bool:
+        return self.conn.execute("SELECT 1 FROM progress_removed WHERE code = ?", (code,)).fetchone() is not None
+
+    def keep_progress_report(self, code: str) -> None:
+        """A report that was taken out counts again."""
+        with self.conn:
+            self.conn.execute("DELETE FROM progress_removed WHERE code = ?", (code,))
 
     # ---- personal raid summaries (summaries.py) -------------------------------
 
@@ -306,7 +355,7 @@ class Store:
         elif self.has_dropped(item_id) and not (material and item_id in self.materials_listed()):
             return False
         with self.conn:
-            for table in ("votes", "suggestions", "item_sources", "drops"):
+            for table in ("votes", "suggestions", "item_sources", "drops", "receipts"):
                 self.conn.execute(f"DELETE FROM {table} WHERE item_id = ?", (item_id,))
             self.conn.execute("DELETE FROM posts WHERE kind IN ('officer', 'items', 'discuss') AND key = ?",
                               (str(item_id),))
@@ -379,6 +428,9 @@ class Store:
                 if self._night(r["at"]) == night:
                     theirs[r["item_id"]] = theirs.get(r["item_id"], 0) + r["n"]
                     self.conn.execute("DELETE FROM drops WHERE id = ?", (r["id"],))
+            for r in self.conn.execute("SELECT id, at FROM receipts WHERE inst = ?", (inst,)).fetchall():
+                if self._night(r["at"]) == night:
+                    self.conn.execute("DELETE FROM receipts WHERE id = ?", (r["id"],))
             for item_id, n in theirs.items():
                 self.conn.execute("UPDATE items SET seen = MAX(seen - ?, 0) WHERE id = ?", (n, item_id))
             name = self._instance_name(inst)
@@ -423,7 +475,8 @@ class Store:
                 theirs[it.id] = 0  # only noted there
             items.append(it)
         awards = [aw for aw in up.awards if (aw.inst, self._night(aw.at)) not in named]
-        return dataclasses.replace(up, items=items, drops=drops, awards=awards), set(theirs)
+        receipts = [g for g in up.receipts if (g.inst, self._night(g.at)) not in others]
+        return dataclasses.replace(up, items=items, drops=drops, awards=awards, receipts=receipts), set(theirs)
 
     def import_items(self, found: list[tuple[int, str, str | None, int | None]], origin: str,
                      by: str | None = None) -> tuple[int, int]:
@@ -715,7 +768,8 @@ class Store:
                         if i not in awarded and not self.item_exists(i)
                         and (i in low or self.is_material(i) or self.is_not_loot(i))}
             up = dataclasses.replace(up, items=[it for it in up.items if it.id not in left_out],
-                                     drops=[d for d in up.drops if d.id not in left_out])
+                                     drops=[d for d in up.drops if d.id not in left_out],
+                                     receipts=[g for g in up.receipts if g.id not in left_out])
             listed = {it.id for it in up.items}
             for it in up.items:
                 new_items += self._merge_item(it, uploader, up.decisions_at)
@@ -726,6 +780,7 @@ class Store:
                                                              seen=1, first=aw.at, last=aw.at), uploader)
                     listed.add(aw.id)
             self._merge_drops(up.drops)
+            self._merge_receipts(up.receipts)
             undone = self._undo_awards(up.undone, uploader)
             for aw in up.awards:
                 who_key, item_id, at = rules.award_key(aw.who, aw.id, aw.at)
@@ -798,6 +853,73 @@ class Store:
                     continue
                 if self.item_exists(item_id):
                     self._mark_dirty(item_id)
+
+    def _merge_receipts(self, receipts: list[UploadReceipt]) -> None:
+        """Several officers' games see the same loot line, on clocks of their own: one item to one raider
+        within the drops' window is one receipt."""
+        for g in receipts:
+            key = g.who.strip().lower()
+            if not self.conn.execute("SELECT 1 FROM receipts WHERE item_id = ? AND who_key = ? AND ABS(at - ?) <= ?",
+                                     (g.id, key, g.at, rules.DROP_WINDOW_SECONDS)).fetchone():
+                self.conn.execute("INSERT INTO receipts(item_id, who_key, who, class, at, inst) VALUES(?, ?, ?, ?, ?, ?)",
+                                  (g.id, key, g.who.strip(), g.cls, g.at, g.inst))
+
+    # ---- the loot history (history.py) ----------------------------------------
+
+    def history_nights(self) -> list[history.Night]:
+        """Every raid night with loot, oldest first. An item known only from an award or from loot chat
+        (nobody's game saw it drop) is a drop too, from no boss in particular."""
+        nights: dict[tuple[str, str], history.Night] = {}
+
+        def at(raid: str | None, night: str) -> history.Night:
+            return nights.setdefault((raid or "Raid", night), history.Night(raid or "Raid", night))
+
+        infos = {r["id"]: r for r in self.conn.execute(
+            "SELECT i.id, i.name, e.emoji, ii.found, ii.env, ii.name AS wh_name FROM items i "
+            "LEFT JOIN item_info ii ON ii.item_id = i.id LEFT JOIN icon_emojis e ON e.icon = ii.icon")}
+        said = {r["drop_id"]: r["who"] for r in self.conn.execute("SELECT drop_id, who FROM drop_winners")}
+
+        def drop(number: int, item_id: int, when: int, copies: int, boss: str | None, link: str | None = None) -> history.Drop:
+            i = infos.get(item_id)
+            name = i and (i["name"] or i["wh_name"]) or name_from_link(link) or f"Item {item_id}"
+            url = iteminfo.page_url(item_id, i["wh_name"] or name, i["env"]) if i and i["found"] and i["env"] else None
+            return history.Drop(number, item_id, name, when, copies, boss, i and i["emoji"] or "", url, said.get(number))
+
+        for r in self.conn.execute("SELECT * FROM drops ORDER BY at, id").fetchall():
+            at(self._instance_name(r["inst"]), self._night(r["at"])).drops.append(
+                drop(r["id"], r["item_id"], r["at"], r["n"], self._boss_of(r["src"])))
+        seen = {(key, d.item_id) for key, n in nights.items() for d in n.drops}
+        for r in self.conn.execute("SELECT rowid AS number, a.*, '' AS item_name FROM awards a ORDER BY at").fetchall():
+            # An award made where the game didn't know the raid's name: that night's raid with the item.
+            raid = r["inst"] or next((k[0] for k, item in sorted(seen) if k[1] == r["night"] and item == r["item_id"]), None)
+            n = at(raid, r["night"])
+            n.awards.setdefault(r["item_id"], []).append(
+                history.Winner(r["who"], r["class"], history.how(self._award_info(r, "", False))))
+            if ((n.raid, n.night), r["item_id"]) not in seen:
+                n.drops.append(drop(-history.AWARD - r["number"], r["item_id"], r["at"], 1, r["boss"], r["link"]))
+        seen = {(key, d.item_id) for key, n in nights.items() for d in n.drops}
+        classes = {r["key"]: r["class"] for r in self.conn.execute("SELECT key, class FROM ms_characters")}
+        for r in self.conn.execute("SELECT * FROM receipts ORDER BY at").fetchall():
+            n = at(self._instance_name(r["inst"]), self._night(r["at"]))
+            n.receipts.setdefault(r["item_id"], []).append(history.Winner(r["who"], r["class"] or classes.get(r["who_key"])))
+            if ((n.raid, n.night), r["item_id"]) not in seen:
+                n.drops.append(drop(-r["id"], r["item_id"], r["at"], 1, None))
+        return sorted(nights.values(), key=lambda n: (n.night, min(d.at for d in n.drops)))
+
+    def _boss_of(self, src: str) -> str | None:
+        if not src.startswith("e") or not src[1:].isdigit():
+            return None
+        row = self.conn.execute("SELECT name FROM encounters WHERE id = ?", (int(src[1:]),)).fetchone()
+        return row["name"] if row else None
+
+    def set_drop_winner(self, drop_id: int, who: str | None, by: str) -> None:
+        """What an officer says of who got a drop; None: back to what the games say."""
+        with self.conn:
+            if who is None:
+                self.conn.execute("DELETE FROM drop_winners WHERE drop_id = ?", (drop_id,))
+            else:
+                self.conn.execute("INSERT OR REPLACE INTO drop_winners(drop_id, who, set_by, at) VALUES(?, ?, ?, ?)",
+                                  (drop_id, who, by, self.now()))
 
     def _undo_awards(self, undone: list[UploadUndone], uploader: str) -> int:
         """Awards taken back in game: remembered (so no older copy brings one back) and removed, with

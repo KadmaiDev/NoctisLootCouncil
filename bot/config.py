@@ -33,6 +33,8 @@ class Config:
     # Personal raid summaries (summaries.py): "" off, "owner" only the bot's owner may join, "on" anyone.
     raid_summaries: str = ""
     ch_raid_links: int = 0  # another channel where logs get linked: read, never written in
+    ch_progress: int = 0  # the raid progress post (cogs/progress.py); reads the logs linked in the two channels above
+    ch_history: int = 0  # who got what, a post per raid night (history.py)
     owner_id: int = 0  # who hears about bosses and specs the summaries don't know (0: the Discord application's owner)
     # The loot page (web.py, auth.py): on once it has its public address and the application's client secret.
     web_url: str = ""                  # e.g. https://loot.example.org, as people type it
@@ -93,6 +95,8 @@ def load(require_discord: bool = True) -> Config:
         ch_raid_logs=_int("CHANNEL_RAID_LOGS"),
         raid_summaries=os.getenv("RAID_SUMMARIES", "").strip().lower(),
         ch_raid_links=_int("CHANNEL_RAID_LINKS"),
+        ch_progress=_int("CHANNEL_RAID_PROGRESS"),
+        ch_history=_int("CHANNEL_LOOT_HISTORY"),
         owner_id=_int("OWNER_ID"),
         web_url=os.getenv("WEB_URL", "").strip().rstrip("/"),
         client_secret=os.getenv("DISCORD_CLIENT_SECRET", "").strip(),
@@ -103,6 +107,8 @@ def load(require_discord: bool = True) -> Config:
         raise SystemExit("RAID_SUMMARIES in .env must be owner (only the bot's owner can join), on (anyone can) or empty (off).")
     if cfg.raid_summaries and not (cfg.wcl_client_id and cfg.wcl_client_secret):
         raise SystemExit("RAID_SUMMARIES in .env needs WCL_CLIENT_ID and WCL_CLIENT_SECRET: the summaries come from Warcraft Logs.")
+    if cfg.ch_progress and not (cfg.wcl_client_id and cfg.wcl_client_secret):
+        raise SystemExit("CHANNEL_RAID_PROGRESS in .env needs WCL_CLIENT_ID and WCL_CLIENT_SECRET: the progress comes from Warcraft Logs.")
     if cfg.web_url and not cfg.web_url.startswith(("https://", "http://")):
         raise SystemExit("WEB_URL in .env must start with https:// (the address of the loot page).")
     if cfg.notices and not cfg.page_on:

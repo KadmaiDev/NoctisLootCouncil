@@ -317,13 +317,35 @@ local function Sighting(link, kind, knownQuality, encounterID)
         if not item or item.seen == 0 or (item.from and item.from["e" .. k.id]) then src, killKey = "e" .. k.id, k.key end
     end
     Record(itemID, link, q, inst, src, killKey, kind)
+    return itemID, inst
+end
+
+-- Who received a drop, for the bot's loot history: under master loot, whoever it was handed to.
+-- who is the line's name, nil for our own ("You receive loot").
+local function Got(itemID, inst, who)
+    local m = not who and { name = ns.PlayerName(), unit = "player" } or ns.GroupMember(who) or { name = who }
+    if not m.name then return end
+    local class
+    if m.unit and UnitClass then
+        local _, c = UnitClass(m.unit)
+        class = Plain(c) and type(c) == "string" and c or nil
+    end
+    local got = ns.db.got
+    got[#got + 1] = { id = itemID, who = m.name, class = class, at = time(), inst = inst }
 end
 
 ns.On("CHAT_MSG_LOOT", function(text)
     if not Plain(text) or type(text) ~= "string" then return end
     for _, p in ipairs(Receipts()) do
-        if text:find(p) then
-            Sighting(text:match("|c.-|H.-|h.-|h|r") or text, "chat")
+        local a, b = text:match(p)
+        if a then
+            local itemID, inst = Sighting(text:match("|c.-|H.-|h.-|h|r") or text, "chat")
+            if itemID then
+                -- The name and the item, in either order (a language may put the item first).
+                local who
+                if not ns.ItemID(a) then who = a elseif b and not tonumber(b) and not ns.ItemID(b) then who = b end
+                Got(itemID, inst, who)
+            end
             return
         end
     end

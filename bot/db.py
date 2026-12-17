@@ -377,6 +377,46 @@ CREATE TABLE IF NOT EXISTS raid_unknown (
     PRIMARY KEY (kind, name)
 );
 
+-- The guild's boss pulls, for the raid progress post (progress.py), from every report that counts.
+CREATE TABLE IF NOT EXISTS progress_pulls (
+    code   TEXT NOT NULL,
+    fight  INTEGER NOT NULL,
+    host   TEXT NOT NULL,
+    boss   TEXT NOT NULL,
+    start  INTEGER NOT NULL,                     -- ms since the epoch
+    length INTEGER NOT NULL,                     -- ms
+    kill   INTEGER NOT NULL,
+    left   REAL,                                 -- the boss's health at the end, per cent
+    night  TEXT NOT NULL,                        -- raid night, ISO date in the guild's time zone
+    PRIMARY KEY (code, fight)
+);
+
+-- Reports an officer took out of it: linking one again doesn't count it.
+CREATE TABLE IF NOT EXISTS progress_removed (code TEXT PRIMARY KEY, at INTEGER NOT NULL);
+
+-- Who got a drop, as officers' games saw it in loot chat (history.py). An award made with the addon says more.
+CREATE TABLE IF NOT EXISTS receipts (
+    id      INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL,
+    who_key TEXT NOT NULL,                       -- the name, lower-cased
+    who     TEXT NOT NULL,
+    class   TEXT,
+    at      INTEGER NOT NULL,
+    inst    INTEGER
+);
+CREATE INDEX IF NOT EXISTS receipts_item ON receipts(item_id, who_key, at);
+
+-- Who got it according to an officer (/loot winner): over anything the games say.
+CREATE TABLE IF NOT EXISTS drop_winners (
+    drop_id INTEGER PRIMARY KEY,                 -- below 0: a drop known only from receipt -drop_id
+    who     TEXT NOT NULL,
+    set_by  TEXT NOT NULL,
+    at      INTEGER NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS drops_gone AFTER DELETE ON drops BEGIN
+    DELETE FROM drop_winners WHERE drop_id = OLD.id;  -- the number may be used again
+END;
+
 CREATE TABLE IF NOT EXISTS uploads (
     id         INTEGER PRIMARY KEY,
     at         INTEGER NOT NULL,

@@ -41,7 +41,7 @@ Who wins, by the guild's rules:
 
 Only each player's first roll counts. Main-spec wins count as "tonight's" for 12 hours, or until `/nlc newnight`.
 
-**Nobody wants it?** Set the guild's disenchanter with `/nlc disenchanter First Last`, and each drop in the loot master's window gets a **Disenchant** button: raid chat is told who it goes to, and the loot log (and Discord's #loot-log) shows it as disenchanted. It never counts as a win. The loot master still hands the item over.
+**Nobody wants it?** Each drop in the loot master's window has a **Disenchant** button. The button over the drops says who disenchants and changes it: pick anyone in your group (pressing Disenchant with nobody set asks too, and `/nlc disenchanter First Last` does the same). Raid chat is told who it goes to, and the loot log (and Discord's #loot-log) shows it as disenchanted. It never counts as a win. The loot master still hands the item over.
 
 | Command | |
 |---|---|

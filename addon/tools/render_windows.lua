@@ -41,6 +41,8 @@ for _, step in ipairs(steps) do
     elseif step == "council" then
         if ns.CurrentRoll() then wow.type("/nlc cancel") end
         ns.StartItem(279486, ns.db.items[279486].link, "council")
+    elseif step == "pick" then -- the loot master's window: who disenchants
+        NoctisLootCouncilLoot.disenchanter:Click()
     elseif step == "closepopup" then
         ns.PopupClose()
     elseif step:match("^hide:") then

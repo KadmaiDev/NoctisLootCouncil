@@ -63,6 +63,13 @@ def test_awards_taken_back_go_up_for_the_bot_to_remove():
     assert [(u.id, u.who, u.at) for u in parse_upload(body).undone] == [(16805, "Corvin Dusk", 1793049100)]
 
 
+def test_who_received_a_drop_goes_along():
+    assert savedfile.build_upload({})["got"] == []  # a file from before addon 0.1.7
+    body = savedfile.build_upload({"got": [{"id": 1, "who": "Ilsa Marrow", "class": "WARLOCK", "at": 5, "inst": 409, "x": 1}, "junk"]})
+    assert body["got"] == [{"id": 1, "who": "Ilsa Marrow", "class": "WARLOCK", "at": 5, "inst": 409}]
+    assert [(g.who, g.cls, g.inst) for g in parse_upload(body).receipts] == [("Ilsa Marrow", "WARLOCK", 409)]
+
+
 def test_missing_db_variable(tmp_path):
     p = tmp_path / "NoctisLootCouncil.lua"
     p.write_text("SomethingElse = {}\n")

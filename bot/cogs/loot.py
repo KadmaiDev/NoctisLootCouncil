@@ -9,7 +9,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from .. import importer, notices, render, rules
+from .. import history, importer, notices, render, rules
 from ..checks import officer_only
 from ..client import ImportPlan, LootBot, UserError, reply
 
@@ -287,6 +287,40 @@ class LootCog(commands.Cog):
                     "`ours: True` takes this back.")
         self.bot.notify()
         await reply(interaction, text, ephemeral=True)
+
+    def _drops(self) -> dict[int, tuple[history.Drop, history.Night, list]]:
+        """Every drop by its number, newest first."""
+        found = [(d, n, got[d.id]) for n in self.bot.store.history_nights() for got in [history.winners(n)] for d in n.drops
+                 if d.id > -history.AWARD]  # (the others are awards: /nlc undo in game takes one back)
+        return {x[0].id: x for x in sorted(found, key=lambda x: -x[0].at)}
+
+    async def drop_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        out = []
+        for d, n, got in self._drops().values():
+            label = f"{rules.short_day_label(dt.date.fromisoformat(n.night))} · {history.drop_label(d, n.raid, got)}"
+            if all(word in label.lower() for word in current.lower().split()):
+                out.append(app_commands.Choice(name=label[:100], value=str(d.id)))
+        return out[:25]
+
+    async def winner_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        names = [history.DISENCHANTED, *self.bot.store.raider_names().values()]
+        return [app_commands.Choice(name=n, value=n) for n in names if current.lower() in n.lower()][:25]
+
+    @loot.command(name="winner", description="Say who got a drop, in the loot history")
+    @app_commands.describe(drop="The drop: pick it from the list", who="Who got it, or Disenchanted. None: back to what the game saw")
+    @app_commands.autocomplete(drop=drop_autocomplete, who=winner_autocomplete)
+    @officer_only()
+    async def winner(self, interaction: discord.Interaction, drop: app_commands.Range[str, 1, 100],
+                     who: app_commands.Range[str, 2, 40]) -> None:
+        found = self._drops().get(int(drop)) if re.fullmatch(r"-?\d{1,12}", drop.strip()) else None
+        if found is None:
+            raise UserError("Pick the drop from the list that appears as you type.")
+        back, name = who.strip().lower() == "none", " ".join(who.split())
+        name = self.bot.store.raider_names().get(name.lower(), name)
+        self.bot.store.set_drop_winner(found[0].id, None if back else name, interaction.user.display_name)
+        self.bot.notify()
+        item = f"**{render.md(found[0].item)}**"
+        await reply(interaction, f"{item} is back to what the game saw." if back else f"{item} → **{render.md(name)}**.", ephemeral=True)
 
     @loot.command(name="status", description="What's decided: council items and their priorities")
     @app_commands.describe(item="One item (default: the whole list)")

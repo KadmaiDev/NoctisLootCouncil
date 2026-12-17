@@ -69,6 +69,11 @@ PULLS_QUERY = ("query($code: String) { reportData { report(code: $code) { title 
                "fights(killType: Encounters) { id name kill inProgress bossPercentage startTime endTime friendlyPlayers "
                "enemyNPCs { id } } all: fights { id startTime endTime } "
                "masterData { actors { id name type subType petOwner gameID icon } abilities { gameID name type } } } } }")
+KILLS_QUERY = ("query($code: String) { reportData { report(code: $code) { title startTime endTime guild { name } "
+               "fights(killType: Encounters) { id name kill inProgress bossPercentage startTime endTime } "
+               "masterData { actors(type: \"Player\") { name } } } } }")
+ZONES_QUERY = "{ worldData { expansions { zones { id name encounters { id name } } } } }"
+FOREVER = "forever.warcraftlogs.com"
 
 
 class WclError(Exception):
@@ -151,6 +156,18 @@ class Api:
                    timeout: aiohttp.ClientTimeout = TIMEOUT) -> dict:
         """The answer's report, or WclError: no such report, or one the bot may not see."""
         code = variables["code"]
+        data = await self._post(session, host, query, variables, timeout, f"report {code}")
+        report = ((data.get("data") or {}).get("reportData") or {}).get("report")
+        if not report:
+            if data.get("errors"):
+                log.warning("Warcraft Logs on report %s: %s", code, str(data["errors"])[:500])
+            raise WclError("Warcraft Logs doesn't have that report, or it's private "
+                           "(the bot can only see public and unlisted reports).")
+        return report
+
+    async def _post(self, session: aiohttp.ClientSession, host: str, query: str, variables: dict,
+                    timeout: aiohttp.ClientTimeout, what: str) -> dict:
+        """The API's answer as it is, or WclError."""
         try:
             for attempt in (1, 2):
                 if self._token is None:
@@ -166,18 +183,11 @@ class Api:
                         raise WclError("The bot has used up its Warcraft Logs requests for this hour; try again later.")
                     if r.status != 200:
                         raise WclError(f"Warcraft Logs isn't answering (HTTP {r.status}); try again later.")
-                    data = await r.json(content_type=None)
-                break
+                    return await r.json(content_type=None)
         except (aiohttp.ClientError, TimeoutError, ValueError, KeyError) as exc:
-            log.warning("Warcraft Logs report %s on %s failed: %s", code, host, exc)
+            log.warning("Warcraft Logs, %s on %s, failed: %s", what, host, exc)
             raise WclError("Couldn't reach Warcraft Logs; try again later.") from exc
-        report = ((data.get("data") or {}).get("reportData") or {}).get("report")
-        if not report:
-            if data.get("errors"):
-                log.warning("Warcraft Logs on report %s: %s", code, str(data["errors"])[:500])
-            raise WclError("Warcraft Logs doesn't have that report, or it's private "
-                           "(the bot can only see public and unlisted reports).")
-        return report
+        raise WclError("Couldn't reach Warcraft Logs; try again later.")
 
     @staticmethod
     async def _refusal(r: aiohttp.ClientResponse, host: str) -> str:
@@ -252,6 +262,19 @@ class Api:
         head["fights"] = [f for f in _finished(head) if f.get("kill") is not None
                           and f["endTime"] - f["startTime"] >= raidcheck.MIN_PULL_MS]
         return head
+
+    async def kills(self, session: aiohttp.ClientSession, host: str, code: str) -> dict:
+        """A report's finished boss pulls, its players and its guild, for the raid progress. About a point."""
+        head = await self._ask(session, host, KILLS_QUERY, {"code": code})
+        head["fights"] = [f for f in _finished(head) if f.get("kill") is not None
+                          and f["endTime"] - f["startTime"] >= raidcheck.MIN_PULL_MS]
+        return head
+
+    async def zones(self, session: aiohttp.ClientSession) -> list[dict]:
+        """WoW: Forever's zones, each with its bosses in order."""
+        data = await self._post(session, FOREVER, ZONES_QUERY, {}, TIMEOUT, "the raids")
+        expansions = ((data.get("data") or {}).get("worldData") or {}).get("expansions") or []
+        return [z for e in expansions for z in e.get("zones") or []]
 
     async def pull_events(self, session: aiohttp.ClientSession, host: str, code: str, fight: dict) -> dict[str, list[dict]]:
         """Everything that happened in one pull, by PULL_EVENTS. Two points or more, by its length: to be asked once, and kept."""

@@ -267,11 +267,17 @@ def card_layout(card: render.Card, item_id: int | None = None) -> discord.ui.Lay
     stats = card.stats_text()
     if stats:
         box.add_item(discord.ui.TextDisplay(stats))
-    if card.body or footer:
+    if card.body or footer and not card.sections:
         box.add_item(discord.ui.Separator())
     if card.body:
         box.add_item(discord.ui.TextDisplay(card.body[: 4000 - len(head) - len(stats) - len(footer)]))
-    if footer:
+    for section in card.sections:
+        box.add_item(discord.ui.Separator())
+        box.add_item(discord.ui.TextDisplay(section))
+    if footer and card.sections:
+        box.add_item(discord.ui.Separator())
+        box.add_item(discord.ui.TextDisplay(footer))
+    elif footer:
         if card.body:  # space, no line: the footer's grey facts apart from the body's grey details
             box.add_item(discord.ui.Separator(visible=False))
         box.add_item(discord.ui.TextDisplay(footer))

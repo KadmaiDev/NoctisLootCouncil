@@ -24,7 +24,7 @@ from aiohttp import web
 from discord import app_commands
 from discord.ext import commands
 
-from . import (forecast, importer, iteminfo, milestones, notices, releases, render, revealed, roster, titleimage,
+from . import (forecast, history, importer, iteminfo, milestones, notices, progress, releases, render, revealed, roster, titleimage,
                warcraftlogs)
 from . import web as page
 from .api import create_app
@@ -69,7 +69,7 @@ class LootBot(commands.Bot):
         intents = discord.Intents.default()
         # Privileged: Discord refuses the connection unless it's switched on for the application.
         intents.message_content = bool(config.ch_in_game_chat or config.ch_raid_logs
-                                       or config.raid_summaries and config.ch_raid_links)
+                                       or (config.raid_summaries or config.ch_progress) and config.ch_raid_links)
         super().__init__(command_prefix=commands.when_mentioned, intents=intents, help_command=None)
         self.config = config
         self.tz = ZoneInfo(config.timezone)
@@ -108,6 +108,8 @@ class LootBot(commands.Bot):
         await self.load_extension("bot.cogs.raidcheck")
         if self.summaries is not None:
             await self.load_extension("bot.cogs.myraid")
+        if self.config.ch_progress:
+            await self.load_extension("bot.cogs.progress")
         if self.config.ch_in_game_chat:
             await self.load_extension("bot.cogs.chatcleanup")
         self.add_dynamic_items(*DYNAMIC_ITEMS)
@@ -303,11 +305,43 @@ class LootBot(commands.Bot):
         await self.post_milestones()
         await self.post_revealed()
         await self.sync_notices()
+        await self.sync_progress()
+        await self.sync_history()
         generation = self.store.roster_dirty()
         if generation:
             done = await self.sync_roster()
             if await self.sync_forecast() and done:
                 self.store.clear_roster_dirty(generation)
+
+    async def sync_progress(self) -> None:
+        """The raid progress post (progress.py), edited when a pull or a raid changed it."""
+        zones = self.store.progress_zones()
+        if not self.config.ch_progress or not zones:
+            return
+        async with self._locks["progress"]:
+            card = progress.card(self.store.milestone_settings().guild or "", zones, self.store.progress_pulls(),
+                                 self.store.progress_live())
+            await self._upsert_card("progress", "", self.config.ch_progress, card)
+
+    async def sync_history(self) -> None:
+        """The loot history (history.py): a post per raid night, oldest first; those no longer needed go."""
+        if not self.config.ch_history:
+            return
+        async with self._locks["history"]:
+            wanted = {f"{n.raid}|{n.night}|{i}": card for n in self.store.history_nights()
+                      for i, card in enumerate(history.cards(n, self.class_icons()))}
+            for key, card in wanted.items():
+                if not await self._upsert_card("history", key, self.config.ch_history, card):
+                    return  # tried again at the next pass, in order
+            for key in self.store.post_keys("history", ""):
+                if key not in wanted:
+                    await self._delete_post("history", key)
+
+    def class_icons(self) -> dict[str, str]:
+        """Every class emoji the bot has, by the class's file name."""
+        icons = {key: icon for key in milestones.CLASS_COLOURS if (icon := roster.class_icon(key))}
+        emojis = self.store.icon_emojis(icons.values())
+        return {key: emojis[icon] for key, icon in icons.items() if icon in emojis}
 
     def roster_ready(self) -> bool:
         """The roster channel is posted to while it's on with a channel and milestones (whose upload

@@ -63,6 +63,16 @@ class UploadAward:
 
 
 @dataclass
+class UploadReceipt:
+    """Who the game's loot chat said received a drop."""
+    id: int
+    who: str
+    at: int
+    cls: str | None = None
+    inst: int | None = None
+
+
+@dataclass
 class UploadUndone:
     """An award taken back in game (/nlc undo): the identity of the award it was."""
     id: int
@@ -80,6 +90,7 @@ class Upload:
     awards: list[UploadAward]
     decisions_at: int | None = None  # the newest decisions the uploader's game had applied
     undone: list[UploadUndone] = field(default_factory=list)  # awards taken back (missing from older companions)
+    receipts: list[UploadReceipt] = field(default_factory=list)  # (missing from companions before 0.2.6)
     skipped: int = 0  # malformed entries left out
 
 
@@ -182,6 +193,14 @@ def parse_upload(body: Any) -> Upload:
         drops.append(UploadDrop(id=iid, at=at, src=_str(raw.get("src")), inst=_int(raw.get("inst")),
                                 n=max(_int(raw.get("n")) or 1, 1)))
 
+    receipts: list[UploadReceipt] = []
+    for raw in _container(body, "got", list):
+        iid, at, who = (_int(raw.get("id")), _int(raw.get("at")), _str(raw.get("who"))) if isinstance(raw, dict) else (None,) * 3
+        if iid is None or at is None or who is None or not who.strip() or len(who) > 80:
+            skipped += 1
+            continue
+        receipts.append(UploadReceipt(id=iid, who=who, at=at, cls=_str(raw.get("class")), inst=_int(raw.get("inst"))))
+
     awards: list[UploadAward] = []
     for raw in _container(body, "awards", list):
         if not isinstance(raw, dict):
@@ -211,4 +230,4 @@ def parse_upload(body: Any) -> Upload:
 
     return Upload(uploader=_str(body.get("uploader")), items=items, encounters=encounters,
                   instances=instances, drops=drops, awards=awards, decisions_at=_int(body.get("decisions_at")),
-                  undone=undone, skipped=skipped)
+                  undone=undone, receipts=receipts, skipped=skipped)

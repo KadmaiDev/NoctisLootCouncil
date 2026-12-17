@@ -42,6 +42,7 @@ Fields the companion uses (others may exist; ignore them):
 | `encounters` | `{ [encounterID] = { name, inst } }` | bosses |
 | `instances` | `{ [instanceID] = name }` | raids |
 | `drops` | list of `{ id, at, src, inst, n }` | each sighting that added to `seen`: item ID, unix time, source (as in `from`, may be missing), instance, copies |
+| `got` | list of `{ id, who, class, at, inst }` | who the game's loot chat said received a raid drop: item ID, "First Last", class file name (may be missing), unix time, instance (missing in files from before addon 0.1.7) |
 | `log` | list of awards, oldest first | see below |
 | `undone` | list of `{ id, who, at }` | awards taken back with `/nlc undo`: the item ID, winner and time of the award as it was in `log` (missing in files from before 2026-10-29) |
 
@@ -80,6 +81,7 @@ out with `/loot token`), JSON body:
   "awards": [ { "id": 18000, "link": "...", "who": "Ilsa Marrow", "class": "WARLOCK", "at": 1793070100,
                 "how": "council", "note": "council vote, 3 of 4: biggest upgrade; bid: BIS", "inst": "Molten Core",
                 "boss": "Lucifron", "nms": 4, "nos": 1, "tags": "BIS" } ],
+  "got": [ { "id": 18000, "who": "Ilsa Marrow", "class": "WARLOCK", "at": 1793070130, "inst": 409 } ],
   "undone": [ { "id": 16866, "who": "Doran Pike", "at": 1793070400 } ]
 }
 ```
@@ -103,6 +105,9 @@ the whole file each time; the bot de-duplicates:
   the most copies any one upload saw of it. An item's drop count in our raids is the sum over
   its distinct drops. (A fixed half-hour bucket would count a drop seen at 20:29 by one
   officer and 20:31 by another twice.)
+- **Who received what** (`got`, sent since companion 0.2.6, may be missing): one per (`who`
+  lower-cased, `id`) within 15 minutes. It's only used for the loot history, where an award says
+  more: under master loot the receiver is whoever was handed the item, even if it's traded on.
 - **Items:** name, link, quality, sources and first/last are merged (union of sources, min
   first, max last). An item the bot has never seen with `seen > 0` is **new in our raids**:
   the bot posts it for a vote (and shows how many wanted it, from the awards).

@@ -1,5 +1,10 @@
 # Changelog
 
+## Noctis Loot Council 0.1.7
+
+- **Pick the disenchanter in the window.** The loot master's window has a button over the drops that shows who disenchants; press it to pick someone from your group. Pressing Disenchant on a drop with nobody set, or when they aren't in the raid, asks who and gives them the item. `/nlc disenchanter First Last` still works.
+- **Who received each raid drop is noted**, from the game's own loot chat, so the guild's loot history in Discord is complete even for items that weren't rolled or voted on with the addon. It goes to Discord with an officer's companion app (0.2.6 or later), like the drops themselves.
+
 ## Noctis Loot Council 0.1.6
 
 - **Combat logging by itself in raids, for officers.** When an officer enters a raid, the addon turns the game's combat log on, with Advanced Combat Logging (without it the log leaves out flasks and food), and says so in your own chat window. That's the log Warcraft Logs and the Noctis bot's raid check read. It looks again at each ready check and pull in case something stopped it, and turns it off ten minutes after you've left the raid, if it was the addon that started it. `/nlc logging off` leaves it to you, `/nlc logging on` does it for anyone who isn't an officer, and `/nlc logging` says how things are. The addon itself reads and sends nothing of the log; the files are in the game's `Logs` folder and can be large, so delete old ones now and then.
