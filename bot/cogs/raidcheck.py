@@ -208,6 +208,11 @@ class RaidCheckCog(commands.Cog):
         over = not is_live(ended_at, now) or now - watch.since > FOLLOW_FOR
         if pulls == watch.pulls and not over:
             return
+        if self.bot.summaries:  # it reads the new pull too: first, so the pull is fetched once for both
+            try:
+                await self.bot.summaries.update(self.bot._session(), watch.host, watch.code)
+            except warcraftlogs.WclError as exc:
+                log.warning("Could not read report %s for the raid summaries: %s", watch.code, exc)
         channel = self.bot.get_partial_messageable(watch.channel_id, guild_id=self.bot.config.guild_id)
         message = channel.get_partial_message(watch.message_id)
         try:
@@ -236,7 +241,8 @@ class RaidCheckCog(commands.Cog):
             raise UserError("Warcraft Logs isn't set up: add WCL_CLIENT_ID and WCL_CLIENT_SECRET to the bot's .env.")
         async with self._one_at_a_time:
             try:
-                raid = await self.bot.wcl.raid(self.bot._session(), host, code, self.bot.tz)
+                kept = self.bot.summaries.kept(code) if self.bot.summaries else None
+                raid = await self.bot.wcl.raid(self.bot._session(), host, code, self.bot.tz, kept)
             except warcraftlogs.WclError as exc:
                 raise UserError(str(exc)) from exc
             live = again and not over and is_live(raid.ended_at, time.time())

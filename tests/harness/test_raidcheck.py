@@ -27,7 +27,7 @@ class FakeWcl:
         self.lines, self.asked, self.error = raid_night().lines, [], ""
         self.ended_at = 0  # long over, unless a test says it's being logged
 
-    async def raid(self, session, host, code, tz):
+    async def raid(self, session, host, code, tz, kept=None):
         self.asked.append((host, code))
         if self.error:
             raise WclError(self.error)

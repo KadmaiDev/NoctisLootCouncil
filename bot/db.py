@@ -302,6 +302,81 @@ CREATE TABLE IF NOT EXISTS revealed (
     digest     TEXT                              -- of the post as last sent, as posts.digest
 );
 
+-- Personal raid summaries (summaries.py): who asked for them, and their characters. Nobody else's play is
+-- worked out or kept.
+CREATE TABLE IF NOT EXISTS raiders (
+    user_id   INTEGER PRIMARY KEY,               -- the Discord account
+    user_name TEXT NOT NULL,
+    every     INTEGER NOT NULL DEFAULT 1,        -- 1: a message after each pull and one for the night; 0: the night's only
+    joined_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS raider_characters (
+    key     TEXT PRIMARY KEY,                    -- the name, lower-cased: a character has one owner
+    name    TEXT NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES raiders(user_id),
+    at      INTEGER NOT NULL
+);
+
+-- Boss pulls read from Warcraft Logs, each fetched once; the events themselves are files (rawlogs.py).
+-- Times are milliseconds. twin: another report has this pull already, so it wasn't fetched again.
+CREATE TABLE IF NOT EXISTS raid_pulls (
+    host    TEXT NOT NULL,
+    code    TEXT NOT NULL,
+    fight   INTEGER NOT NULL,
+    zone    TEXT NOT NULL,
+    night   TEXT NOT NULL,                       -- raid night, ISO date in the guild's time zone
+    boss    TEXT NOT NULL,
+    start   INTEGER NOT NULL,                    -- since the epoch
+    length  INTEGER NOT NULL,
+    kill    INTEGER NOT NULL,
+    left    REAL,                                -- the boss's health at the end, per cent
+    lost    INTEGER,                             -- since the pull: when the raid had lost it
+    logged  INTEGER NOT NULL,                    -- how long into the log it began
+    players TEXT NOT NULL,                       -- JSON: the keys of who was in it
+    twin    INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (code, fight)
+);
+CREATE INDEX IF NOT EXISTS raid_pulls_night ON raid_pulls(night, start);
+
+-- What each of those characters did in each pull (performance.Numbers, as JSON).
+CREATE TABLE IF NOT EXISTS raid_numbers (
+    key     TEXT NOT NULL,
+    code    TEXT NOT NULL,
+    fight   INTEGER NOT NULL,
+    numbers TEXT NOT NULL,
+    PRIMARY KEY (key, code, fight)
+);
+
+-- Their long cooldowns, in the fights between the bosses too: what was ready at a pull.
+CREATE TABLE IF NOT EXISTS raid_casts (
+    key   TEXT NOT NULL,
+    spell TEXT NOT NULL,
+    at    INTEGER NOT NULL,                      -- ms since the epoch
+    PRIMARY KEY (key, spell, at)
+);
+
+-- Messages sent, so nobody gets one twice: 'pull:<code>:<fight>' or 'night:<code>'.
+CREATE TABLE IF NOT EXISTS raid_sent (
+    user_id INTEGER NOT NULL,
+    what    TEXT NOT NULL,
+    at      INTEGER NOT NULL,
+    PRIMARY KEY (user_id, what)
+);
+
+-- Bosses and specs met in a log that the summaries don't know, and when the bot's owner was told.
+CREATE TABLE IF NOT EXISTS raid_unknown (
+    kind    TEXT NOT NULL,                       -- boss or spec
+    name    TEXT NOT NULL,
+    who     TEXT NOT NULL,                       -- a spec: the character seen playing it
+    zone    TEXT NOT NULL,
+    host    TEXT NOT NULL,
+    code    TEXT NOT NULL,
+    fight   INTEGER NOT NULL,
+    told_at INTEGER,
+    PRIMARY KEY (kind, name)
+);
+
 CREATE TABLE IF NOT EXISTS uploads (
     id         INTEGER PRIMARY KEY,
     at         INTEGER NOT NULL,

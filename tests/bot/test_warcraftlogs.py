@@ -208,6 +208,43 @@ async def test_the_raid_checks_pulls():
     assert [(r.name, r.flask, r.potions, r.deaths) for r in c.raiders] == [("Azoic Walker", 1, 1, 0), ("Apex Lykan", 1, 0, 1)]
 
 
+async def test_pulls_already_kept_arent_asked_for_again():
+    e = {"fight": 3}
+    kept = {"debuffs": [{**e, "timestamp": 1000, "type": "applydebuff", "sourceID": 1, "targetID": 9, "abilityGameID": 11581},
+                        {**e, "timestamp": 2000, "type": "applydebuff", "sourceID": 1, "targetID": 9, "abilityGameID": 999},
+                        {**e, "timestamp": 31000, "type": "removedebuff", "sourceID": 1, "targetID": 9, "abilityGameID": 11581}],
+            "buffs": [{**e, "timestamp": 50010, "type": "removebuff", "sourceID": 2, "targetID": 1, "abilityGameID": 10938}],
+            "casts": [{**e, "timestamp": 40000, "type": "cast", "sourceID": 2, "abilityGameID": 17531}],
+            "deaths": [{**e, "timestamp": 50000, "type": "death", "targetID": 1}],
+            "pulls": [{**e, "timestamp": 1000, "type": "combatantinfo", "sourceID": 1, "auras": [{"name": "Flask of the Titans"}]},
+                      {**e, "timestamp": 1000, "type": "combatantinfo", "sourceID": 2, "auras": []}]}
+    session = EventSession()
+    raid = await warcraftlogs.Api("id", "secret").raid(session, FOREVER, CODE, dt.timezone.utc, {3: kept}.get)
+    assert [a[2] for a in session.asked] == ["ability.id in (1293740)"]  # flasks: the fights between the bosses too
+    assert raid == await warcraftlogs.Api("id", "secret").raid(EventSession(), FOREVER, CODE, dt.timezone.utc, {}.get)
+
+
+async def test_a_pulls_events_are_asked_for_together():
+    class Pages:
+        def __init__(self):
+            self.queries = []
+
+        def post(self, url, *, data=None, json=None, headers=None, timeout=None):
+            if "oauth" in url:
+                return FakeResponse(200, {"access_token": "t"})
+            self.queries.append(json["query"])
+            assert json["variables"] == {"code": CODE, "fights": [3], "to": 61001}
+            first = len(self.queries) == 1
+            report = {kind: {"data": [f"{kind} {len(self.queries)}"], "nextPageTimestamp": 30000 if first and kind == "damage" else None}
+                      for kind in warcraftlogs.PULL_EVENTS if f" {kind}: events(" in json["query"]}
+            return FakeResponse(200, {"data": {"reportData": {"report": report}}})
+    session = Pages()
+    events = await warcraftlogs.Api("id", "secret").pull_events(session, FOREVER, CODE, {"id": 3, "startTime": 1000, "endTime": 61000})
+    assert len(session.queries) == 2 and session.queries[1].count("events(") == 1 and "startTime: 30000" in session.queries[1]
+    assert events["damage"] == ["damage 1", "damage 2"] and events["mydebuffs"] == ["mydebuffs 1"]
+    assert set(events) == set(warcraftlogs.PULL_EVENTS)
+
+
 async def test_how_far_a_report_has_got():
     assert await warcraftlogs.Api("id", "secret").progress(EventSession(), FOREVER, CODE) == (1792572880, 1)
 

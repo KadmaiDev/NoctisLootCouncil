@@ -11,6 +11,7 @@ import dataclasses
 import hashlib
 import io
 import logging
+import pathlib
 import time
 import traceback
 from collections import defaultdict
@@ -32,7 +33,9 @@ from .checks import NotOfficer
 from .config import Config
 from .db import connect
 from .model import Post, RosterPost
+from .rawlogs import RawLogs
 from .store import Store
+from .summaries import Summaries
 from .views import DYNAMIC_ITEMS, board_embed, card_layout
 
 log = logging.getLogger("noctis")
@@ -65,7 +68,8 @@ class LootBot(commands.Bot):
     def __init__(self, config: Config):
         intents = discord.Intents.default()
         # Privileged: Discord refuses the connection unless it's switched on for the application.
-        intents.message_content = bool(config.ch_in_game_chat or config.ch_raid_logs)
+        intents.message_content = bool(config.ch_in_game_chat or config.ch_raid_logs
+                                       or config.raid_summaries and config.ch_raid_links)
         super().__init__(command_prefix=commands.when_mentioned, intents=intents, help_command=None)
         self.config = config
         self.tz = ZoneInfo(config.timezone)
@@ -91,6 +95,9 @@ class LootBot(commands.Bot):
         # Warcraft Logs (warcraftlogs.py), for /loot wcl and the raid check: None until its client is in .env. Tests swap it.
         self.wcl = (warcraftlogs.Api(config.wcl_client_id, config.wcl_client_secret)
                     if config.wcl_client_id and config.wcl_client_secret else None)
+        # Personal raid summaries (summaries.py, cogs/myraid.py): None unless RAID_SUMMARIES turns them on.
+        self.summaries = (Summaries(self.store, RawLogs(pathlib.Path(config.db_path).parent / "raid-logs"), self.wcl, self.tz)
+                          if config.raid_summaries else None)
 
     # ---- lifecycle ---------------------------------------------------------
 
@@ -99,6 +106,8 @@ class LootBot(commands.Bot):
         await self.load_extension("bot.cogs.milestones")
         await self.load_extension("bot.cogs.roster")
         await self.load_extension("bot.cogs.raidcheck")
+        if self.summaries is not None:
+            await self.load_extension("bot.cogs.myraid")
         if self.config.ch_in_game_chat:
             await self.load_extension("bot.cogs.chatcleanup")
         self.add_dynamic_items(*DYNAMIC_ITEMS)

@@ -160,12 +160,16 @@ class Channel:
     type: int = 0  # 0 text, 11 public thread
     parent_id: int | None = None
     owner_id: int | None = None  # threads: who opened it
+    recipient: Member | None = None  # direct messages: with whom
     messages: dict[int, Message] = field(default_factory=dict)
 
     def payload(self, guild_id: int) -> dict:
         p = {"id": str(self.id), "type": self.type, "guild_id": str(guild_id), "name": self.name, "position": 0,
              "permission_overwrites": [], "nsfw": False, "parent_id": str(self.parent_id) if self.parent_id else None,
              "topic": None, "last_message_id": None, "rate_limit_per_user": 0, "flags": 0}
+        if self.recipient is not None:
+            return {"id": str(self.id), "type": 1, "last_message_id": None, "flags": 0,
+                    "recipients": [self.recipient.user_payload()]}
         if self.type == 11:
             p.update(owner_id=str(self.owner_id), message_count=0, member_count=1, total_message_sent=0,
                      thread_metadata={"archived": False, "auto_archive_duration": 10080,
@@ -229,11 +233,12 @@ class FakeDiscord:
         self.owner = Member(self.new_id(), "Owner")
         self.roles: dict[int, str] = {self.guild_id: "@everyone"}
         self.officer_role = self.add_role("Officer")
-        self.members: dict[int, Member] = {self.bot_user.id: self.bot_user}
+        self.members: dict[int, Member] = {self.bot_user.id: self.bot_user, self.owner.id: self.owner}
         self.channels: dict[int, Channel] = {}
         self.commands: list[dict] = []  # as the bot registered them, with ids
         self.interactions: dict[str, Interaction] = {}  # by token
         self.unknown_routes: list[str] = []
+        self.closed_dms: set[int] = set()  # members who take no direct messages
         self.cdn: dict[str, bytes] = {}  # files attached to slash commands, by attachment id
         self.requests: list[tuple[str, str]] = []  # (method, path), every REST call
         self.gateway_connections = 0
@@ -260,6 +265,14 @@ class FakeDiscord:
         rid = self.new_id()
         self.roles[rid] = name
         return rid
+
+    def direct(self, member: Member) -> Channel:
+        """The bot's direct messages with a member."""
+        found = next((c for c in self.channels.values() if c.recipient is member), None)
+        if found is None:
+            found = Channel(self.new_id(), f"dm-{member.name}", type=1, recipient=member)
+            self.channels[found.id] = found
+        return found
 
     def add_member(self, name: str, roles: list[int] | None = None) -> Member:
         m = Member(self.new_id(), name, list(roles or []))
@@ -521,6 +534,14 @@ class FakeDiscord:
         p = parts + [""] * 6
         if method == "GET" and path == "/users/@me":
             return 200, self.bot_user.user_payload()
+        if method == "POST" and path == "/users/@me/channels":  # opening a direct message channel
+            member = self.members.get(int((body or {}).get("recipient_id") or 0))
+            if member is None:
+                return self._error(404, 10013, "Unknown User")
+            return 200, self.direct(member).payload(self.guild_id)
+        if method == "GET" and p[0] == "users" and p[1].isdigit():
+            member = self.members.get(int(p[1]))
+            return (200, member.user_payload()) if member else self._error(404, 10013, "Unknown User")
         if method == "GET" and path == "/oauth2/applications/@me":
             return 200, {"id": str(self.app_id), "name": "Noctis Loot", "icon": None, "description": "",
                          "bot_public": False, "bot_require_code_grant": False, "owner": self.owner.user_payload(),
@@ -582,6 +603,8 @@ class FakeDiscord:
         if p[2] != "messages":
             return None
         if p[3] == "" and method == "POST":
+            if ch.recipient is not None and ch.recipient.id in self.closed_dms:
+                return self._error(403, 50007, "Cannot send messages to this user")
             return 200, self._new_message(ch, body or {}).payload
         if p[3] == "" and method == "GET":  # newest first, as Discord
             before = int(query.get("before") or 0)

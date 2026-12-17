@@ -10,11 +10,14 @@ has chosen "Use New Limits" for it on their Warcraft Logs profile.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import datetime as dt
 import logging
 import re
+import time
 from dataclasses import dataclass
+from typing import Callable
 
 import aiohttp
 
@@ -28,6 +31,7 @@ API_URL = "https://{host}/api/v2/client"
 REPORT_URL = "https://{host}/reports/{code}"
 TIMEOUT = aiohttp.ClientTimeout(total=20)
 EVENTS_TIMEOUT = aiohttp.ClientTimeout(total=90)  # a whole raid's events take the API a while
+PROGRESS_FOR = 45  # seconds an answer about how far a report has got is good for
 MAX_PAGES = 40  # of 10,000 events each: far more than a raid has of what's asked for
 
 # https://classic.warcraftlogs.com/reports/AbCd1234EfGh5678#fight=12 -> host, code
@@ -45,6 +49,26 @@ EVENTS_QUERY = ("query($code: String, $fights: [Int], $from: Float, $to: Float, 
                 "{ reportData { report(code: $code) { events(dataType: %s, hostilityType: %s, fightIDs: $fights, "
                 "startTime: $from, endTime: $to, limit: 10000, filterExpression: $filter) "
                 "{ data nextPageTimestamp } } } }")
+
+
+# A pull's events, for the personal raid summaries: everything about it, asked for once and kept (rawlogs.py).
+PULL_EVENTS = {
+    "casts": "dataType: Casts, hostilityType: Friendlies, includeResources: true",
+    "damage": "dataType: DamageDone, hostilityType: Friendlies",
+    "healing": "dataType: Healing, hostilityType: Friendlies",
+    "taken": "dataType: DamageTaken, hostilityType: Friendlies, includeResources: true",
+    "buffs": "dataType: Buffs, hostilityType: Friendlies",
+    "debuffs": "dataType: Debuffs, hostilityType: Enemies",
+    "mydebuffs": "dataType: Debuffs, hostilityType: Friendlies",
+    "deaths": "dataType: Deaths, hostilityType: Friendlies",
+    "dispels": "dataType: Dispels, hostilityType: Friendlies",
+    "enemycasts": "dataType: Casts, hostilityType: Enemies",
+    "pulls": "dataType: CombatantInfo, hostilityType: Friendlies",
+}
+PULLS_QUERY = ("query($code: String) { reportData { report(code: $code) { title startTime endTime zone { name } "
+               "fights(killType: Encounters) { id name kill inProgress bossPercentage startTime endTime friendlyPlayers "
+               "enemyNPCs { id } } all: fights { id startTime endTime } "
+               "masterData { actors { id name type subType petOwner gameID icon } abilities { gameID name type } } } } }")
 
 
 class WclError(Exception):
@@ -111,6 +135,7 @@ class Api:
     def __init__(self, client_id: str, client_secret: str):
         self._basic = "Basic " + base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
         self._token: str | None = None
+        self._progress: dict[tuple[str, str], tuple[float, tuple[int, int]]] = {}
 
     async def _sign_in(self, session: aiohttp.ClientSession) -> str:
         async with session.post(TOKEN_URL, data={"grant_type": "client_credentials"},
@@ -188,35 +213,98 @@ class Api:
             variables["from"] = page["nextPageTimestamp"]
         return out
 
-    async def raid(self, session: aiohttp.ClientSession, host: str, code: str, tz: dt.tzinfo) -> Raid:
-        """A report's boss pulls, for the raid check. About ten requests and 12 of the hour's points."""
+    async def raid(self, session: aiohttp.ClientSession, host: str, code: str, tz: dt.tzinfo,
+                   kept: Callable[[int], dict[str, list[dict]] | None] | None = None) -> Raid:
+        """A report's boss pulls, for the raid check. About ten requests and 12 of the hour's points.
+        `kept`: a pull's events by its number, if they've been fetched before (pull_events): those pulls
+        aren't asked for again."""
         head = await self._ask(session, host, RAID_QUERY, {"code": code})
-        fights = head["fights"] = _finished(head)
-        if not fights:
+        head["fights"] = _finished(head)
+        if not head["fights"]:
             return parse_raid(host, code, head, {}, tz)
         names = _spells(head["masterData"])
 
         def ids(wanted) -> list[int]:
             return sorted(i for i, name in names.items() if wanted(name))
 
-        async def events(kind: str, *args) -> list[dict]:
-            return await self._events(session, host, code, fights, kind, *args)
+        spells = {"debuffs": ids(raidcheck.DEBUFF_SPELLS.__contains__), "buffs": ids(raidcheck.is_kept_buff),
+                  "casts": ids(raidcheck.is_potion), "deaths": None, "pulls": None}
+        have = await asyncio.to_thread(_from_kept, head["fights"], kept, spells) if kept else {}
+        fights = [f for f in head["fights"] if f["id"] not in have]
+
+        async def events(into: str, kind: str, side: str = "Friendlies") -> list[dict]:
+            new = await self._events(session, host, code, fights, kind, side, spells[into]) if fights else []
+            return sorted([e for pull in have.values() for e in pull[into]] + new, key=lambda e: e["timestamp"])
 
         return parse_raid(host, code, head, {
-            "debuffs": await events("Debuffs", "Enemies", ids(raidcheck.DEBUFF_SPELLS.__contains__)),
-            "buffs": await events("Buffs", "Friendlies", ids(raidcheck.is_kept_buff)),
+            "debuffs": await events("debuffs", "Debuffs", "Enemies"),
+            "buffs": await events("buffs", "Buffs"),
             # Flasks and elixirs in the fights between the bosses too: one running out tells when it was on.
             "worn": await self._events(session, host, code, head.get("all") or fights, "Buffs", "Friendlies",
                                        ids(raidcheck.is_drunk)),
-            "casts": await events("Casts", "Friendlies", ids(raidcheck.is_potion)),
-            "deaths": await events("Deaths"), "pulls": await events("CombatantInfo")}, tz)
+            "casts": await events("casts", "Casts"),
+            "deaths": await events("deaths", "Deaths"), "pulls": await events("pulls", "CombatantInfo")}, tz)
 
+    async def pulls(self, session: aiohttp.ClientSession, host: str, code: str) -> dict:
+        """A report's finished boss pulls (its `fights`; `all` has the fights between them too), and its actors
+        and spells. About three points."""
+        head = await self._ask(session, host, PULLS_QUERY, {"code": code})
+        head["fights"] = [f for f in _finished(head) if f.get("kill") is not None
+                          and f["endTime"] - f["startTime"] >= raidcheck.MIN_PULL_MS]
+        return head
+
+    async def pull_events(self, session: aiohttp.ClientSession, host: str, code: str, fight: dict) -> dict[str, list[dict]]:
+        """Everything that happened in one pull, by PULL_EVENTS. Two points or more, by its length: to be asked once, and kept."""
+        out: dict[str, list[dict]] = {kind: [] for kind in PULL_EVENTS}
+        since = {kind: float(fight["startTime"]) for kind in PULL_EVENTS}  # where each kind's next page starts
+        for _ in range(MAX_PAGES):
+            wanted = " ".join(f"{kind}: events({PULL_EVENTS[kind]}, fightIDs: $fights, startTime: {at:.0f}, endTime: $to, "
+                              "limit: 10000) { data nextPageTimestamp }" for kind, at in since.items())
+            pages = await self._ask(session, host, "query($code: String, $fights: [Int], $to: Float) "
+                                    "{ reportData { report(code: $code) { " + wanted + " } } }",
+                                    {"code": code, "fights": [fight["id"]], "to": fight["endTime"] + 1}, EVENTS_TIMEOUT)
+            more = {}
+            for kind in since:
+                page = pages.get(kind)
+                if not page:
+                    raise WclError("Warcraft Logs didn't give the pull's events; try again later.")
+                out[kind] += page["data"]
+                if page.get("nextPageTimestamp"):
+                    more[kind] = page["nextPageTimestamp"]
+            if not more:
+                return out
+            since = more
+        raise WclError("That pull has more events than any pull has.")
+
+    async def casts(self, session: aiohttp.ClientSession, host: str, code: str, fights: list[dict],
+                    spells: list[int]) -> list[dict]:
+        """The raid's casts of those spells in those fights."""
+        return [e for e in await self._events(session, host, code, fights, "Casts", "Friendlies", spells)
+                if e.get("type") == "cast"] if fights else []
 
     async def progress(self, session: aiohttp.ClientSession, host: str, code: str) -> tuple[int, int]:
         """How far a report has got: its last moment (seconds since the epoch) and its finished boss pulls.
-        Cheap (about one point), for asking every minute."""
+        Cheap (about one point), for asking every minute; two who follow the same report share an answer."""
+        at, answer = self._progress.get((host, code), (float("-inf"), (0, 0)))
+        if time.monotonic() - at < PROGRESS_FOR:
+            return answer
         head = await self._ask(session, host, PROGRESS_QUERY, {"code": code})
-        return int(head.get("endTime") or 0) // 1000, len(_finished(head))
+        answer = int(head.get("endTime") or 0) // 1000, len(_finished(head))
+        self._progress = {(host, code): (time.monotonic(), answer)} | {
+            k: v for k, v in self._progress.items() if k != (host, code) and time.monotonic() - v[0] < PROGRESS_FOR}
+        return answer
+
+
+def _from_kept(fights: list[dict], kept: Callable[[int], dict[str, list[dict]] | None],
+               spells: dict[str, list[int] | None]) -> dict[int, dict[str, list[dict]]]:
+    """What the raid check needs of the pulls that were kept, by pull. Reads files: for a thread."""
+    out = {}
+    for f in fights:
+        events = kept(f["id"])
+        if events is not None:
+            out[f["id"]] = {kind: [e for e in events[kind] if ids is None or e.get("abilityGameID") in ids]
+                            for kind, ids in spells.items()}
+    return out
 
 
 def _finished(head: dict) -> list[dict]:

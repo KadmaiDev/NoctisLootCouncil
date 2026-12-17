@@ -13,6 +13,7 @@ from typing import Callable
 from zoneinfo import ZoneInfo
 
 from . import forecast, iteminfo, milestones, revealed, roster, rules, warcraftlogs
+from .performance import Numbers, Played, Pull
 from .importer import OTHER_RAID
 from .model import AwardInfo, ItemState, LogGroup, Post, RosterPost, UploadResult
 from .rules import COUNCIL, DISENCHANT, HANDLINGS, Vote
@@ -72,6 +73,166 @@ class Store:
     def save_raid_watches(self, watches: list[dict]) -> None:
         with self.conn:
             self._set_meta("raid_watches", json.dumps(watches))
+
+    # ---- personal raid summaries (summaries.py) -------------------------------
+
+    def raid_follows(self) -> list[dict]:
+        """The reports being followed for the summaries, as cogs/myraid.py's Follow."""
+        return json.loads(self._meta("raid_follows") or "[]")
+
+    def save_raid_follows(self, follows: list[dict]) -> None:
+        with self.conn:
+            self._set_meta("raid_follows", json.dumps(follows))
+
+    def raider(self, user_id: int) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT user_id, user_name, every FROM raiders WHERE user_id = ?", (user_id,)).fetchone()
+
+    def raider_characters(self, user_id: int | None = None) -> list[tuple[str, str, int]]:
+        """(key, name, user) of everyone who joined, or one person's."""
+        return [tuple(r) for r in self.conn.execute(
+            "SELECT key, name, user_id FROM raider_characters WHERE ?1 IS NULL OR user_id = ?1 ORDER BY at, key", (user_id,))]
+
+    def raider_owner(self, key: str) -> int | None:
+        row = self.conn.execute("SELECT user_id FROM raider_characters WHERE key = ?", (key,)).fetchone()
+        return row["user_id"] if row else None
+
+    def join_raider(self, user_id: int, user_name: str, key: str, name: str) -> None:
+        with self.conn:
+            self.conn.execute("INSERT INTO raiders(user_id, user_name, joined_at) VALUES(?, ?, ?) "
+                              "ON CONFLICT(user_id) DO UPDATE SET user_name = excluded.user_name", (user_id, user_name, self.now()))
+            self.conn.execute("INSERT OR IGNORE INTO raider_characters(key, name, user_id, at) VALUES(?, ?, ?, ?)",
+                              (key, name, user_id, self.now()))
+
+    def set_raider_every(self, user_id: int, every: bool) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE raiders SET every = ? WHERE user_id = ?", (int(every), user_id))
+
+    def forget_raider(self, user_id: int) -> None:
+        """Someone stopped: they, their characters and everything worked out about them go."""
+        for key, _, _ in self.raider_characters(user_id):
+            self.forget_raider_character(key)
+        with self.conn:
+            self.conn.execute("DELETE FROM raid_sent WHERE user_id = ?", (user_id,))
+            self.conn.execute("DELETE FROM raiders WHERE user_id = ?", (user_id,))
+
+    def forget_raider_character(self, key: str) -> None:
+        with self.conn:
+            for table in ("raider_characters", "raid_numbers", "raid_casts"):
+                self.conn.execute(f"DELETE FROM {table} WHERE key = ?", (key,))
+
+    def raider_names(self) -> dict[str, str]:
+        """Characters someone could mean when joining: the guild's, as the roster has them, by key."""
+        return {" ".join(r["name"].lower().split()): r["name"]
+                for r in self.conn.execute("SELECT name FROM ms_characters WHERE roster_seen IS NOT NULL ORDER BY name")}
+
+    def seen_in_raid(self, key: str) -> bool:
+        return self.conn.execute("SELECT 1 FROM raid_pulls, json_each(raid_pulls.players) WHERE json_each.value = ? LIMIT 1",
+                                 (key,)).fetchone() is not None
+
+    @staticmethod
+    def _raid_pull(r: sqlite3.Row) -> Pull:
+        return Pull(r["host"], r["code"], r["fight"], r["boss"], r["start"], r["length"], bool(r["kill"]), r["left"],
+                    r["lost"], r["logged"])
+
+    def has_raid_pull(self, code: str, fight: int) -> bool:
+        return self.conn.execute("SELECT 1 FROM raid_pulls WHERE code = ? AND fight = ?", (code, fight)).fetchone() is not None
+
+    def raid_twin(self, pull: Pull, clocks: int, lengths: int) -> bool:
+        """Another report has the same pull."""
+        return self.conn.execute(
+            "SELECT 1 FROM raid_pulls WHERE twin = 0 AND code <> ? AND boss = ? AND ABS(start - ?) < ? AND ABS(length - ?) < ?",
+            (pull.code, pull.boss, pull.start, clocks, pull.length, lengths)).fetchone() is not None
+
+    def add_raid_pull(self, pull: Pull, zone: str, night: str, players: list[str], *, twin: bool = False,
+                      numbers: dict[str, Numbers] | None = None) -> None:
+        with self.conn:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO raid_pulls(host, code, fight, zone, night, boss, start, length, kill, left, lost, "
+                "logged, players, twin) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (pull.host, pull.code, pull.fight, zone, night, pull.boss, pull.start, pull.length, int(pull.kill),
+                 pull.left, pull.lost, pull.logged, json.dumps(players), int(twin)))
+            for key, n in (numbers or {}).items():
+                self._add_raid_numbers(key, pull, n)
+
+    def _add_raid_numbers(self, key: str, pull: Pull, numbers: Numbers) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO raid_numbers(key, code, fight, numbers) VALUES(?, ?, ?, ?)",
+                          (key, pull.code, pull.fight, json.dumps(dataclasses.asdict(numbers), separators=(",", ":"))))
+
+    def add_raid_numbers(self, key: str, pull: Pull, numbers: Numbers) -> None:
+        with self.conn:
+            self._add_raid_numbers(key, pull, numbers)
+
+    def raid_pulls_without(self, key: str) -> list[Pull]:
+        """Pulls a character was in whose numbers weren't worked out: they hadn't joined yet."""
+        return [self._raid_pull(r) for r in self.conn.execute(
+            "SELECT * FROM raid_pulls p WHERE twin = 0 AND EXISTS (SELECT 1 FROM json_each(p.players) j WHERE j.value = ?1) "
+            "AND NOT EXISTS (SELECT 1 FROM raid_numbers n WHERE n.key = ?1 AND n.code = p.code AND n.fight = p.fight) "
+            "ORDER BY start", (key,))]
+
+    def raid_pulls_of(self, night: str) -> list[Pull]:
+        return [self._raid_pull(r) for r in self.conn.execute(
+            "SELECT * FROM raid_pulls WHERE night = ? AND twin = 0 ORDER BY start", (night,))]
+
+    def raid_zones(self, night: str, code: str | None = None) -> list[str]:
+        return [r["zone"] for r in self.conn.execute(
+            "SELECT zone FROM raid_pulls WHERE night = ?1 AND twin = 0 AND (?2 IS NULL OR code = ?2) ORDER BY start", (night, code))]
+
+    def raid_night_of_pull(self, code: str, fight: int) -> str | None:
+        row = self.conn.execute("SELECT night FROM raid_pulls WHERE code = ? AND fight = ?", (code, fight)).fetchone()
+        return row["night"] if row else None
+
+    def raid_nights_in(self, code: str) -> list[str]:
+        """The nights a report has pulls of, that no other report had first."""
+        return [r["night"] for r in self.conn.execute(
+            "SELECT DISTINCT night FROM raid_pulls WHERE code = ? AND twin = 0 ORDER BY night", (code,))]
+
+    def raid_played(self, key: str, night: str) -> list[Played]:
+        """A character's pulls of a night with their numbers, in order."""
+        return [(self._raid_pull(r), Numbers.load(json.loads(r["numbers"]))) for r in self.conn.execute(
+            "SELECT p.*, n.numbers FROM raid_pulls p JOIN raid_numbers n ON n.code = p.code AND n.fight = p.fight "
+            "WHERE n.key = ? AND p.night = ? AND p.twin = 0 ORDER BY p.start", (key, night))]
+
+    def raid_nights_of(self, key: str, before: str, most: int) -> list[str]:
+        """A character's raid nights before one, newest first."""
+        return [r["night"] for r in self.conn.execute(
+            "SELECT DISTINCT p.night FROM raid_pulls p JOIN raid_numbers n ON n.code = p.code AND n.fight = p.fight "
+            "WHERE n.key = ? AND p.night < ? AND p.twin = 0 ORDER BY p.night DESC LIMIT ?", (key, before, most))]
+
+    def raid_casts_until(self, code: str) -> int:
+        """How far into a report the long cooldowns have been read (ms)."""
+        return int(self._meta(f"raid_casts:{code}") or 0)
+
+    def add_raid_casts(self, code: str, casts: list[tuple[str, str, int]], until: int) -> None:
+        with self.conn:
+            self.conn.executemany("INSERT OR IGNORE INTO raid_casts(key, spell, at) VALUES(?, ?, ?)", casts)
+            self._set_meta(f"raid_casts:{code}", str(until))
+
+    def raid_casts(self, key: str) -> dict[str, list[int]]:
+        out: dict[str, list[int]] = {}
+        for r in self.conn.execute("SELECT spell, at FROM raid_casts WHERE key = ? ORDER BY at", (key,)):
+            out.setdefault(r["spell"], []).append(r["at"])
+        return out
+
+    def raid_was_sent(self, user_id: int, what: str) -> bool:
+        return self.conn.execute("SELECT 1 FROM raid_sent WHERE user_id = ? AND what = ?", (user_id, what)).fetchone() is not None
+
+    def mark_raid_sent(self, user_id: int, what: str) -> None:
+        with self.conn:
+            self.conn.execute("INSERT OR IGNORE INTO raid_sent(user_id, what, at) VALUES(?, ?, ?)", (user_id, what, self.now()))
+
+    def note_unknown(self, kind: str, name: str, who: str, zone: str, host: str, code: str, fight: int) -> None:
+        """A boss or spec the summaries don't know. The first sighting is the one that's kept."""
+        with self.conn:
+            self.conn.execute("INSERT OR IGNORE INTO raid_unknown(kind, name, who, zone, host, code, fight) "
+                              "VALUES(?, ?, ?, ?, ?, ?, ?)", (kind, name, who, zone, host, code, fight))
+
+    def unknown_to_tell(self) -> list[dict]:
+        return [dict(r) for r in self.conn.execute("SELECT * FROM raid_unknown WHERE told_at IS NULL ORDER BY code, kind, name")]
+
+    def mark_unknown_told(self, unknown: list[dict]) -> None:
+        with self.conn:
+            self.conn.executemany("UPDATE raid_unknown SET told_at = ? WHERE kind = ? AND name = ?",
+                                  [(self.now(), u["kind"], u["name"]) for u in unknown])
 
     # ---- items -------------------------------------------------------------
 

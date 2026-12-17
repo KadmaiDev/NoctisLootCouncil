@@ -78,7 +78,7 @@ Decisions made in Discord always win. A decision set in game (`/nlc council ...`
 ### 1. Create the Discord application
 
 1. Go to https://discord.com/developers/applications, **New Application**, name it "Noctis Loot".
-2. **Bot** tab: **Reset Token** and copy the token (it goes in `.env` as `DISCORD_TOKEN`). No privileged intents are needed (Message Content only if you use `CHANNEL_IN_GAME_CHAT` or `CHANNEL_RAID_LOGS`, below).
+2. **Bot** tab: **Reset Token** and copy the token (it goes in `.env` as `DISCORD_TOKEN`). No privileged intents are needed (Message Content only if you use `CHANNEL_IN_GAME_CHAT`, `CHANNEL_RAID_LOGS` or `CHANNEL_RAID_LINKS`, below).
 3. **OAuth2 → URL Generator**: scopes **`bot`** and **`applications.commands`**; bot permissions **View Channels, Send Messages, Embed Links, Attach Files, Read Message History**. (Attach Files is for the drawn item titles on #loot-items and #loot-officers. Manage Messages isn't needed: the bot only edits its own posts.) Open the generated link and add the bot to the server. The same link by hand, with your application ID:
    `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=bot+applications.commands&permissions=117760`
 
@@ -101,10 +101,13 @@ Copy `.env.example` to `.env` and fill it in. Turn on Developer Mode in Discord 
 | `CHANNEL_LOOT_OFFICERS`, `CHANNEL_LOOT_ITEMS`, `CHANNEL_LOOT_PRIORITIES`, `CHANNEL_LOOT_LOG` | channel IDs |
 | `CHANNEL_IN_GAME_CHAT` | optional: the channel the game's guild chat link posts in. The bot deletes that link's "Sent a message to guild chat but has not yet linked their Discord account." lines there, as they arrive and when it starts; nothing else in the channel is touched, and no text is kept. Needs **Message Content Intent** on (Bot tab; turn it on first, or the bot can't connect) and **Manage Messages** in that channel |
 | `CHANNEL_RAID_LOGS` | optional: the channel where officers post raid logs and the bot answers with a raid check (below). Only officers' messages are looked at. Needs **Message Content Intent** on (turn it on first, or the bot can't connect), and View, Send, Attach Files and Read History in that channel |
+| `RAID_SUMMARIES` | optional: [personal raid summaries](#personal-raid-summaries). `owner` to try them yourself first (only the bot's owner can join), `on` for everyone, empty for off. Needs `WCL_CLIENT_ID` and `WCL_CLIENT_SECRET` |
+| `CHANNEL_RAID_LINKS` | optional, for the summaries: another channel where people link Warcraft Logs reports. The bot only reads it (View and Read History are enough; **Message Content Intent** on) |
+| `OWNER_ID` | optional: the Discord user ID of whoever is told when a log has a boss or spec the summaries don't know (default: the Discord application's owner) |
 | `API_HOST`, `API_PORT` | where the API listens (default `127.0.0.1:8080`) |
 | `VOTES_TO_DECIDE` | votes an option needs (default 3) |
 | `DB_PATH` | the SQLite database (default `data/noctis-loot.db`) |
-| `WCL_CLIENT_ID`, `WCL_CLIENT_SECRET` | optional, for `/loot wcl` and the raid check: a client from warcraftlogs.com → API clients (any redirect URL, not a public client). For WoW: Forever's reports, the client's owner also has to choose "Use New Limits" on forever.warcraftlogs.com/profile |
+| `WCL_CLIENT_ID`, `WCL_CLIENT_SECRET` | optional, for `/loot wcl`, the raid check and the raid summaries: a client from warcraftlogs.com → API clients (any redirect URL, not a public client). For WoW: Forever's reports, the client's owner also has to choose "Use New Limits" on forever.warcraftlogs.com/profile |
 | `TIMEZONE` | for raid nights and dates in posts (default `Europe/London`; a raid night runs until 06:00) |
 | `RELEASE_CHECK` | `0` turns off the companion's update notice (the bot asks GitHub for the newest companion release about once an hour; default on) |
 | `REVEALED_WATCH` | `1` turns on [epics seen by other players](#epics-seen-by-other-players): the bot reads one page of foreverchanges.pro every six hours (default off) |
@@ -208,6 +211,10 @@ Everything is in the one SQLite file. A consistent copy while the bot runs: `sql
 | `/roster forecast [channel] [show]` | officers | Just for you: shows or changes the [road to max level](#road-to-max-level) channel. |
 | `/loot wcl <link>` | officers | Links a Warcraft Logs report to its night's #loot-log post: "Warcraft Logs" under the heading, and each boss heading to that boss's kill (the last one before its loot went out). The post that takes it is the one on the report's night whose loot falls in the report's time; a report linked before the upload is used once the loot comes. Linking another report that holds that night's loot replaces it. The report must be public or unlisted. Needs `WCL_CLIENT_ID` and `WCL_CLIENT_SECRET`. |
 | `/raidcheck [link] [file]` | officers | The raid check (below) for a Warcraft Logs report or a combat log file, shown only to you. |
+| `/myraid join <character>` | everyone | [A private summary of your own play](#personal-raid-summaries) from every raid, from then on. Join again with another character for an alt. |
+| `/myraid when`, `/myraid last`, `/myraid stop` | everyone | After each pull or for the night only; your newest raid's summary again, shown only to you; no more of them, and what was kept about you is deleted. |
+| `/myraid panel` | officers | Posts a message with a button to join. |
+| `/myraid list`, `/myraid unlink <character>` | officers | Who gets summaries for which character, and undoing a wrong one. Neither shows anyone's summaries. |
 
 The posts are edited in place as votes, priorities, suggestions and uploads change things; restarting the bot never reposts. If a post is deleted, the bot posts it again on the next change.
 
@@ -225,9 +232,31 @@ Post a Warcraft Logs link, or the game's own combat log (`WoWCombatLog-….txt`,
 
 Raid buffs (Fortitude, Mark of the Wild, Kings, Intellect, Spirit) are read from what falls off people as they die, the only moment a log shows them for certain. The game's list at the pull leaves some flasks and elixirs out, Forever's own among them (the Flasks of Natural Accuracy, Aggression and Precision). Those show only when they run out; the bot then counts them for the two hours (an elixir: one) before that. Someone whose flask hasn't run out yet looks the same as someone without, so the picture's count is what was seen, and nobody is called out over it. Food is only ever on that list, so the picture shows the pulls it was seen at, and the advice leaves it out.
 
-**During a raid**, run Warcraft Logs' uploader in live mode and post the report's link once, before the first pull if you like. The bot keeps that one post up to date: within a minute or two of each pull reaching Warcraft Logs, the figures take it in, with a line for the last pull on its own ("**Pull 14**, Ancient of Decay, wipe at 12% after 2:10: Thunder Clap 8%, Demo Shout or Roar 50%."). It stops an hour after the last thing in the report, or when the post is deleted. Looking costs about 1 of the API's 1000 points an hour each minute, and bringing the post up to date about 12.
+**During a raid**, run Warcraft Logs' uploader in live mode and post the report's link once, before the first pull if you like. The bot keeps that one post up to date: within a minute or two of each pull reaching Warcraft Logs, the figures take it in, with a line for the last pull on its own ("**Pull 14**, Ancient of Decay, wipe at 12% after 2:10: Thunder Clap 8%, Demo Shout or Roar 50%."). It stops an hour after the last thing in the report, or when the post is deleted. Looking costs about 1 of the API's 1000 points an hour each minute, and bringing the post up to date about 12 (less with the summaries below on: pulls already fetched for them aren't asked for again).
 
-**Check again** under the answer reads a Warcraft Logs report once more, whenever you like. Nothing of a log is stored: a file is read in memory and forgotten, and for a report being followed only the link and where the post is are kept, until it's over. Files can be 100 MB at most (and no bigger than Discord lets you post). The file reader follows the modern client's log format and hasn't been tried on a file from WoW: Forever yet.
+**Check again** under the answer reads a Warcraft Logs report once more, whenever you like. The raid check stores nothing of a log: a file is read in memory and forgotten, and for a report being followed only the link and where the post is are kept, until it's over. Files can be 100 MB at most (and no bigger than Discord lets you post). The file reader follows the modern client's log format and hasn't been tried on a file from WoW: Forever yet.
+
+### Personal raid summaries
+
+For raiders who want it: a short private message about their own play, after each boss pull while the raid is being logged and once for the night.
+
+> **Ancient of Decay** · try 15, boss at 30% · 3:48
+> **Went well**
+> - Holy Shield was up for 100% of the hits you took (your earlier tries: 83%).
+>
+> **For next time**
+> - You died at 2:43 to Rotting Breath and melee hits. Templar's Bulwark was ready: press it when you get low.
+
+`/myraid join` once, with a character's name, covers every raid from then on: whenever someone links a Warcraft Logs report in `CHANNEL_RAID_LOGS` or `CHANNEL_RAID_LINKS` that has the character in it. Run Warcraft Logs' uploader in live mode and link the report at the start, and each pull's message comes a minute or two after the pull; a report linked after the raid gives the night's message only.
+
+- **You're only compared with yourself**: your earlier tries on that boss that night, else the last raid that had it, else your last raid. No ranks, no averages, and nobody else is named.
+- **At most two things that went well and two for next time**, the ones that matter for your class and role, and what hit you that you could have avoided.
+- **Only what the log proves.** Pulls you were alive for less than 40 seconds of aren't judged, nor is what happens once a third of the raid is dead. Flasks and food are left out (see above), and so are jobs several people share.
+- **Only you see yours.** The messages are direct messages; officers can see who joined with which character, to undo a wrong one, but not the summaries. Anyone can name any character nobody else has, since Forever links none to Discord accounts.
+
+It knows the bosses in [`bot/bosses.py`](bot/bosses.py) and the specs in [`bot/specs.py`](bot/specs.py). On another boss the message covers how you played, for another spec deaths and the boss, and it says so; the bot's owner gets a direct message, once for each, saying what's missing and in which log.
+
+**What's kept.** A report is fetched only if someone who joined is in it, each pull once (from 2 of the API's points, for a short one); the same raid logged by two people is read once. The pulls' events are kept as files beside the database for 30 days. In the database: who joined with which character, and for those characters a small set of numbers for each pull, so raids can be compared. `/myraid stop` deletes a person's. If their direct messages are closed, joining says so and sets nothing up.
 
 ### The loot page
 
