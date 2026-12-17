@@ -69,8 +69,8 @@ class ProgressCog(commands.Cog):
                 self._follow(Follow(host, code, int(time.time())))
 
     def _follow(self, follow: Follow) -> None:
-        # One that has been looked at and kept is a raid that's going on.
-        kept, gone = follows.added(self.follows, follow, lambda f: f.pulls >= 0)
+        # One that has been looked at and kept is a raid that's going on; one an officer added is the guild's.
+        kept, gone = follows.added(self.follows, follow, lambda f: f.pulls >= 0 or f.ours)
         self._save(kept)
         for f in gone:
             log.warning("Too many reports at once: %s isn't read for the raid progress", f.code)

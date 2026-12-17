@@ -317,8 +317,8 @@ class LootCog(commands.Cog):
             raise UserError("Pick the drop from the list that appears as you type.")
         back, name = who.strip().lower() == "none", " ".join(who.split())
         name = self.bot.store.raider_names().get(name.lower(), name)
-        dropped, _, got, i = found
-        self.bot.store.set_drop_winner(dropped, i, got[i], None if back else name, interaction.user.display_name)
+        dropped, night, got, i = found
+        self.bot.store.set_drop_winner(night.raid, dropped, i, got[i], None if back else name, interaction.user.display_name)
         self.bot.notify()
         item = f"**{render.md(dropped.item)}**"
         await reply(interaction, f"{item} is back to what the game saw." if back else f"{item} → **{render.md(name)}**.", ephemeral=True)

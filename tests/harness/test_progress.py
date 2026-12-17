@@ -168,6 +168,20 @@ async def test_added_before_the_first_pull(guild, board):
     assert len(board.cog.follows) == 1
 
 
+async def test_one_an_officer_added_is_never_let_go(guild, board):
+    """Added before the bot's first look at it, and then links by the dozen."""
+    board.wcl.players = [f"Stranger Danger{c}" for c in "abcdefghij"]
+    await linked(guild, board)
+    await guild.slash(guild.officers[0], "progress add", link=LINK)
+    assert board.cog.follows[0].pulls == -1 and board.cog.follows[0].ours
+    for n in range(25):
+        board.cog._follow(type(board.cog.follows[0])(HOST, f"Old{n:013d}", 0))
+    assert board.cog.follows[0].code == CODE and len(board.cog.follows) == 20
+    board.wcl.pull("Bandalar", kill=True)
+    await board.cog.look(board.cog.follows[0])
+    await shows(guild, "1 of 2 bosses down")
+
+
 async def test_another_games_report_is_left_alone_unless_an_officer_adds_it(guild, board):
     board.wcl.guild = "Noctis"
     board.wcl.pull("Bandalar", kill=True)

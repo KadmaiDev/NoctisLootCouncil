@@ -414,6 +414,7 @@ CREATE INDEX IF NOT EXISTS receipts_item ON receipts(item_id, who_key, at);
 CREATE TABLE IF NOT EXISTS loot_said (
     id      INTEGER PRIMARY KEY,
     item_id INTEGER NOT NULL,
+    raid    TEXT NOT NULL,                       -- the instance's name, as the history has it
     at      INTEGER NOT NULL,                    -- when it dropped
     copy    INTEGER NOT NULL,                    -- which of its copies, from 0
     was     TEXT NOT NULL,                       -- who the games said got that one; '' if none did
@@ -466,19 +467,21 @@ def connect(path: pathlib.Path | str) -> sqlite3.Connection:
         conn.execute("UPDATE item_info SET stats = NULL WHERE found = 1 AND slot IS NULL")
         conn.execute("INSERT INTO meta(key, value) VALUES('slot_rows', '1')")
         conn.commit()
+    # Kept before uploads were checked for them (upload.py): a time no clock shows, or too many of one drop.
+    for table in ("drops", "receipts", "loot_said"):
+        conn.execute(f"DELETE FROM {table} WHERE at NOT BETWEEN 0 AND ?", (LAST_TIME,))
     # 2026-12-17: corrections were kept by the drop's row for a day.
     if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'drop_winners'").fetchone():
         conn.executescript("""BEGIN;
-            INSERT INTO loot_said(item_id, at, copy, was, who, set_by, set_at)
-                SELECT d.item_id, d.at, 0, '', w.who, w.set_by, w.at FROM drop_winners w JOIN drops d ON d.id = w.drop_id
+            INSERT INTO loot_said(item_id, raid, at, copy, was, who, set_by, set_at)
+                SELECT d.item_id, COALESCE(i.name, 'Raid'), d.at, 0, '', w.who, w.set_by, w.at
+                FROM drop_winners w JOIN drops d ON d.id = w.drop_id LEFT JOIN instances i ON i.id = d.inst
                 UNION ALL
-                SELECT r.item_id, r.at, 0, r.who, w.who, w.set_by, w.at FROM drop_winners w JOIN receipts r ON r.id = -w.drop_id;
+                SELECT r.item_id, COALESCE(i.name, 'Raid'), r.at, 0, r.who, w.who, w.set_by, w.at
+                FROM drop_winners w JOIN receipts r ON r.id = -w.drop_id LEFT JOIN instances i ON i.id = r.inst;
             DROP TRIGGER IF EXISTS drops_gone;
             DROP TABLE drop_winners;
             COMMIT;""")
-    # Kept before uploads were checked for them (upload.py): a time no clock shows, or too many of one drop.
-    for table in ("drops", "receipts"):
-        conn.execute(f"DELETE FROM {table} WHERE at NOT BETWEEN 0 AND ?", (LAST_TIME,))
     conn.execute("UPDATE drops SET n = ? WHERE n > ?", (MAX_COPIES, MAX_COPIES))
     conn.commit()
     return conn

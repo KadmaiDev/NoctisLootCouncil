@@ -223,3 +223,19 @@ def test_spells_that_share_a_cooldown_count_together():
     uses, room = performance._pace(n, ("Aimed Shot", "Multi-Shot"), Cooldowns([]))
     assert uses == 10 and round(room) == 11
     assert all(s in performance.TIMED for spec in specs.SPECS.values() for group in spec.core for s in group)
+
+
+def test_what_was_pressed_after_the_wipe_is_no_advice():
+    pull = Pull("h", "c", 1, "Nobody Known", 1_000_000_000, 120_000, False, 50, 60_000)
+    n = Numbers(cls="Druid", spec="Restoration Druid", life=[[0, 60_000]], low_mana=20_000, used={"Innervate": [90_000]})
+    cd, bad = Cooldowns([], {"Innervate": [pull.start - 3_600_000]}), []
+    performance._mana((pull, n), cd, bad)
+    assert "Innervate was ready and went unused" in bad[0][1] and "1:30" not in bad[0][1]
+    bad.clear()
+    performance._big((pull, n), ("Innervate",), cd, bad)  # ready all through, and pressed only once it was over
+    assert not any("1 use" in line for _, line in bad)
+    maker = PullMaker(1, 0, 120, boss="Khalith the Dreadspinner").usual()
+    for who in (TANK, PRIEST, RET):
+        maker.die(who, 60)
+    maker.add("mydebuffs", 90, "applydebuff", BOSS, ROGUE, 1308207)
+    assert bosses.khalith(PullLog(maker.saved()), ROGUE, False).chased == 0

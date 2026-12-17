@@ -264,6 +264,29 @@ async def test_three_who_ask_at_once_are_one_request(monkeypatch):
     assert [await w for w in waiting] == [(5, 0)] * 4 and sorted(asked) == sorted([CODE, "B" * 16])
 
 
+async def test_many_reports_at_once_share_the_hours_points(monkeypatch):
+    """Twenty raids being logged, looked at every minute for an hour; and then only one."""
+    api, asked, now = warcraftlogs.Api("id", "secret"), [], [0.0]
+
+    async def ask(session, host, query, variables, *more):
+        asked.append(variables["code"])
+        return {"endTime": 5000, "fights": []}
+    monkeypatch.setattr(api, "_ask", ask)
+    monkeypatch.setattr(warcraftlogs.time, "monotonic", lambda: now[0])
+
+    async def minutes(n, codes):
+        asked.clear()
+        for _ in range(n):
+            for code in codes:
+                await api.progress(None, FOREVER, code)
+            now[0] += 60
+        return len(asked)
+    codes = [f"{n:016d}" for n in range(20)]
+    assert await minutes(60, codes) <= 320 and set(asked) == set(codes)
+    await minutes(10, codes[:1])
+    assert await minutes(10, codes[:1]) == 10  # one raid is looked at every minute
+
+
 async def test_why_a_site_refuses_the_key():
     async def ask(*refuse):
         with pytest.raises(WclError) as e:

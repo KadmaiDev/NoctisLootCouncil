@@ -15,6 +15,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
+from typing import Callable
 
 import discord
 from discord import app_commands
@@ -29,6 +30,7 @@ from ..summaries import key_of
 log = logging.getLogger("noctis")
 
 LOOK_EVERY = 60  # seconds
+STRANGERS_EVERY = 15 * 60  # a report with nobody in it who joined
 LIVE_FOR = 60 * 60  # a report whose last event is newer than this is still being logged
 FOLLOW_FOR = 12 * 60 * 60
 FRESH_FOR = 15 * 60  # a pull that ended longer ago than this is left to the night's message
@@ -46,6 +48,7 @@ class Follow:
     since: int
     pulls: int = -1
     sending: bool = False  # the raid is over and read: only its messages are left to send
+    strangers: bool = False  # nobody in it has joined: looked at now and then, in case someone does
 
 
 class JoinForm(discord.ui.Modal):
@@ -92,6 +95,7 @@ class MyRaidCog(commands.Cog):
         self._task: asyncio.Task | None = None
         self._pruned = 0.0
         self.waits = follows.Waits()
+        self._quiet: dict[str, float] = {}  # reports of strangers, and when to look again
 
     async def cog_load(self) -> None:
         self._task = asyncio.create_task(self._keep_looking())
@@ -131,7 +135,8 @@ class MyRaidCog(commands.Cog):
         if any(f.code == code for f in self.follows):
             return
         # One that has been looked at and kept is a raid that's going on, or has messages to send.
-        kept, gone = follows.added(self.follows, Follow(host, code, int(time.time())), lambda f: f.pulls >= 0 or f.sending)
+        kept, gone = follows.added(self.follows, Follow(host, code, int(time.time())),
+                                   lambda f: f.sending or f.pulls >= 0 and not f.strangers)
         self._save(kept)
         for f in gone:
             log.warning("Too many reports at once: %s isn't read for the raid summaries", f.code)
@@ -144,7 +149,7 @@ class MyRaidCog(commands.Cog):
         await self.bot.wait_until_ready()
         while True:
             for follow in list(self.follows):
-                if self.waits.waiting(follow.code):
+                if self.waits.waiting(follow.code) or time.monotonic() < self._quiet.get(follow.code, 0):
                     continue
                 try:
                     await self.look(follow)
@@ -170,7 +175,10 @@ class MyRaidCog(commands.Cog):
             ended_at, pulls = await self.summaries.wcl.progress(self.bot._session(), follow.host, follow.code)
             over = now - ended_at >= LIVE_FOR or now - follow.since > FOLLOW_FOR
             if pulls != follow.pulls or over:
-                await self.summaries.update(self.bot._session(), follow.host, follow.code)
+                new = await self.summaries.update(self.bot._session(), follow.host, follow.code)
+                follow.strangers = new is None
+                if new is None:
+                    self._quiet[follow.code] = time.monotonic() + STRANGERS_EVERY
         except warcraftlogs.WclError as exc:
             log.warning("Could not read report %s for the raid summaries: %s", follow.code, exc)
             self.waits.failed(follow.code)
@@ -195,19 +203,25 @@ class MyRaidCog(commands.Cog):
 
     def _drop(self, follow: Follow) -> None:
         self.waits.worked(follow.code)
+        self._quiet.pop(follow.code, None)
         self._save([f for f in self.follows if f.code != follow.code])
 
     # ---- the messages ----------------------------------------------------------
 
-    async def direct(self, user_id: int, messages: list[str | discord.ui.LayoutView]) -> bool:
-        """Sends someone direct messages. False if they don't take them."""
+    async def direct(self, user_id: int, messages: list[str | discord.ui.LayoutView],
+                     still: Callable[[], bool] = lambda: True) -> bool:
+        """Sends someone direct messages. False if they don't take them. `still`: whether they may have
+        them, asked right before each is sent."""
         try:
             user = self.bot.get_user(user_id) or await self.bot.fetch_user(user_id)
+            channel = user.dm_channel or await user.create_dm()
             for message in messages:
+                if not still():
+                    break
                 if isinstance(message, str):
-                    await user.send(message, allowed_mentions=NO_MENTIONS, suppress_embeds=True)
+                    await channel.send(message, allowed_mentions=NO_MENTIONS, suppress_embeds=True)
                 else:
-                    await user.send(view=message, allowed_mentions=NO_MENTIONS)
+                    await channel.send(view=message, allowed_mentions=NO_MENTIONS)
             return True
         except (discord.Forbidden, discord.NotFound):
             return False
@@ -215,24 +229,27 @@ class MyRaidCog(commands.Cog):
     async def _send_once(self, user_id: int, key: str, what: str, cards: list[discord.ui.LayoutView]) -> bool:
         """Sends them one after another, each once. False if Discord failed and the rest is to be tried again."""
         store = self.bot.store
+
+        def theirs() -> bool:
+            return store.raider_owner(key) == user_id
         if not cards or store.raid_was_sent(user_id, what):
             return True
         for n, card in enumerate(cards):
-            if store.raider_owner(key) != user_id:
+            if not theirs():
                 return True  # they stopped, or an officer undid it, while others' were being sent
             page = f"{what}#{n}"
             if store.raid_was_sent(user_id, page):
                 continue
             try:
-                if not await self.direct(user_id, [card]):
+                if not await self.direct(user_id, [card], theirs):
                     log.warning("A raider's direct messages are closed: their summary wasn't sent")
                     break
             except discord.HTTPException as exc:
                 log.warning("Could not send a raid summary: %s", exc)
                 return False
-            if len(cards) > 1:
+            if len(cards) > 1 and theirs():
                 store.mark_raid_sent(user_id, page)
-        if store.raider_owner(key) == user_id:
+        if theirs():
             store.mark_raid_sent(user_id, what)
         return True
 
@@ -326,6 +343,9 @@ class MyRaidCog(commands.Cog):
             raise UserError("I can't send you direct messages, so nothing was set up. Turn on **Direct Messages** for this server "
                             "(right-click the server → Privacy Settings), then join again.")
         store.join_raider(user.id, user.display_name, key, name)
+        self._quiet.clear()  # they may be in one of those: each is read at the next look
+        for follow in self.follows:
+            follow.pulls = -1 if follow.strangers else follow.pulls
         raids = await self.summaries.catch_up(key)
         said = f"Done: you'll get private summaries for **{render.md(name)}** from every guild raid that's logged. I've just sent you a test message."
         if raids:
@@ -365,6 +385,8 @@ class MyRaidCog(commands.Cog):
             raise UserError("There's no raid with your character in it yet. It starts with the next log that's posted.")
         night, key, name = newest
         for card in self._night(key, name, night):
+            if self.bot.store.raider_owner(key) != interaction.user.id:
+                raise UserError(f"You no longer get the summaries for {render.md(name)}.")
             await interaction.followup.send(view=card, ephemeral=True, allowed_mentions=NO_MENTIONS)
 
     @group.command(name="stop", description="No more summaries, and delete what was kept about you")

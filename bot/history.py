@@ -32,6 +32,7 @@ class Word:
     """What an officer said of one copy of a drop (/loot winner)."""
     id: int
     who: str
+    at: int  # when it dropped, as far as was known then
     was: str = ""  # who had it until then; '' if that wasn't noted
     copy: int = 0  # and which of the copies it was
 
@@ -55,7 +56,6 @@ class Drop:
     boss: str | None  # None: trash, or not known
     emoji: str = ""
     url: str | None = None
-    words: tuple[Word, ...] = ()  # what officers said
 
 
 @dataclass(frozen=True)
@@ -65,6 +65,7 @@ class Night:
     drops: list[Drop] = field(default_factory=list)
     awards: dict[int, list[Winner]] = field(default_factory=dict)  # by item, in order
     receipts: dict[int, list[Winner]] = field(default_factory=dict)
+    words: dict[int, list[Word]] = field(default_factory=dict)  # what officers said, in order
 
 
 def how(award: AwardInfo) -> str:
@@ -78,15 +79,18 @@ def how(award: AwardInfo) -> str:
 
 
 def _deal(events: Sequence[Winner], drops: Sequence[Drop]) -> dict[int, list[Winner]]:
-    """Which drop each award or receipt was of, by the drop's number: the same boss's where that's known,
-    else the last one before it that still has a copy to give."""
+    """Which drop each award or receipt was of, by the drop's number: the same boss's, else one of no known
+    boss, and of those the last one before it that still has a copy to give."""
     out: dict[int, list[Winner]] = {d.id: [] for d in drops}
     bosses = {d.boss for d in drops if d.boss}
+
+    def fits(w: Winner, d: Drop) -> int:
+        return 0 if not w.boss or w.boss == d.boss else 2 if d.boss else 1
     for w in sorted(events, key=lambda w: (w.boss not in bosses, w.at)):
         left = [d for d in drops if len(out[d.id]) < d.copies]
         if not left:
             break
-        out[min(left, key=lambda d: (bool(w.boss and d.boss and w.boss != d.boss), _apart(d.at, w.at))).id].append(w)
+        out[min(left, key=lambda d: (fits(w, d), _apart(d.at, w.at))).id].append(w)
     return out
 
 
@@ -102,36 +106,32 @@ def copies(night: Night) -> dict[int, list[Copy]]:
     for d in sorted(night.drops, key=lambda d: d.at):
         by_item.setdefault(d.item_id, []).append(d)
     for item_id, drops in by_item.items():
+        handed: dict[int, set[str]] = {}  # everyone the games have with each drop
         awards, receipts = (_deal(kind.get(item_id, []), drops) for kind in (night.awards, night.receipts))
         for d in drops:
             # Whoever received it and then handed it on isn't who got it: awards come first, and the
             # receipts after them only fill the copies that are left.
             got, rest = sorted(awards[d.id], key=lambda w: w.at), sorted(receipts[d.id], key=lambda w: w.at)
+            handed[d.id] = {w.who.lower() for w in [*got, *rest]}
             for w in got:
                 if same := next((r for r in rest if r.who.lower() == w.who.lower()), None):
                     rest.remove(same)
             found: list[Winner | None] = [*got, *rest][:d.copies]
             out[d.id] = [Copy(w, w.who if w else "") for w in found + [None] * (d.copies - len(found))]
-            for word in d.words:
-                _correct(out[d.id], word)
+        for word in night.words.get(item_id, []):
+            # The drop that went to whom they corrected, else the one it was said of.
+            drop = min(drops, key=lambda d: (bool(word.was) and word.was.lower() not in handed[d.id],
+                                             _apart(d.at, word.at), abs(d.at - word.at)))
+            _correct(out[drop.id], word)
     return out
 
 
 def _correct(got: list[Copy], word: Word) -> None:
-    """Puts an officer's word in the place of the copy it was said of: the one that went to whom they
-    corrected, else one the games now agree on, else by its place. The others stay as they are."""
-    free = [i for i, c in enumerate(got) if c.word is None]
-
-    def to(who: str) -> int | None:
-        return next((i for i in free if got[i].was.lower() == who.lower()), None)
-    at = to(word.was) if word.was else None
-    if at is None:
-        at = to(word.who)
-    if at is None and not word.was:
-        at = to("")
-    if at is None:
-        at = word.copy if word.copy in free else next(iter(free), None)
-    if at is not None:
+    """Puts an officer's word in the place of the copy it was said of: the one that still stands as it did
+    then, else one the games now agree on, else by its place. The others stay as they are."""
+    free = sorted((i for i, c in enumerate(got) if c.word is None), key=lambda i: i != word.copy)
+    if free:
+        at = next((i for who in (word.was, word.who, "") for i in free if got[i].was.lower() == who.lower()), free[0])
         known = got[at].winner
         got[at] = Copy(known if known and known.who.lower() == word.who.lower() else Winner(word.who), got[at].was, word)
 

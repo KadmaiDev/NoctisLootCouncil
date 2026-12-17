@@ -1,6 +1,8 @@
 """The loot history: who got what, from what several officers' games say (bot/history.py and the store)."""
 from __future__ import annotations
 
+from zoneinfo import ZoneInfo
+
 import pytest
 
 from bot import db, history, rules
@@ -29,9 +31,9 @@ def send(store: Store):
 
 def say(store: Store, now: str | None, who: str | None) -> None:
     """/loot winner, on the copy that `now` has."""
-    d, i, got = next((d, i, c) for n in store.history_nights() for d in n.drops for i, c in enumerate(history.copies(n)[d.id])
+    raid, d, i, got = next((n.raid, d, i, c) for n in store.history_nights() for d in n.drops for i, c in enumerate(history.copies(n)[d.id])
                      if (c.winner and c.winner.who) == now)
-    store.set_drop_winner(d, i, got, who, "Seren")
+    store.set_drop_winner(raid, d, i, got, who, "Seren")
 
 
 def test_loot_chat_says_who_received_it(send):
@@ -164,14 +166,84 @@ def test_what_was_kept_before_is_put_right_at_the_start(tmp_path):
     path = tmp_path / "bot.db"
     conn = db.connect(path)
     conn.execute("INSERT INTO drops(id, item_id, src, at, inst, n) VALUES(3, 1, 'e663', ?, 409, 1000000)", (AT,))
+    conn.execute("INSERT INTO instances(id, name) VALUES(409, 'Molten Core')")
     conn.executemany("INSERT INTO receipts(id, item_id, who_key, who, at, inst) VALUES(?, ?, ?, ?, ?, 409)",
                      [(1, 1, "ilsa marrow", "Ilsa Marrow", AT * 1000), (2, 2, "doran pike", "Doran Pike", AT)])
     conn.executescript("""CREATE TABLE drop_winners (drop_id INTEGER PRIMARY KEY, who TEXT, set_by TEXT, at INTEGER);
         CREATE TRIGGER drops_gone AFTER DELETE ON drops BEGIN DELETE FROM drop_winners WHERE drop_id = OLD.id; END;
-        INSERT INTO drop_winners VALUES(3, 'Bran Holloway', 'Seren', 5), (-2, 'Corvin Dusk', 'Seren', 6), (99, 'Nobody Now', 'Seren', 7);""")
+        INSERT INTO drop_winners VALUES(3, 'Bran Holloway', 'Seren', 5), (-2, 'Corvin Dusk', 'Seren', 6), (-1, 'Wren Hollow', 'Seren', 8), (99, 'Nobody Now', 'Seren', 7);""")
     conn.close()
     conn = db.connect(path)
-    assert [tuple(r) for r in conn.execute("SELECT item_id, at, was, who FROM loot_said ORDER BY item_id")] == [
-        (1, AT, "", "Bran Holloway"), (2, AT, "Doran Pike", "Corvin Dusk")]
+    assert [tuple(r) for r in conn.execute("SELECT item_id, raid, at, was, who FROM loot_said ORDER BY item_id")] == [
+        (1, "Molten Core", AT, "", "Bran Holloway"), (2, "Molten Core", AT, "Doran Pike", "Corvin Dusk")]
     assert conn.execute("SELECT COUNT(*) FROM receipts").fetchone()[0] == 1 and conn.execute("SELECT n FROM drops").fetchone()[0] == 40
+    conn.execute("INSERT INTO loot_said(item_id, raid, at, copy, was, who, set_by, set_at) VALUES(1, 'Molten Core', ?, 0, '', 'X Y', 'Seren', 1)",
+                 (AT * 1000,))
+    conn.commit()
+    conn.close()
+    assert len(Store(db.connect(path), ZoneInfo("Europe/London")).history_nights()) == 1  # nothing in it stops the posts
     assert db.connect(path).execute("SELECT COUNT(*) FROM loot_said").fetchone()[0] == 2
+
+
+def test_an_award_naming_its_boss_goes_past_a_drop_of_no_known_boss(send):
+    text = send(drops=[(1, 0, "e663", 1), (1, 1000, "n7", 1)], awards=[(1, "Doran Pike", 1030, "ms", None)], boss="Lucifron")
+    assert "__Lucifron__\nSash → **Doran Pike** · main-spec roll" in text and "rest__\nSash → *not noted*" in text
+    text = send(drops=[(2, 0, "e663", 1), (2, 1000, "n7", 1)], awards=[(2, "Bran Holloway", 1030, "ms", None)], boss="Magmadar")
+    assert "Helm → *not noted*" in text.partition("rest__")[0]  # none of Magmadar's: rather the unknown one than Lucifron's
+
+
+def test_the_copy_nobody_noted_can_go_to_who_has_the_other(send, store):
+    send(drops=[(1, 0, "e663", 2)], got=[(1, "Ilsa Marrow", 40)])
+    say(store, None, "Ilsa Marrow")
+    assert "Sash → **Ilsa Marrow**\nSash → **Ilsa Marrow**" in send()
+    night = store.history_nights()[0]
+    second = history.copies(night)[night.drops[0].id][1]
+    assert second.word and not second.was
+    store.set_drop_winner(night.raid, night.drops[0], 1, second, None, "Seren")
+    assert "Sash → **Ilsa Marrow**\nSash → *not noted*" in send()
+
+
+def test_a_correction_stays_in_its_raid(store):
+    """The same item dropped in two raids that night, and one of them turns out to be another guild's."""
+    def raid(inst, name, at, who):
+        up = body(got=[(1, who, at)])
+        up["instances"] = {str(inst): name}
+        up["got"][0]["inst"] = up["items"]["1"]["inst"] = inst
+        return parse_upload(up)
+    theirs, ours = raid(409, "Molten Core", 40, "Ilsa Marrow"), raid(469, "Blackwing Lair", 900, "Doran Pike")
+
+    def winners():
+        return {n.raid: [w and w.who for got in history.winners(n).values() for w in got] for n in store.history_nights()}
+    for up in (theirs, ours):
+        store.apply_upload(up, "discord:1", "Kadmai")
+    say(store, "Ilsa Marrow", "Bran Holloway")
+    assert winners() == {"Molten Core": ["Bran Holloway"], "Blackwing Lair": ["Doran Pike"]}
+    night = store.history_nights()[0].night
+    store.set_other_raid(409, night, "Seren")
+    assert winners() == {"Blackwing Lair": ["Doran Pike"]}
+    store.clear_other_raid(409, night)
+    store.apply_upload(theirs, "discord:1", "Kadmai")
+    assert winners() == {"Molten Core": ["Bran Holloway"], "Blackwing Lair": ["Doran Pike"]}
+
+
+@pytest.mark.parametrize("drops_first", (True, False))
+def test_a_correction_follows_the_receipt_it_was_of(send, store, drops_first):
+    """Two drops of an item, and the receipt is of the first though it's nearer in time to the second."""
+    drops, got = {"drops": [(1, 0, "e663", 1), (1, 2000, "e664", 1)]}, {"got": [(1, "Ilsa Marrow", 1200)]}
+    send(**(drops if drops_first else got))
+    if drops_first:
+        send(**got)
+    say(store, "Ilsa Marrow", "Corvin Dusk")
+    text = send(**got, **drops)
+    assert "__Lucifron__\nSash → **Corvin Dusk**" in text and "__Magmadar__\nSash → *not noted*" in text
+    # Even once an award says somebody else got that one in the end.
+    text = send(awards=[(1, "Bran Holloway", 1210, "ms", None)], boss="Lucifron")
+    assert "__Lucifron__\nSash → **Corvin Dusk**" in text and "__Magmadar__\nSash → *not noted*" in text
+
+
+def test_a_correction_made_before_the_raids_name_was_known(send, store):
+    up = body(awards=[(1, "Ilsa Marrow", 60, "ms", None)])
+    del up["awards"][0]["inst"]
+    store.apply_upload(parse_upload(up), "discord:1", "Kadmai")
+    say(store, "Ilsa Marrow", "Bran Holloway")
+    assert "Molten Core" in send(drops=[(1, 0, "e663", 1)]) and "Sash → **Bran Holloway**" in send()

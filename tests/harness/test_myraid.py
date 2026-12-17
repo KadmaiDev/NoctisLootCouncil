@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import datetime as dt
 import sys
 import time
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import discord
 import pytest
@@ -19,6 +21,7 @@ from .conftest import start_bot, stop_bot
 
 HOST, CODE = "forever.warcraftlogs.com", "AbCd1234EfGh5678"
 LINK = f"https://{HOST}/reports/{CODE}"
+LONDON = ZoneInfo("Europe/London")  # the bot's time zone in the tests
 
 
 class FakeWcl:
@@ -29,13 +32,20 @@ class FakeWcl:
         self.begun = int(time.time() * 1000) - 3_600_000
         self.ended_at = time.time()  # still being logged
         self.fetched: list[tuple[str, int]] = []
-        self.looks, self.error, self.casts_made = 0, "", []
+        self.looks, self.heads, self.error, self.casts_made = 0, 0, "", []
+        self.now = time.time()
         self.meanwhile = None  # what happens while a pull is being fetched
 
     def pull(self, seconds_ago: float, seconds: int = 120, **kw) -> PullMaker:
-        start = int((time.time() - seconds_ago - seconds) * 1000) - self.begun
+        start = int((self.now - seconds_ago - seconds) * 1000) - self.begun
         self.makers.append(PullMaker(len(self.makers) + 1, start, seconds, **kw).usual())
         return self.makers[-1]
+
+    def finished(self) -> None:
+        """The raid was yesterday, in the middle of a raid night whatever the time is now."""
+        noon = dt.datetime.now(LONDON).replace(hour=12, minute=0, second=0, microsecond=0) - dt.timedelta(days=1)
+        self.now = self.ended_at = noon.timestamp()
+        self.begun = int(self.now * 1000) - 3 * 3_600_000
 
     async def progress(self, session, host, code):
         self.looks += 1
@@ -47,6 +57,7 @@ class FakeWcl:
         raise WclError("not this one's test")  # the raid check's (test_raidcheck.py)
 
     async def pulls(self, session, host, code):
+        self.heads += 1
         fights = [m.fight for m in self.makers]
         return {"title": "A raid", "startTime": self.begun, "endTime": self.ended_at * 1000, "zone": {"name": "Hyjal Summit"},
                 "fights": fights, "all": fights, "masterData": MASTER}
@@ -131,8 +142,8 @@ async def test_joining_once_covers_every_raid(guild, channels, open_to_all):
 
 async def test_a_finished_report_gives_one_message(guild, channels, open_to_all):
     await guild.slash(guild.raiders[0], "myraid join", character="Corvin Dusk")
-    open_to_all.wcl.ended_at = time.time() - 7200
-    for ago in (9000, 8000):
+    open_to_all.wcl.finished()
+    for ago in (2000, 1000):
         open_to_all.wcl.pull(ago)
     await linked(guild, open_to_all, channels[0], guild.officers[0])
     await look(open_to_all)
@@ -314,13 +325,13 @@ async def test_a_character_changes_hands_while_messages_go_out(guild, channels, 
     open_to_all.wcl.pull(60)
     direct, sent = cog.direct, []
 
-    async def send(user, messages):
+    async def send(user, messages, *still):
         if user not in (first.id, second.id):  # the owner hears about a spec it doesn't know
             return True
         sent.append(user)
         if len(sent) == 1:  # an officer undoes the second while the first one's is being sent
             store.forget_raider_character("wren hollow")
-        return await direct(user, messages)
+        return await direct(user, messages, *still)
     monkeypatch.setattr(cog, "direct", send)
     await linked(guild, open_to_all, channels[1], first)
     await look(open_to_all)
@@ -330,18 +341,18 @@ async def test_a_character_changes_hands_while_messages_go_out(guild, channels, 
 async def test_a_night_discord_wouldnt_take_is_sent_later(guild, channels, open_to_all, monkeypatch):
     raider, wcl, cog, store = guild.raiders[0], open_to_all.wcl, open_to_all.cog, open_to_all.bot.store
     await guild.slash(raider, "myraid join", character="Corvin Dusk")
-    wcl.pull(9000)
-    wcl.ended_at = time.time() - 7200
+    wcl.finished()
+    wcl.pull(1000)
     night, direct, tried = cog._night, cog.direct, []
     monkeypatch.setattr(cog, "_night", lambda *a: [*night(*a), *night(*a)])  # two pages
 
-    async def send(user, messages):
+    async def send(user, messages, *still):
         if user != raider.id:  # the owner hears about a spec it doesn't know
             return True
         tried.append(user)
         if len(tried) == 2:
             raise broken()
-        return await direct(user, messages)
+        return await direct(user, messages, *still)
     monkeypatch.setattr(cog, "direct", send)
     await linked(guild, open_to_all, channels[1], raider)
     await look(open_to_all)
@@ -356,7 +367,7 @@ async def test_a_night_discord_wouldnt_take_is_sent_later(guild, channels, open_
 async def test_another_groups_kill_the_same_night_isnt_yours(guild, channels, open_to_all):
     raider, wcl, store = guild.raiders[0], open_to_all.wcl, open_to_all.bot.store
     await guild.slash(raider, "myraid join", character="Corvin Dusk")
-    wcl.ended_at = time.time() - 7200
+    wcl.finished()
     for n in range(6):
         wcl.pull(9600 - n * 300, left=60 - n)
     await linked(guild, open_to_all, channels[1], raider)
@@ -409,3 +420,84 @@ async def test_old_logs_that_cant_be_cleared_out_stop_nothing(open_to_all, monke
     cog.follow(HOST, CODE)
     await asyncio.wait_for(looked.wait(), 5)
     cog._task.cancel()
+
+
+async def test_undone_while_the_bot_looks_up_whom_to_write_to(guild, channels, open_to_all, monkeypatch):
+    raider, bot, store = guild.raiders[0], open_to_all.bot, open_to_all.bot.store
+    await guild.slash(raider, "myraid join", character="Corvin Dusk")
+    fetch = bot.fetch_user
+
+    async def slow(user_id):
+        user = await fetch(user_id)
+        store.forget_raider_character("corvin dusk")
+        return user
+    monkeypatch.setattr(bot, "get_user", lambda user_id: None)
+    monkeypatch.setattr(bot, "fetch_user", slow)
+    open_to_all.wcl.pull(60)
+    await linked(guild, open_to_all, channels[1], raider)
+    await look(open_to_all)
+    assert len(told(guild, raider)) == 1  # the test message
+    assert store.conn.execute("SELECT COUNT(*) FROM raid_sent WHERE what NOT LIKE 'night%'").fetchone()[0] == 0
+
+
+async def test_undone_between_the_pages_of_myraid_last(guild, channels, open_to_all, monkeypatch):
+    raider, cog, store = guild.raiders[0], open_to_all.cog, open_to_all.bot.store
+    await guild.slash(raider, "myraid join", character="Corvin Dusk")
+    open_to_all.wcl.finished()
+    open_to_all.wcl.pull(1000)
+    await linked(guild, open_to_all, channels[1], raider)
+    await look(open_to_all)
+    night = cog._night
+
+    def pages(*args):
+        yield night(*args)[0]
+        store.forget_raider_character("corvin dusk")
+        yield night(*args)[0] if night(*args) else discord.ui.LayoutView()
+    monkeypatch.setattr(cog, "_night", pages)
+    it = await guild.slash(raider, "myraid last")
+    for _ in range(100):
+        if len(it.messages) == 2:
+            break
+        await asyncio.sleep(0.02)
+    assert len(it.messages) == 2 and "You no longer get the summaries for Corvin Dusk" in it.messages[-1].text
+
+
+async def test_two_short_tries_in_two_logs_are_two(open_to_all):
+    """Each log's second try overlaps the other's first."""
+    store, raid = open_to_all.bot.store, [f"raider {n}" for n in range(10)]
+
+    def tries(code, first):
+        return [Pull(HOST, code, n + 1, "Chillhowl", (first + n * 40) * 1000, 35_000, False, 60, None, 0) for n in range(2)]
+    found = []
+    for pull in (*tries("A" * 16, 1_800_000_000), *tries("B" * 16, 1_800_000_020)):
+        twin = store.raid_twin(pull, raid)
+        store.add_raid_pull(pull, "Barrow Deeps", "2027-01-15", raid, twin=twin)
+        found.append(twin)
+    assert found == [False, False, True, True]
+
+
+async def test_reports_of_strangers_are_looked_at_now_and_then(guild, open_to_all, monkeypatch):
+    """Somebody has joined, and nobody in these reports has: not fetched every minute."""
+    cog, wcl = open_to_all.cog, open_to_all.wcl
+    await guild.slash(guild.raiders[0], "myraid join", character="Someone Else")
+    for n in range(3):
+        cog.follow(HOST, f"Live{n:012d}")
+    monkeypatch.setattr(sys.modules[type(cog).__module__], "LOOK_EVERY", 0.01)
+    wcl.pull(60)
+    cog._task = asyncio.create_task(cog._keep_looking())
+    for n in range(200):
+        if wcl.looks >= 3 and n > 20:
+            break
+        wcl.pull(0)
+        await asyncio.sleep(0.02)
+    assert wcl.heads == wcl.looks == 3 and all(f.strangers for f in cog.follows)
+    await guild.slash(guild.raiders[1], "myraid join", character="Corvin Dusk")  # who is in them
+    for _ in range(500):
+        if all(not f.strangers and f.pulls >= 0 for f in cog.follows):
+            break
+        await asyncio.sleep(0.02)
+    cog._task.cancel()
+    assert wcl.fetched and all(not f.strangers and f.pulls >= 0 for f in cog.follows)
+    for n in range(25):
+        cog.follow(HOST, f"Old{n:013d}")
+    assert [f.code[:4] for f in cog.follows][:3] == ["Live"] * 3 and len(cog.follows) == 20

@@ -90,7 +90,7 @@ def test_a_guild_of_the_same_name_isnt_the_guild():
     members, strangers = {f"m{i}" for i in range(20)}, {f"x{i}" for i in range(10)}
     assert not progress.is_ours(strangers, members, named=True)
     assert progress.is_ours(strangers | {"m1", "m2", "m3"}, members, named=True)
-    assert progress.is_ours(strangers, set(), named=True)  # the roster isn't known yet
+    assert not progress.is_ours(strangers, set(), named=True)  # nor while the roster isn't known: an officer adds it
 
 
 def test_it_fits_a_post_with_every_raid_half_done():
@@ -99,3 +99,12 @@ def test_it_fits_a_post_with_every_raid_half_done():
     card = progress.card("Noctis", zones, pulls)
     assert len(card.text()) < 4000 and len(card.sections) == 6
     assert "Still to come" in card.sections[0] and card.sections[-1] == "**The Long Named Raid 5** · 12 of 13\n" + "▰" * 12 + "▱"
+
+
+def test_two_logs_either_side_of_the_nights_end():
+    """A pull that began at 05:59:59 in one log and 06:00:02 in the other."""
+    before = pull("Chillhowl", 1, left=50)
+    a = pull("Chillhowl", 2, left=40)
+    b = Pull("B", 1, "Chillhowl", a.start + 3000, a.length, False, 40, "2026-12-14")
+    assert "**Chillhowl** · 1 try tonight · last 40% · best tonight 40%" in progress.card("Noctis", ZONES, [before, a, b], live="B").text()
+    assert "**Chillhowl** · 2 tries tonight" in progress.card("Noctis", ZONES, [before, a, b], live="A").text()

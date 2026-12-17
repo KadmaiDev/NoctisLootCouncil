@@ -32,7 +32,9 @@ API_URL = "https://{host}/api/v2/client"
 REPORT_URL = "https://{host}/reports/{code}"
 TIMEOUT = aiohttp.ClientTimeout(total=20)
 EVENTS_TIMEOUT = aiohttp.ClientTimeout(total=90)  # a whole raid's events take the API a while
-PROGRESS_FOR = 45  # seconds an answer about how far a report has got is good for
+PROGRESS_FOR = 45  # seconds an answer about how far a report has got is good for, at least
+EACH_LASTS = 12  # and this many for each report being asked about: five requests a minute at most, however many there are
+ASKED_LATELY = 300
 MAX_PAGES = 40  # of 10,000 events each: far more than a raid has of what's asked for
 
 # https://classic.warcraftlogs.com/reports/AbCd1234EfGh5678#fight=12 -> host, code
@@ -142,6 +144,7 @@ class Api:
         self._basic = "Basic " + base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
         self._token: str | None = None
         self._progress: dict[tuple[str, str], tuple[float, tuple[int, int]]] = {}
+        self._wanted: dict[tuple[str, str], float] = {}  # when each was last asked about
         self._asking: defaultdict[tuple[str, str], asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def _sign_in(self, session: aiohttp.ClientSession) -> str:
@@ -309,15 +312,19 @@ class Api:
 
     async def progress(self, session: aiohttp.ClientSession, host: str, code: str) -> tuple[int, int]:
         """How far a report has got: its last moment (seconds since the epoch) and its finished boss pulls.
-        Cheap (about one point), for asking every minute; two who follow the same report share an answer."""
+        Cheap (about one point), for asking every minute; all who follow the same report share an answer, and
+        with many reports at once each answer is good for longer: 300 of the hour's 1000 points at most."""
         async with self._asking[host, code]:  # who asks meanwhile waits for this one's answer
+            now = time.monotonic()
+            self._wanted = {k: t for k, t in self._wanted.items() if now - t < ASKED_LATELY} | {(host, code): now}
+            good_for = max(PROGRESS_FOR, EACH_LASTS * len(self._wanted))
             at, answer = self._progress.get((host, code), (float("-inf"), (0, 0)))
-            if time.monotonic() - at < PROGRESS_FOR:
+            if now - at < good_for:
                 return answer
             head = await self._ask(session, host, PROGRESS_QUERY, {"code": code})
             answer = int(head.get("endTime") or 0) // 1000, len(_finished(head))
             self._progress = {(host, code): (time.monotonic(), answer)} | {
-                k: v for k, v in self._progress.items() if k != (host, code) and time.monotonic() - v[0] < PROGRESS_FOR}
+                k: v for k, v in self._progress.items() if k in self._wanted and k != (host, code)}
             return answer
 
 

@@ -242,9 +242,9 @@ Raid buffs (Fortitude, Mark of the Wild, Kings, Intellect, Spirit) are read from
 
 With `CHANNEL_RAID_PROGRESS` set, the bot keeps one post there with every WoW: Forever raid and how far the guild is: bosses down, when each first died and after how many tries, and for those still standing the best try so far. While a raid is being logged live, a **Raiding now** line on top shows the boss, the tries tonight and the best one, within a minute or two of each pull reaching Warcraft Logs.
 
-- It reads the WoW: Forever reports (`forever.warcraftlogs.com`) anyone links in `CHANNEL_RAID_LOGS` or `CHANNEL_RAID_LINKS`. A report counts if at least half the people in it are in the guild's roster (from the level milestones' upload), or if it was uploaded to a guild of that name on Warcraft Logs and at least three are. Two people's logs of one raid count once, and pulls under 20 seconds don't count.
+- It reads the WoW: Forever reports (`forever.warcraftlogs.com`) anyone links in `CHANNEL_RAID_LOGS` or `CHANNEL_RAID_LINKS`. A report counts if at least half the people in it are in the guild's roster (from the level milestones' upload), or if it was uploaded to a guild of that name on Warcraft Logs and at least three are. Until there's a roster, an officer adds each with `/progress add`. Two people's logs of one raid count once, and pulls under 20 seconds don't count.
 - `/progress add <link>` (officers) counts an older report, or one it left out; `/progress remove <link>` takes one off for good.
-- Kills nobody logged aren't on it. The raids and bosses are Warcraft Logs' list, asked for once a day, so a new raid appears by itself. A minute's look costs about 1 of the API's 1000 points an hour, shared with the raid check's.
+- Kills nobody logged aren't on it. The raids and bosses are Warcraft Logs' list, asked for once a day, so a new raid appears by itself. A minute's look costs about 1 of the API's 1000 points an hour, shared with the raid check's and the summaries'. With more than three reports being logged at once each is looked at less often, so that looking never takes more than about 300 of them.
 
 ### Loot history
 

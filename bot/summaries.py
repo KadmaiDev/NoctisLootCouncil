@@ -67,11 +67,11 @@ class Summaries:
 
     # ---- reading reports -----------------------------------------------------
 
-    async def update(self, session: aiohttp.ClientSession, host: str, code: str) -> list[Pull]:
-        """Fetches the report's pulls that aren't here yet. The new ones, if anyone in them joined."""
+    async def update(self, session: aiohttp.ClientSession, host: str, code: str) -> list[Pull] | None:
+        """Fetches the report's pulls that aren't here yet, and returns them. None if nobody in it joined."""
         async with self._lock:
             if not self.store.raider_characters():
-                return []
+                return None
             head = await self.wcl.pulls(session, host, code)
             if not head["fights"]:
                 return []
@@ -80,7 +80,7 @@ class Summaries:
             joined = {key for key, *_ in self.store.raider_characters()}
             there = {key_of(names[i]) for f in head["fights"] for i in f.get("friendlyPlayers") or [] if i in names}
             if not joined & there:
-                return []
+                return None
             begun = int(head["startTime"])
             zone = str((head.get("zone") or {}).get("name") or head.get("title") or "Raid")
             await self._long_casts(session, host, code, head, names, joined, begun)

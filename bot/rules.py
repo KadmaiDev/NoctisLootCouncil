@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass, field
+from typing import Callable, Iterable, TypeVar
 from zoneinfo import ZoneInfo
 
 COUNCIL = "council"
@@ -76,6 +77,7 @@ def same_drop(at: int, other_at: int) -> bool:
     return abs(at - other_at) <= DROP_WINDOW_SECONDS
 
 
+P = TypeVar("P")  # a pull: progress.Pull or performance.Pull
 TWIN_MS, TWIN_LENGTH_MS = 90_000, 8_000  # two people's logs of one pull: their clocks, and when each saw it end
 
 
@@ -85,6 +87,19 @@ def same_pull(a, b) -> bool:
     the other was over is the next try, logged by someone else."""
     return (a.boss == b.boss and a.kill == b.kill and abs(a.length - b.length) < TWIN_LENGTH_MS
             and abs(a.start - b.start) < min(TWIN_MS, a.length, b.length))
+
+
+def by_pull(pulls: Iterable[P], same: Callable[[P, P], bool] = same_pull) -> list[list[P]]:
+    """Pulls from several people's logs, in order: each pull with everyone's log of it, one a report at
+    most. Short tries in a row can overlap each other's logs, so it takes all of a night's to pair them."""
+    out: list[list[P]] = []
+    for p in sorted(pulls, key=lambda p: (p.start, p.code)):
+        twins = [g for g in out[-8:] if same(g[0], p) and all(q.code != p.code for q in g)]
+        if twins:
+            min(twins, key=lambda g: p.start - g[0].start).append(p)
+        else:
+            out.append([p])
+    return out
 
 
 def same_raid(a: set[str], b: set[str]) -> bool:

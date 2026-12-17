@@ -137,7 +137,7 @@ def read(log: PullLog, p: int) -> Numbers:
     n.deaths = [_death(log, p, d) for d in log.of("deaths", p)]
     n.dispels = sum(log.when(e) <= log.counted for e in log.of("dispels", p))
     n.used = {s: at for s in TIMED if (at := log.used(p, s))}
-    n.mana_back = len(log.used(p, *MANA_USES))
+    n.mana_back = sum(t <= log.counted for t in log.used(p, *MANA_USES))
     n.damage = _damage(log, p)
     if not n.judged:
         return n
@@ -405,7 +405,7 @@ def _mana(now: Played, cd: Cooldowns, bad: list) -> None:
     if n.cls == "Druid":
         low = pull.start + n.low_mana
         back = cd.back("Innervate", low)
-        later = [t for t in n.used.get("Innervate", ()) if t > n.low_mana]
+        later = [t for t in n.used.get("Innervate", ()) if n.low_mana < t <= pull.counted]
         if back is not None and back < low:
             if not later:
                 tip = ". Innervate was ready and went unused"
@@ -421,7 +421,7 @@ def _big(now: Played, spells: tuple[str, ...], cd: Cooldowns, bad: list) -> None
     for spell in spells:
         if not cd.at.get(spell):
             continue  # never seen them use it: they may not have it
-        seconds, uses = cd.seconds(spell), len(n.used.get(spell, ()))
+        seconds, uses = cd.seconds(spell), sum(t <= pull.counted for t in n.used.get(spell, ()))
         back = cd.back(spell, pull.start - 1)
         if back is None and pull.logged < 1000 * seconds:
             continue  # perhaps used before the log began

@@ -5,7 +5,9 @@ from __future__ import annotations
 import time
 from typing import Callable, Sequence, TypeVar
 
-MOST = 20  # links waiting for their first look come in batches; a finished report is gone after one
+# Links waiting for their first look come in batches; a finished report is gone after one. However many there
+# are, Warcraft Logs is asked no more often than Api.progress allows.
+MOST = 20
 T = TypeVar("T")
 
 

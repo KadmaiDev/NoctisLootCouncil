@@ -31,6 +31,7 @@ ROSTER_SLACK = 300
 REMADE_DROP = 3  # levels below the last read: a character made again, not officers' clocks out of step
 # revealed.message_id of an epic shown to the officers on the loot page alone (notices.py): no post to edit.
 ON_PAGE = -1
+UNNAMED = "Raid"  # in the loot history, a raid whose name the game didn't know (db.py's carrying over has it too)
 
 
 def _boss_key(name: str) -> str:
@@ -189,11 +190,15 @@ class Store:
     def raid_twin(self, pull: Pull, players: list[str]) -> bool:
         """Another report has the same pull: the same raid's (two can be on one boss at once), and not one
         that's already the twin of another pull of this report."""
-        near = [(self._raid_pull(r), set(json.loads(r["players"])), r["twin"]) for r in self.conn.execute(
-            "SELECT * FROM raid_pulls WHERE boss = ? AND ABS(start - ?) < ?", (pull.boss, pull.start, 2 * rules.TWIN_MS))]
-        mine = [p for p, _, _ in near if p.code == pull.code and p.fight != pull.fight]
-        return any(not twin and p.code != pull.code and rules.same_pull(p, pull) and rules.same_raid(them, set(players))
-                   and not any(rules.same_pull(p, m) for m in mine) for p, them, twin in near)
+        near = {(p.code, p.fight): (p, set(json.loads(r["players"])), r["twin"]) for r in self.conn.execute(
+            "SELECT * FROM raid_pulls WHERE boss = ? AND ABS(start - ?) < ?", (pull.boss, pull.start, 12 * 3_600_000))
+            for p in [self._raid_pull(r)]}
+        near[pull.code, pull.fight] = pull, set(players), True
+
+        def same(a: Pull, b: Pull) -> bool:
+            return rules.same_pull(a, b) and rules.same_raid(near[a.code, a.fight][1], near[b.code, b.fight][1])
+        (its,) = [g for g in rules.by_pull([p for p, _, _ in near.values()], same) if pull in g]
+        return any(not near[p.code, p.fight][2] for p in its)
 
     def add_raid_pull(self, pull: Pull, zone: str, night: str, players: list[str], *, twin: bool = False,
                       numbers: dict[str, Numbers] | None = None) -> None:
@@ -886,7 +891,7 @@ class Store:
         nights: dict[tuple[str, str], history.Night] = {}
 
         def at(raid: str | None, night: str) -> history.Night:
-            return nights.setdefault((raid or "Raid", night), history.Night(raid or "Raid", night))
+            return nights.setdefault((raid or UNNAMED, night), history.Night(raid or UNNAMED, night))
 
         infos = {r["id"]: r for r in self.conn.execute(
             "SELECT i.id, i.name, e.emoji, ii.found, ii.env, ii.name AS wh_name FROM items i "
@@ -919,13 +924,15 @@ class Store:
             if ((n.raid, n.night), r["item_id"]) not in seen:
                 n.drops.append(drop(-r["id"], r["item_id"], r["at"], 1, None))
         for r in self.conn.execute("SELECT * FROM loot_said ORDER BY id").fetchall():
-            # Of the item's drop nearest in time that night; none if it's gone (another guild's raid).
-            that = [(abs(d.at - r["at"]), i, n) for n in nights.values() if n.night == self._night(r["at"])
-                    for i, d in enumerate(n.drops) if d.item_id == r["item_id"]]
-            if that:
-                _, i, n = min(that, key=lambda x: x[0])
-                word = history.Word(r["id"], r["who"], r["was"], r["copy"])
-                n.drops[i] = dataclasses.replace(n.drops[i], words=(*n.drops[i].words, word))
+            # Of that raid's drop and no other's, though the same item dropped there too: it waits while the
+            # raid is marked as another guild's. A raid whose name wasn't known then is that night's with the item.
+            night = self._night(r["at"])
+            n = nights.get((r["raid"], night))
+            if n is None and r["raid"] == UNNAMED:
+                n = next((n for key, n in sorted(nights.items()) if key[1] == night
+                          and any(d.item_id == r["item_id"] for d in n.drops)), None)
+            if n is not None:
+                n.words.setdefault(r["item_id"], []).append(history.Word(r["id"], r["who"], r["at"], r["was"], r["copy"]))
         return sorted(nights.values(), key=lambda n: (n.night, min(d.at for d in n.drops)))
 
     def _boss_of(self, src: str) -> str | None:
@@ -934,15 +941,15 @@ class Store:
         row = self.conn.execute("SELECT name FROM encounters WHERE id = ?", (int(src[1:]),)).fetchone()
         return row["name"] if row else None
 
-    def set_drop_winner(self, drop: history.Drop, copy: int, got: history.Copy, who: str | None, by: str) -> None:
+    def set_drop_winner(self, raid: str, drop: history.Drop, copy: int, got: history.Copy, who: str | None, by: str) -> None:
         """What an officer says of who got that copy of a drop (`got`: how it stands); None: back to what
         the games say."""
         with self.conn:
             if got.word:
                 self.conn.execute("DELETE FROM loot_said WHERE id = ?", (got.word.id,))
             if who is not None:
-                self.conn.execute("INSERT INTO loot_said(item_id, at, copy, was, who, set_by, set_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
-                                  (drop.item_id, drop.at, copy, got.was, who, by, self.now()))
+                self.conn.execute("INSERT INTO loot_said(item_id, raid, at, copy, was, who, set_by, set_at) "
+                                  "VALUES(?, ?, ?, ?, ?, ?, ?, ?)", (drop.item_id, raid, drop.at, copy, got.was, who, by, self.now()))
 
     def _undo_awards(self, undone: list[UploadUndone], uploader: str) -> int:
         """Awards taken back in game: remembered (so no older copy brings one back) and removed, with

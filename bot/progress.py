@@ -65,26 +65,14 @@ def raids_of(zones: Iterable[dict]) -> list[dict]:
 
 def is_ours(players: set[str], members: set[str], named: bool = False) -> bool:
     """Whether a log's raid was the guild's, by who was in it (names lower-cased). `named`: the log was
-    uploaded for a guild of that name, which needs only a few of them in it (any, while the roster isn't known)."""
+    uploaded for a guild of that name, which needs only a few of them in it. Without a roster nothing is."""
     here = len(players & members)
-    return named and (here >= SOME or not members) or len(players) >= FEW and here >= OURS * len(players)
-
-
-def _by_pull(pulls: Iterable[Pull]) -> list[list[Pull]]:
-    """The pulls in order, each with everyone's log of it: one a report at most."""
-    out: list[list[Pull]] = []
-    for p in sorted(pulls, key=lambda p: (p.start, p.code)):
-        twins = [g for g in out[-8:] if rules.same_pull(g[0], p) and all(q.code != p.code for q in g)]
-        if twins:
-            min(twins, key=lambda g: p.start - g[0].start).append(p)
-        else:
-            out.append([p])
-    return out
+    return named and here >= SOME or len(players) >= FEW and here >= OURS * len(players)
 
 
 def once(pulls: Iterable[Pull]) -> list[Pull]:
     """The pulls in order, each once though two people logged the raid."""
-    return [g[0] for g in _by_pull(pulls)]
+    return [g[0] for g in rules.by_pull(pulls)]
 
 
 def standings(zones: Sequence[dict], pulls: Iterable[Pull]) -> list[Raid]:
@@ -136,7 +124,8 @@ def _now(raids: Sequence[Raid], pulls: Sequence[Pull], live: str) -> str:
     last = max((p for p in pulls if p.code == live), key=lambda p: p.start)
     raid = next((r.name for r in raids if any(b.name == last.boss for b in r.bosses)), "")
     # Tonight's tries whoever logged them: the one logging now may have started late.
-    tries = [p for p in once(pulls) if p.boss == last.boss and p.night == last.night]
+    # (Two logs of one pull can be of different nights: one began just before the night's end.)
+    tries = [g[0] for g in rules.by_pull(pulls) if g[0].boss == last.boss and any(p.night == last.night for p in g)]
     if last.kill:
         what = f"**{render.md(last.boss)}** just died" + (f" on try {len(tries)} tonight" if len(tries) > 1 else " on the first try")
     else:

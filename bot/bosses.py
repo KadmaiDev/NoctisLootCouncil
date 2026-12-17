@@ -69,7 +69,7 @@ def bandalar(log: PullLog, p: int, tank: bool) -> Said:
     said = Said()
     wrath, burst, slash = 1250387, 1250396, 1250494
     marks = [e for e in log.events["mydebuffs"] if e["abilityGameID"] == wrath and e["type"] == "applydebuff"]
-    mine = [e for e in marks if e["targetID"] == p]
+    mine = [e for e in marks if e["targetID"] == p and log.when(e) <= log.counted]
     caught = 0
     for mark in mine:
         marked = {e["targetID"] for e in marks if abs(e["timestamp"] - mark["timestamp"]) < 300}
@@ -133,7 +133,7 @@ def amethrax(log: PullLog, p: int, tank: bool) -> Said:
 @boss("Khalith the Dreadspinner")
 def khalith(log: PullLog, p: int, tank: bool) -> Said:
     said = Said()
-    fixated = sum(e["abilityGameID"] == 1308207 and e["type"] == "applydebuff" for e in log.of("mydebuffs", p))
+    fixated = sum(e["abilityGameID"] == 1308207 and e["type"] == "applydebuff" and log.when(e) <= log.counted for e in log.of("mydebuffs", p))
     if not fixated or tank:
         return said
     caught = sum(e["abilityGameID"] == MELEE and "Khalith" in (log.actors.get(e["sourceID"]) or {}).get("name", "")
