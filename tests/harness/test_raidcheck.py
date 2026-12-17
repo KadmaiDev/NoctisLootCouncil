@@ -41,7 +41,7 @@ class FakeWcl:
         raid.ended_at = self.ended_at
         return raid
 
-    async def progress(self, session, host, code):
+    async def progress(self, session, host, code, fresh=False):
         raid = await self.raid(session, host, code, None)
         return raid.ended_at, len(raid.pulls)
 
@@ -227,7 +227,7 @@ async def test_a_post_it_cant_edit(guild, logs, checking, monkeypatch):
         read.append(args)
         return await raid(*args)
 
-    async def progress(*args):
+    async def progress(*args, fresh=False):
         done = await raid(None, "h", "c", None)
         return done.ended_at, len(done.pulls)
     wcl.raid, wcl.progress = counted, progress

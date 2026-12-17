@@ -928,7 +928,7 @@ class Store:
             # raid is marked as another guild's. A raid whose name wasn't known then is that night's with the item.
             night = self._night(r["at"])
             n = nights.get((r["raid"], night))
-            if n is None and r["raid"] == UNNAMED:
+            if r["raid"] == UNNAMED and (n is None or all(d.item_id != r["item_id"] for d in n.drops)):
                 n = next((n for key, n in sorted(nights.items()) if key[1] == night
                           and any(d.item_id == r["item_id"] for d in n.drops)), None)
             if n is not None:

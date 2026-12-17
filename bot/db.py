@@ -443,6 +443,7 @@ ADDED_COLUMNS = {("suggestions", "user_name"): "TEXT", ("item_info", "env"): "TE
                  ("revealed", "digest"): "TEXT", ("item_info", "stats"): "TEXT",
                  ("item_info", "material"): "INTEGER",  # 2026-12-11, enchanting materials stay off the list
                  ("item_info", "tooltip"): "TEXT",  # 2026-12-12, the loot page's tooltips
+                 ("loot_said", "raid"): "TEXT NOT NULL DEFAULT ''",  # 2026-12-17, filled in below
                  ("removed_items", "not_loot"): "INTEGER NOT NULL DEFAULT 0"}  # 2026-12-13, drops that aren't loot
 
 
@@ -482,6 +483,11 @@ def connect(path: pathlib.Path | str) -> sqlite3.Connection:
             DROP TRIGGER IF EXISTS drops_gone;
             DROP TABLE drop_winners;
             COMMIT;""")
+    # Corrections from before they had their raid: that of the drop or the receipt they were of.
+    conn.execute("""UPDATE loot_said SET raid = COALESCE(
+        (SELECT i.name FROM drops d JOIN instances i ON i.id = d.inst WHERE d.item_id = loot_said.item_id AND d.at = loot_said.at),
+        (SELECT i.name FROM receipts r JOIN instances i ON i.id = r.inst WHERE r.item_id = loot_said.item_id AND r.at = loot_said.at),
+        (SELECT a.inst FROM awards a WHERE a.item_id = loot_said.item_id AND a.at = loot_said.at), 'Raid') WHERE raid = ''""")
     conn.execute("UPDATE drops SET n = ? WHERE n > ?", (MAX_COPIES, MAX_COPIES))
     conn.commit()
     return conn

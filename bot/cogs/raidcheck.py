@@ -222,6 +222,8 @@ class RaidCheckCog(commands.Cog):
             return
         try:
             ended_at, pulls = await self.bot.wcl.progress(self.bot._session(), watch.host, watch.code)
+            if not is_live(ended_at, now):  # sure of it: with many reports the answer can be minutes old
+                ended_at, pulls = await self.bot.wcl.progress(self.bot._session(), watch.host, watch.code, fresh=True)
         except warcraftlogs.WclError as exc:
             log.warning("Could not look at report %s: %s", watch.code, exc)
             self.waits.failed(watch.message_id)

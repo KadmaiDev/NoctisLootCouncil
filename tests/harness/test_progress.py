@@ -29,7 +29,7 @@ class FakeWcl:
     async def zones(self, session):
         return [{"id": 3002, "name": "Hyjal Summit", "encounters": [{"id": 1, "name": "Bandalar"}, {"id": 2, "name": "Ancient of Decay"}]}]
 
-    async def progress(self, session, host, code):
+    async def progress(self, session, host, code, fresh=False):
         if self.error:
             raise WclError(self.error)
         return int(self.ended_at), len(self.fights)
@@ -166,6 +166,22 @@ async def test_added_before_the_first_pull(guild, board):
     await look(board)
     await shows(guild, "1 of 2 bosses down")
     assert len(board.cog.follows) == 1
+
+
+async def test_a_raid_that_went_on_after_a_break_isnt_over(guild, board, monkeypatch):
+    """The answer kept from before the break says nothing was logged for an hour; a fresh one knows better."""
+    board.wcl.pull("Bandalar", left=40)
+    await linked(guild, board)
+    await look(board)
+    progress = board.wcl.progress
+
+    async def kept(session, host, code, fresh=False):
+        ended_at, pulls = await progress(session, host, code)
+        return (ended_at, pulls) if fresh else (ended_at - 3700, pulls - 1)
+    monkeypatch.setattr(board.wcl, "progress", kept)
+    board.wcl.pull("Bandalar", kill=True)
+    await look(board)
+    assert board.cog.follows and board.cog.follows[0].pulls == 2 and len(board.bot.store.progress_pulls()) == 2
 
 
 async def test_one_an_officer_added_is_never_let_go(guild, board):

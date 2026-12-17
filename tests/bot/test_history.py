@@ -247,3 +247,53 @@ def test_a_correction_made_before_the_raids_name_was_known(send, store):
     store.apply_upload(parse_upload(up), "discord:1", "Kadmai")
     say(store, "Ilsa Marrow", "Bran Holloway")
     assert "Molten Core" in send(drops=[(1, 0, "e663", 1)]) and "Sash → **Bran Holloway**" in send()
+
+
+def test_the_first_to_drop_goes_to_the_first_to_get_one(send):
+    """The same item twice within two minutes: each receipt is its own drop's, in either order of things."""
+    two = {"drops": [(1, 0, "e663", 1), (1, 60, "e664", 1)]}
+    right = "__Lucifron__\nSash → **Ilsa Marrow**", "__Magmadar__\nSash → **Doran Pike**"
+    for first, second in ((5, 70), (50, 65), (100, 110)):
+        night = history.Night("Molten Core", "2026-12-16", [history.Drop(n, 1, "Sash", at, 1, b) for n, at, b in ((1, 0, "Lucifron"), (2, 60, "Magmadar"))],
+                              receipts={1: [history.Winner("Doran Pike", at=second), history.Winner("Ilsa Marrow", at=first)]})
+        assert [w[0].who for w in history.winners(night).values()] == ["Ilsa Marrow", "Doran Pike"], (first, second)
+    text = send(**two, got=[(1, "Ilsa Marrow", 5), (1, "Doran Pike", 70)])
+    assert all(r in text for r in right)
+
+
+def test_one_receipt_of_two_close_drops():
+    def who(at, *dropped):
+        night = history.Night("R", "2026-12-16", [history.Drop(n, 1, "Sash", t, 1, None) for n, t in enumerate(dropped)],
+                              receipts={1: [history.Winner("Ilsa Marrow", at=at)]})
+        return [bool(w[0]) for w in history.winners(night).values()]
+    assert who(1005, 1000, 1060) == [True, False] and who(1070, 1000, 1060) == [False, True]
+    assert who(1005, 400, 1010) == [False, True]  # the second's game is a little ahead
+
+
+def test_an_award_without_a_raid_doesnt_hide_a_correction(send, store):
+    def award(item, who, at):
+        up = body(awards=[(item, who, at, "ms", None)])
+        del up["awards"][0]["inst"]
+        store.apply_upload(parse_upload(up), "discord:1", "Kadmai")
+    award(1, "Ilsa Marrow", 60)
+    say(store, "Ilsa Marrow", "Bran Holloway")
+    award(2, "Doran Pike", 90)  # another item's, whose raid stays unknown
+    assert "Sash → **Bran Holloway**" in send(drops=[(1, 0, "e663", 1)])
+
+
+def test_corrections_from_before_they_had_a_raid(tmp_path):
+    path = tmp_path / "bot.db"
+    conn = db.connect(path)
+    conn.executescript(f"""DROP TABLE loot_said;
+        CREATE TABLE loot_said (id INTEGER PRIMARY KEY, item_id INTEGER NOT NULL, at INTEGER NOT NULL, copy INTEGER NOT NULL,
+                                was TEXT NOT NULL, who TEXT NOT NULL, set_by TEXT NOT NULL, set_at INTEGER NOT NULL);
+        INSERT INTO instances(id, name) VALUES(409, 'Molten Core'), (469, 'Blackwing Lair');
+        INSERT INTO drops(id, item_id, src, at, inst, n) VALUES(1, 1, 'e663', {AT}, 409, 1);
+        INSERT INTO receipts(id, item_id, who_key, who, at, inst) VALUES(1, 2, 'doran pike', 'Doran Pike', {AT}, 469);
+        INSERT INTO loot_said VALUES(1, 1, {AT}, 0, '', 'Bran Holloway', 'Seren', 1), (2, 2, {AT}, 0, 'Doran Pike', 'Corvin Dusk', 'Seren', 1),
+                                    (3, 7, {AT}, 0, '', 'Wren Hollow', 'Seren', 1);""")
+    conn.close()
+    conn = db.connect(path)
+    assert [r["raid"] for r in conn.execute("SELECT raid FROM loot_said ORDER BY id")] == ["Molten Core", "Blackwing Lair", "Raid"]
+    nights = Store(conn, ZoneInfo("Europe/London")).history_nights()
+    assert sorted(w[0].who for n in nights for w in history.winners(n).values()) == ["Bran Holloway", "Corvin Dusk"]

@@ -47,7 +47,7 @@ class FakeWcl:
         self.now = self.ended_at = noon.timestamp()
         self.begun = int(self.now * 1000) - 3 * 3_600_000
 
-    async def progress(self, session, host, code):
+    async def progress(self, session, host, code, fresh=False):
         self.looks += 1
         if self.error:
             raise WclError(self.error)

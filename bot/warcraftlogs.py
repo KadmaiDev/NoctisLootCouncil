@@ -35,6 +35,7 @@ EVENTS_TIMEOUT = aiohttp.ClientTimeout(total=90)  # a whole raid's events take t
 PROGRESS_FOR = 45  # seconds an answer about how far a report has got is good for, at least
 EACH_LASTS = 12  # and this many for each report being asked about: five requests a minute at most, however many there are
 ASKED_LATELY = 300
+OURS_TO_SPEND = 0.7  # of the hour's points: past it the reports being followed wait, and the rest is for what officers ask
 MAX_PAGES = 40  # of 10,000 events each: far more than a raid has of what's asked for
 
 # https://classic.warcraftlogs.com/reports/AbCd1234EfGh5678#fight=12 -> host, code
@@ -46,7 +47,7 @@ RAID_QUERY = ("query($code: String) { reportData { report(code: $code) { title s
               "fights(killType: Encounters) { id name kill inProgress bossPercentage startTime endTime friendlyPlayers "
               "enemyNPCs { id } } all: fights { id startTime endTime } "
               "masterData { actors { id name type subType } abilities { gameID name } } } } }")
-PROGRESS_QUERY = ("query($code: String) { reportData { report(code: $code) { endTime "
+PROGRESS_QUERY = ("query($code: String) { rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } reportData { report(code: $code) { endTime "
                   "fights(killType: Encounters) { name inProgress } } } }")
 EVENTS_QUERY = ("query($code: String, $fights: [Int], $from: Float, $to: Float, $filter: String) "
                 "{ reportData { report(code: $code) { events(dataType: %s, hostilityType: %s, fightIDs: $fights, "
@@ -144,6 +145,7 @@ class Api:
         self._basic = "Basic " + base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
         self._token: str | None = None
         self._progress: dict[tuple[str, str], tuple[float, tuple[int, int]]] = {}
+        self._saving_until = 0.0  # no following until then: the hour's points are mostly gone
         self._wanted: dict[tuple[str, str], float] = {}  # when each was last asked about
         self._asking: defaultdict[tuple[str, str], asyncio.Lock] = defaultdict(asyncio.Lock)
 
@@ -162,6 +164,7 @@ class Api:
         """The answer's report, or WclError: no such report, or one the bot may not see."""
         code = variables["code"]
         data = await self._post(session, host, query, variables, timeout, f"report {code}")
+        self._count((data.get("data") or {}).get("rateLimitData") or {})
         report = ((data.get("data") or {}).get("reportData") or {}).get("report")
         if not report:
             if data.get("errors"):
@@ -169,6 +172,11 @@ class Api:
             raise WclError("Warcraft Logs doesn't have that report, or it's private "
                            "(the bot can only see public and unlisted reports).")
         return report
+
+    def _count(self, limit: dict) -> None:
+        """Notes what's left of the hour's points, when an answer says."""
+        if limit.get("limitPerHour") and float(limit.get("pointsSpentThisHour") or 0) >= OURS_TO_SPEND * limit["limitPerHour"]:
+            self._saving_until = time.monotonic() + float(limit.get("pointsResetIn") or 0)
 
     async def _post(self, session: aiohttp.ClientSession, host: str, query: str, variables: dict,
                     timeout: aiohttp.ClientTimeout, what: str) -> dict:
@@ -310,15 +318,19 @@ class Api:
         return [e for e in await self._events(session, host, code, fights, "Casts", "Friendlies", spells)
                 if e.get("type") == "cast"] if fights else []
 
-    async def progress(self, session: aiohttp.ClientSession, host: str, code: str) -> tuple[int, int]:
+    async def progress(self, session: aiohttp.ClientSession, host: str, code: str, fresh: bool = False) -> tuple[int, int]:
         """How far a report has got: its last moment (seconds since the epoch) and its finished boss pulls.
         Cheap (about one point), for asking every minute; all who follow the same report share an answer, and
-        with many reports at once each answer is good for longer: 300 of the hour's 1000 points at most."""
+        with many reports at once each answer is good for longer: 300 of the hour's 1000 points at most.
+        `fresh`: not one of those, for who is about to stop following it. WclError once most of the hour's
+        points are gone: everything that follows a report asks this before it reads any more of it."""
         async with self._asking[host, code]:  # who asks meanwhile waits for this one's answer
             now = time.monotonic()
             self._wanted = {k: t for k, t in self._wanted.items() if now - t < ASKED_LATELY} | {(host, code): now}
-            good_for = max(PROGRESS_FOR, EACH_LASTS * len(self._wanted))
+            good_for = PROGRESS_FOR if fresh else max(PROGRESS_FOR, EACH_LASTS * len(self._wanted))
             at, answer = self._progress.get((host, code), (float("-inf"), (0, 0)))
+            if now < self._saving_until:
+                raise WclError("Most of this hour's Warcraft Logs requests are used; the reports being followed wait for the next.")
             if now - at < good_for:
                 return answer
             head = await self._ask(session, host, PROGRESS_QUERY, {"code": code})

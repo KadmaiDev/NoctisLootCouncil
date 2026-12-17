@@ -173,6 +173,8 @@ class MyRaidCog(commands.Cog):
             return await self._finish(follow, now)
         try:
             ended_at, pulls = await self.summaries.wcl.progress(self.bot._session(), follow.host, follow.code)
+            if now - ended_at >= LIVE_FOR:  # sure of it: with many reports the answer can be minutes old
+                ended_at, pulls = await self.summaries.wcl.progress(self.bot._session(), follow.host, follow.code, fresh=True)
             over = now - ended_at >= LIVE_FOR or now - follow.since > FOLLOW_FOR
             if pulls != follow.pulls or over:
                 new = await self.summaries.update(self.bot._session(), follow.host, follow.code)

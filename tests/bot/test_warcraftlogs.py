@@ -287,6 +287,40 @@ async def test_many_reports_at_once_share_the_hours_points(monkeypatch):
     assert await minutes(10, codes[:1]) == 10  # one raid is looked at every minute
 
 
+async def test_what_is_followed_waits_when_the_hours_points_are_mostly_gone(monkeypatch):
+    api, now, spent, asked = warcraftlogs.Api("id", "secret"), [0.0], [100], []
+
+    async def post(session, host, query, variables, *more):
+        asked.append(query)
+        return {"data": {"rateLimitData": {"limitPerHour": 1000, "pointsSpentThisHour": spent[0], "pointsResetIn": 900},
+                         "reportData": {"report": {"title": "A raid", "startTime": 0, "endTime": 5000, "fights": []}}}}
+    monkeypatch.setattr(api, "_post", post)
+    monkeypatch.setattr(warcraftlogs.time, "monotonic", lambda: now[0])
+    await api.progress(None, FOREVER, CODE)
+    spent[0], now[0] = 700, 60
+    await api.progress(None, FOREVER, CODE)
+    for code in (CODE, "B" * 16):  # not even an answer it has: whoever gets one goes on to read the report
+        with pytest.raises(WclError, match="wait for the next"):
+            await api.progress(None, FOREVER, code)
+    assert len(asked) == 2 and (await api.report(None, FOREVER, CODE)).title == "A raid"  # an officer's still goes
+    spent[0], now[0] = 20, 1000
+    assert await api.progress(None, FOREVER, CODE) == (5, 0)
+
+
+async def test_a_fresh_answer_when_asked_for(monkeypatch):
+    api, now, ended = warcraftlogs.Api("id", "secret"), [0.0], [5000]
+
+    async def ask(*args):
+        return {"endTime": ended[0], "fights": []}
+    monkeypatch.setattr(api, "_ask", ask)
+    monkeypatch.setattr(warcraftlogs.time, "monotonic", lambda: now[0])
+    for n in range(20):
+        await api.progress(None, FOREVER, f"{n:016d}")
+    ended[0], now[0] = 9000, 100
+    assert (await api.progress(None, FOREVER, "0" * 16))[0] == 5  # one of twenty: good for minutes
+    assert (await api.progress(None, FOREVER, "0" * 16, fresh=True))[0] == 9
+
+
 async def test_why_a_site_refuses_the_key():
     async def ask(*refuse):
         with pytest.raises(WclError) as e:

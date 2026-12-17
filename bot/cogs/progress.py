@@ -132,6 +132,8 @@ class ProgressCog(commands.Cog):
         now = time.time()
         try:
             ended_at, pulls = await self.bot.wcl.progress(self.bot._session(), follow.host, follow.code)
+            if now - ended_at >= OVER_AFTER:  # sure of it: with many reports the answer can be minutes old
+                ended_at, pulls = await self.bot.wcl.progress(self.bot._session(), follow.host, follow.code, fresh=True)
             over = now - ended_at >= OVER_AFTER or now - follow.since > FOLLOW_FOR
             if pulls and (pulls != follow.pulls or over):
                 counted = await self.read(follow.host, follow.code, follow.ours)
@@ -192,9 +194,12 @@ class ProgressCog(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
             await self.read(host, code, ours=True, asked=True)
-            ended_at, pulls = await self.bot.wcl.progress(self.bot._session(), host, code)
         except warcraftlogs.WclError as exc:
             raise UserError(str(exc)) from exc
+        try:
+            ended_at, _ = await self.bot.wcl.progress(self.bot._session(), host, code)
+        except warcraftlogs.WclError:
+            ended_at = time.time()  # can't tell whether it's going on: followed until it can
         if follow := next((f for f in self.follows if f.code == code), None):  # linked before: now it's known to be ours
             follow.ours = True
             self._save(self.follows)

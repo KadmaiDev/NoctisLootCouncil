@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass, field, replace
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 from . import render, rules
 from .model import AwardInfo
@@ -79,24 +79,50 @@ def how(award: AwardInfo) -> str:
 
 
 def _deal(events: Sequence[Winner], drops: Sequence[Drop]) -> dict[int, list[Winner]]:
-    """Which drop each award or receipt was of, by the drop's number: the same boss's, else one of no known
-    boss, and of those the last one before it that still has a copy to give."""
+    """Which drop each award or receipt was of, by the drop's number. One that names its boss is dealt
+    first, to that boss's drops, else to one of no known boss; the rest to what's left, by time."""
     out: dict[int, list[Winner]] = {d.id: [] for d in drops}
-    bosses = {d.boss for d in drops if d.boss}
+    waiting = sorted(events, key=lambda w: w.at)
 
-    def fits(w: Winner, d: Drop) -> int:
-        return 0 if not w.boss or w.boss == d.boss else 2 if d.boss else 1
-    for w in sorted(events, key=lambda w: (w.boss not in bosses, w.at)):
-        left = [d for d in drops if len(out[d.id]) < d.copies]
-        if not left:
-            break
-        out[min(left, key=lambda d: (fits(w, d), _apart(d.at, w.at))).id].append(w)
+    def deal(some: list[Winner], to: Callable[[Drop], bool]) -> None:
+        slots = [d for d in sorted(drops, key=lambda d: d.at) if to(d) for _ in range(d.copies - len(out[d.id]))]
+        for w, d in _in_order(some, slots):
+            out[d.id].append(w)
+            waiting.remove(w)
+    for boss in {d.boss for d in drops if d.boss}:
+        deal([w for w in waiting if w.boss == boss], lambda d: d.boss == boss)
+    deal([w for w in waiting if w.boss], lambda d: d.boss is None)
+    deal(list(waiting), lambda d: True)
     return out
 
 
+def _in_order(events: Sequence[Winner], slots: Sequence[Drop]) -> list[tuple[Winner, Drop]]:
+    """As many pairs as there can be, with the least time between drops and winners in all, and the first
+    to drop going to the first to get one. (Both are in order of time.)"""
+    n, m = len(events), len(slots)
+    best = [[0.0] * (m + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            pair = best[i - 1][j - 1] + _apart(slots[j - 1].at, events[i - 1].at)
+            without = [best[i][j - 1]] if j > i else [best[i - 1][j]] if i > j else []
+            best[i][j] = min([pair, *without])
+    out, i, j = [], n, m
+    while i and j:
+        if j > i and best[i][j] == best[i][j - 1]:
+            j -= 1
+        elif i > j and best[i][j] == best[i - 1][j]:
+            i -= 1
+        else:
+            out.append((events[i - 1], slots[j - 1]))
+            i, j = i - 1, j - 1
+    return out[::-1]
+
+
 def _apart(dropped: int, got: int) -> int:
+    """Seconds from a drop to who got it. Before it dropped only if two games' clocks differ, so that
+    counts for more; and not at all past that."""
     late = got - dropped
-    return max(late, 0) if late >= -CLOCKS else 10**8 - late  # nobody gets a drop before it drops
+    return late if late >= 0 else (CLOCKS if late >= -CLOCKS else 10**8) - late
 
 
 def copies(night: Night) -> dict[int, list[Copy]]:
