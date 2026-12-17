@@ -137,6 +137,9 @@ async def test_joining_once_covers_every_raid(guild, channels, open_to_all):
     await linked(guild, open_to_all, channels[1], stranger)  # the same report again
     await look(open_to_all)
     assert len(told(guild, rogue)) == 4 and len(wcl.fetched) == 2
+    assert "📊 First one on record: " in told(guild, rogue)[2] and "📊 First one on record: " in told(guild, rogue)[3]
+    it = await guild.slash(rogue, "myraid bests")
+    assert it.ephemeral and "### Personal bests\n-# Corvin Dusk" in it.text and "**Ancient of Decay** · 1 kill\n🏆 " in it.text
     it = await guild.slash(rogue, "myraid last")
     assert "Killed on try 2" in it.text and it.ephemeral
 

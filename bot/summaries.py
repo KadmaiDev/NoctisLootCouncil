@@ -162,31 +162,35 @@ class Summaries:
 
         def base_of(now: Played) -> Baseline | None:
             return performance.baseline(now, tonight, before, today)
-        return tonight, cd, base_of
+
+        def held_of(now: Played) -> list[performance.Record]:
+            pull = now[0]
+            return performance.records(now, self.store.raid_kills(key, pull.boss, pull.start) if pull.kill else [], today)
+        return tonight, cd, base_of, held_of
 
     def about_pull(self, key: str, pull: Pull) -> Note | None:
         """What to say about one pull, or None if they weren't in it."""
         night = self.store.raid_night_of_pull(pull.code, pull.fight)
         if night is None:
             return None
-        tonight, cd, base_of = self._context(key, night)
+        tonight, cd, base_of, held_of = self._context(key, night)
         now = next((x for x in tonight if x[0].code == pull.code and x[0].fight == pull.fight), None)
         if now is None:
             return None
         tries = [x for x in tonight if x[0].boss == pull.boss and x[0].start < pull.start]
         raid = [x for x in self.store.raid_pulls_with(key, night) if x.boss == pull.boss and x.start < pull.start]
-        return performance.summary(now, base_of(now), cd, tries, raid)
+        return performance.summary(now, base_of(now), cd, tries, raid, held_of(now))
 
     def about_night(self, key: str, night: str, code: str | None = None) -> Night:
         """What to say about a raid night (of one report, or all of it)."""
-        tonight, cd, base_of = self._context(key, night)
+        tonight, cd, base_of, held_of = self._context(key, night)
         played = [x for x in tonight if code is None or x[0].code == code]
         if not played:
             return Night()
         zones = list(dict.fromkeys(self.store.raid_zones(night, code)))
         day = dt.date.fromisoformat(night)
         return Night(f"Your raid on {day:%A} {day.day} {day:%B}", zones,
-                     performance.night(played, cd, self.store.raid_pulls_with(key, night), base_of))
+                     performance.night(played, cd, self.store.raid_pulls_with(key, night), base_of, held_of))
 
 
 def lesson(unknown: list[dict], host: str, code: str, night: dt.date) -> str:

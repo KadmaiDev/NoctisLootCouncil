@@ -214,7 +214,7 @@ Everything is in the one SQLite file. A consistent copy while the bot runs: `sql
 | `/loot wcl <link>` | officers | Links a Warcraft Logs report to its night's #loot-log post: "Warcraft Logs" under the heading, and each boss heading to that boss's kill (the last one before its loot went out). The post that takes it is the one on the report's night whose loot falls in the report's time; a report linked before the upload is used once the loot comes. Linking another report that holds that night's loot replaces it. The report must be public or unlisted. Needs `WCL_CLIENT_ID` and `WCL_CLIENT_SECRET`. |
 | `/raidcheck [link] [file]` | officers | The raid check (below) for a Warcraft Logs report or a combat log file, shown only to you. |
 | `/myraid join <character>` | everyone | [A private summary of your own play](#personal-raid-summaries) from every raid, from then on. Join again with another character for an alt. |
-| `/myraid when`, `/myraid last`, `/myraid stop` | everyone | After each pull or for the night only; your newest raid's summary again, shown only to you; no more of them, and what was kept about you is deleted. |
+| `/myraid when`, `/myraid last`, `/myraid bests`, `/myraid stop` | everyone | After each pull or for the night only; your newest raid's summary again, and your personal best on each boss, both shown only to you; no more of them, and what was kept about you is deleted. |
 | `/myraid panel` | officers | Posts a message with a button to join. |
 | `/myraid list`, `/myraid unlink <character>` | officers | Who gets summaries for which character, and undoing a wrong one. Neither shows anyone's summaries. |
 
@@ -274,6 +274,7 @@ Each is a card, green for a kill and amber for a wipe; the night's is one card w
 
 - **You're only compared with yourself**: your earlier tries on that boss that night, else the last raid that had it, else your last raid. No ranks, no averages, and nobody else is named.
 - **At most two things that went well and two for next time**, the ones that matter for your class and role, and what hit you that you could have avoided.
+- **Personal bests on every kill**, against your own kills of that boss in that spec: damage per second, for tanks also how many of the hits they took had their block up, and for healers the least overhealing (on a kill where they healed about as much as usual, since how much there is to heal is up to the raid; healing per second is shown beside it). The figures are the ones Warcraft Logs shows. A kill spent on dispels or running from the boss isn't held against your best. `/myraid bests` lists them all.
 - **Only what the log proves.** Pulls you were alive for less than 40 seconds of aren't judged, nor is what happens once a third of the raid is dead. Flasks and food are left out (see above), and so are jobs several people share.
 - **Only you see yours.** The messages are direct messages; officers can see who joined with which character, to undo a wrong one, but not the summaries. Anyone can name any character nobody else has, since Forever links none to Discord accounts.
 

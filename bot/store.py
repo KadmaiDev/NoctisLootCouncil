@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import hashlib
 import json
 import re
@@ -258,6 +259,14 @@ class Store:
         return [(self._raid_pull(r), Numbers.load(json.loads(r["numbers"]))) for r in self.conn.execute(
             "SELECT p.*, n.numbers FROM raid_pulls p JOIN raid_numbers n ON n.code = p.code AND n.fight = p.fight "
             "WHERE n.key = ? AND p.night = ? AND p.twin = 0 ORDER BY p.start", (key, night))]
+
+    def raid_kills(self, key: str, boss: str | None = None, before: int | None = None) -> list[tuple[dt.date, Played]]:
+        """A character's kills (of one boss, before a time in ms), oldest first, each with its raid night."""
+        return [(dt.date.fromisoformat(r["night"]), (self._raid_pull(r), Numbers.load(json.loads(r["numbers"]))))
+                for r in self.conn.execute(
+            "SELECT p.*, n.numbers FROM raid_pulls p JOIN raid_numbers n ON n.code = p.code AND n.fight = p.fight "
+            "WHERE n.key = ?1 AND p.kill = 1 AND p.twin = 0 AND (?2 IS NULL OR p.boss = ?2) AND (?3 IS NULL OR p.start < ?3) "
+            "ORDER BY p.start", (key, boss, before))]
 
     def raid_nights_of(self, key: str, before: str, most: int) -> list[str]:
         """A character's raid nights before one, newest first."""

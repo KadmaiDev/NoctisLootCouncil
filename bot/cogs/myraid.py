@@ -21,7 +21,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from .. import bosses, follows, raidcards, render, rules, specs, summaries, warcraftlogs
+from .. import bosses, follows, performance, raidcards, render, rules, specs, summaries, warcraftlogs
 from ..checks import officer_only
 from ..client import NO_MENTIONS, LootBot, UserError, reply
 from ..performance import Pull
@@ -390,6 +390,16 @@ class MyRaidCog(commands.Cog):
             if self.bot.store.raider_owner(key) != interaction.user.id:
                 raise UserError(f"You no longer get the summaries for {render.md(name)}.")
             await interaction.followup.send(view=card, ephemeral=True, allowed_mentions=NO_MENTIONS)
+
+    @group.command(name="bests", description="Your personal best on each boss, shown only to you")
+    async def bests(self, interaction: discord.Interaction) -> None:
+        characters = self._joined(interaction.user)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        for key, name, _ in characters:
+            for card in raidcards.bests_cards(name, performance.bests(self.bot.store.raid_kills(key))):
+                if self.bot.store.raider_owner(key) != interaction.user.id:
+                    raise UserError(f"You no longer get the summaries for {render.md(name)}.")
+                await interaction.followup.send(view=card, ephemeral=True, allowed_mentions=NO_MENTIONS)
 
     @group.command(name="stop", description="No more summaries, and delete what was kept about you")
     async def stop(self, interaction: discord.Interaction) -> None:

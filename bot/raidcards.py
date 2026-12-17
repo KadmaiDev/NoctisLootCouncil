@@ -6,7 +6,7 @@ import re
 import discord
 
 from . import render
-from .performance import Note
+from .performance import Best, Note
 
 KILL, WIPE, NIGHT = 0x4CAF6D, 0xD9A441, 0xC8A45C
 CARD = 3400  # characters of text on one card; a Discord layout message takes 4000
@@ -38,6 +38,10 @@ def _result(note: Note) -> str:
     return out
 
 
+def _records(note: Note) -> list[str]:
+    return [f"🏆 **{r.text}**" if r.best else f"📊 {r.text}" for r in note.records]
+
+
 def _footer(*parts: str) -> discord.ui.TextDisplay:
     return discord.ui.TextDisplay("-# " + " · ".join(p for p in parts if p))
 
@@ -54,6 +58,8 @@ def pull_card(note: Note, name: str, zone: str) -> discord.ui.LayoutView:
     """The message about one pull."""
     parts = [discord.ui.TextDisplay(f"-# {render.md(zone.upper())}\n### {'✅ ' if note.kill else ''}{note.boss}\n{_result(note)}"),
              discord.ui.Separator()]
+    if note.records:
+        parts.append(discord.ui.TextDisplay("\n".join(_records(note))))
     for title, said in (("🟢 Went well", note.good), ("🎯 For next time", note.bad)):
         if said:
             parts.append(discord.ui.TextDisplay("\n".join([f"**{title}**", *(f"- {_said(s)}" for s in said)])))
@@ -65,7 +71,7 @@ def pull_card(note: Note, name: str, zone: str) -> discord.ui.LayoutView:
 
 def _boss(note: Note) -> str:
     """A boss on the night's card: shorter, a sign before each line instead of headings."""
-    out = [f"**{'✅ ' if note.kill else ''}{note.boss}**", _result(note)]
+    out = [f"**{'✅ ' if note.kill else ''}{note.boss}**", _result(note), *_records(note)]
     out += [f"🟢 {_said(s)}" for s in note.good] + [f"🎯 {_said(s)}" for s in note.bad]
     out += [f"-# {s}" for s in (*note.plain, *note.small)]
     return "\n".join(out)
@@ -77,7 +83,9 @@ def night_cards(title: str, zones: list[str], notes: list[Note], name: str) -> l
         return []
     kills = sum(n.kill for n in notes)
     count = f"{kills} of {len(notes)} bosses killed" if len(notes) > 1 else ""
-    head = f"### {title}\n-# " + " · ".join(p for p in (render.md(" and ".join(zones)), count) if p)
+    new = sum(any(r.best for r in n.records) for n in notes)
+    beaten = f"🏆 personal best on {new} boss{'es' if new > 1 else ''}" if new else ""
+    head = f"### {title}\n-# " + " · ".join(p for p in (render.md(" and ".join(zones)), count, beaten) if p)
     pages: list[list[str]] = [[]]
     for text in map(_boss, notes):
         if pages[-1] and (len(pages[-1]) >= BOSSES or sum(map(len, pages[-1])) + len(text) > CARD):
@@ -96,10 +104,26 @@ def night_cards(title: str, zones: list[str], notes: list[Note], name: str) -> l
     return out
 
 
+def bests_cards(name: str, bests: list[Best]) -> list[discord.ui.LayoutView]:
+    """/myraid bests: every boss they've killed."""
+    if not bests:
+        return [_card(NIGHT, discord.ui.TextDisplay(f"### Personal bests\nNo boss kills with **{render.md(name)}** yet."))]
+    specs = len({b.spec for b in bests}) > 1
+    pages: list[list[str]] = [[]]
+    for b in bests:
+        head = " · ".join(p for p in (f"**{b.boss}**", b.spec if specs else "", f"{b.kills} kill{'s' if b.kills > 1 else ''}") if p)
+        text = "\n".join([head, *(f"🏆 {s}" for s in b.said)])
+        if sum(map(len, pages[-1])) + len(text) > CARD:
+            pages.append([])
+        pages[-1].append(text)
+    return [_card(NIGHT, discord.ui.TextDisplay(f"### Personal bests\n-# {render.md(name)}"), discord.ui.Separator(),
+                  discord.ui.TextDisplay("\n\n".join(page)), discord.ui.Separator(), _footer(ONLY_YOU)) for page in pages]
+
+
 def joined_card(name: str) -> discord.ui.LayoutView:
     """The test message when someone joins."""
     return _card(NIGHT, discord.ui.TextDisplay(
         f"### You're in\nYou'll get your own raid summaries for **{render.md(name)}** here, for every guild raid that's logged "
         "from now on: after each pull, and at the end of the night."), discord.ui.Separator(), discord.ui.TextDisplay(
-        "-# `/myraid when` for the night only · `/myraid last` for your newest raid · `/myraid stop` ends them and deletes what "
+        "-# `/myraid when` for the night only · `/myraid last` for your newest raid · `/myraid bests` for your personal bests · `/myraid stop` ends them and deletes what "
         "was kept. Run those in the server, not here."))

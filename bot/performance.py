@@ -12,6 +12,10 @@ What's fair to say was learned from the guild's first logs:
   running from the boss.
 * A cooldown is the shortest gap that character has shown. A defensive "was ready" only if we've seen
   them use it, it was certainly back, and it would have helped against what killed them.
+* A personal best is of a kill, against their own kills of that boss in that spec. Damage a second for
+  damage dealers; for tanks that and their block, since threat is their job too. How much a healer heals
+  is up to the raid, so theirs is the least overhealing, on a kill where they healed about as much as usual.
+  Damage and healing are Warcraft Logs' own figures (checked against its tables).
 * Flasks, food and shared jobs (a curse, Sunder Armor) are left out: the log can't settle them."""
 from __future__ import annotations
 
@@ -35,6 +39,7 @@ FEW_HITS = 12  # fewer blows than this say nothing about a tank's block
 TANK_HITS = 12  # taken this many: they were tanking, whatever their spec
 CLEAR = 8  # percentage points before a difference is worth a line
 MOST = 2  # lines under each heading
+HEALED_ENOUGH = 0.8  # of their usual healing a second, for little overhealing to be a best
 MANY = 6  # tries on a boss from which its first and second half are compared
 LOW_MANA = 0.1
 BLOODTHIRST_COST, HEROIC_STRIKE_COST = 30, 12  # rage; the log has it as it was before paying
@@ -52,6 +57,7 @@ class Numbers:
     used: dict[str, list[int]] = field(default_factory=dict)  # spells of COOLDOWNS
     cover: float | None = None  # share of the boss's blows taken with the block up
     over: float | None = None  # share of the healing that was too much
+    healed: int | None = None  # what wasn't
     dispels: int = 0
     chased: int = 0
     damage: list[int] = field(default_factory=list)  # in steps of BIN_MS
@@ -152,6 +158,7 @@ def read(log: PullLog, p: int) -> Numbers:
         heals = [e for e in log.of("healing", p) if log.when(e) <= log.counted]
         real, over = sum(e.get("amount", 0) for e in heals), sum(e.get("overheal", 0) for e in heals)
         n.over = round(100 * over / (real + over), 1) if real + over else None
+        n.healed = real
     _resources(log, p, n)
     return n
 
@@ -448,6 +455,111 @@ def _left(pull: Pull) -> float:
     return pull.left if pull.left is not None else 100
 
 
+@dataclass(frozen=True)
+class Record:
+    text: str
+    best: bool = False  # a new one
+
+
+Kill = tuple[dt.date, Played]  # and its raid night
+
+
+def _a_second(x: Played, amount: int) -> int:
+    return round(1000 * amount / max(1, x[0].length))
+
+
+def _dps(x: Played) -> int:
+    return _a_second(x, sum(x[1].damage))
+
+
+def _comparable(x: Played) -> bool:
+    return x[1].judged and not x[1].dispelling and not x[1].running
+
+
+def _healed_enough(x: Played, among: Sequence[Played]) -> bool:
+    known = [_a_second(y, y[1].healed) for y in among if y[1].healed is not None]
+    return x[1].healed is None or not known or _a_second(x, x[1].healed) >= HEALED_ENOUGH * statistics.median(known)
+
+
+def _held(value: int, what: str, before: Sequence[tuple[int, dt.date]], today: dt.date, less: bool = False) -> Record:
+    """This kill's value beside the best of those before it. `what`: how it's said, with {} for the number."""
+    said = what.format(value)
+    if not before:
+        return Record(f"First one on record: {said}")
+    best, day = (min if less else max)(before, key=lambda x: x[0])
+    when = "earlier that night" if day == today else _day(day, today)
+    sign = "%" if "{}%" in what else ""
+    if value == best:
+        return Record(f"{said}, level with your best, {when}")
+    if (value < best) == less:
+        return Record(f"New personal best: {said} (before: {best}{sign}, {when})", True)
+    return Record(f"{said} (your best: {best}{sign}, {when})")
+
+
+def records(now: Played, kills: Sequence[Kill], today: dt.date) -> list[Record]:
+    """A kill against their own earlier ones of that boss. `kills`: those, any spec."""
+    pull, n = now
+    if not pull.kill or not n.judged:
+        return []
+    then = [(day, x) for day, x in kills if x[1].spec == n.spec and _comparable(x)]
+    if n.role == HEALER:
+        out = [Record(f"{_a_second(now, n.healed)} healing per second")] if n.healed is not None else []
+        if n.over is not None:
+            among = [now, *(x for _, x in then)]
+            if _healed_enough(now, among):
+                out.append(_held(round(n.over), "{}% overhealing", [(round(x[1].over), day) for day, x in then
+                                 if x[1].over is not None and _healed_enough(x, among)], today, less=True))
+            else:
+                out.append(Record(f"{round(n.over)}% overhealing. You healed less than usual, so it isn't held against your best"))
+        return out
+    out = []
+    cover = SPECS[n.spec].cover if n.spec in SPECS else ""
+    if cover and n.cover is not None and (blocked := [(round(x[1].cover), day) for day, x in then if x[1].cover is not None]):
+        out.append(_held(round(n.cover), cover + " up for {}% of the hits you took", blocked, today))
+    if _comparable(now):
+        out.append(_held(_dps(now), "{} DPS", [(_dps(x), day) for day, x in then], today))
+    else:
+        why = "running from the boss" if n.running else "on dispels"
+        out.append(Record(f"{_dps(now)} DPS. You were {why} for much of it, so it isn't held against your best"))
+    return out
+
+
+@dataclass(frozen=True)
+class Best:
+    """Their best on one boss in one spec."""
+    boss: str
+    spec: str
+    kills: int
+    said: list[str]
+
+
+def bests(kills: Sequence[Kill]) -> list[Best]:
+    """All of someone's bests, the bosses in the order they first killed them."""
+    out = []
+    for boss, spec in dict.fromkeys((x[0].boss, x[1].spec) for _, x in kills):
+        mine = [(day, x) for day, x in kills if x[0].boss == boss and x[1].spec == spec and _comparable(x)]
+        of: dict[str, list[str]] = {}  # by the kill it was: one may hold both of a tank's
+
+        def best(value: Callable[[Played], int | None], what: str, less: bool = False, among=mine) -> None:
+            known = [(v, day, x) for day, x in among if (v := value(x)) is not None]
+            if known:
+                v, day, x = (min if less else max)(known, key=lambda k: k[0])
+                of.setdefault(f"{day.day} {day:%b}, {clock(x[0].length)} kill", []).append(what.format(v))
+
+        if role_of(spec) == HEALER:
+            every = [x for _, x in mine]
+            best(lambda x: None if x[1].over is None else round(x[1].over), "{}% overhealing", True,
+                 [(day, x) for day, x in mine if _healed_enough(x, every)])
+        else:
+            if cover := SPECS[spec].cover if spec in SPECS else "":
+                best(lambda x: None if x[1].cover is None else round(x[1].cover), cover + " up for {}% of hits")
+            best(_dps, "{} DPS")
+        said = [f"{', '.join(what)} · {kill}" for kill, what in of.items()]
+        if said:
+            out.append(Best(boss, spec, sum(x[0].boss == boss and x[1].spec == spec for _, x in kills), said))
+    return out
+
+
 @dataclass
 class Note:
     """What there is to say about one pull, or about a night on one boss. raidcards.py draws it."""
@@ -463,13 +575,14 @@ class Note:
     bad: list[str] = field(default_factory=list)
     plain: list[str] = field(default_factory=list)
     small: list[str] = field(default_factory=list)  # what's left out, and why
+    records: list[Record] = field(default_factory=list)  # a kill against their best one
 
     def text(self) -> str:
         """All of it as plain text."""
         head = " · ".join(p for p in (f"**{self.boss}**", self.result + (
             f", {'best' if self.night else 'boss at'} {self.left:.0f}%" if self.left is not None else ""), self.length,
             "the raid's best try so far" if self.best else "") if p)
-        return "\n".join([head, *(["**Went well**", *(f"- {s}" for s in self.good)] if self.good else []),
+        return "\n".join([head, *(r.text for r in self.records), *(["**Went well**", *(f"- {s}" for s in self.good)] if self.good else []),
                           *(["**For next time**", *(f"- {s}" for s in self.bad)] if self.bad else []), *self.plain, *self.small])
 
 
@@ -486,11 +599,16 @@ def _most(said: Iterable[tuple[float, str]]) -> list[str]:
     return [f"{text.rstrip('.')}." for _, text in list(said)[:MOST]]
 
 
-def summary(now: Played, base: Baseline | None, cd: Cooldowns, tries: Sequence[Played], raid_tries: Sequence[Pull]) -> Note:
-    """What to say about one pull."""
+def summary(now: Played, base: Baseline | None, cd: Cooldowns, tries: Sequence[Played], raid_tries: Sequence[Pull],
+            held: Sequence[Record] = ()) -> Note:
+    """What to say about one pull. `held`: its records()."""
     pull, n = now
     good, bad = lines(now, base, cd, tries)
+    for what, line in ((" DPS", " more damage than "), (" of the hits you took", " of the hits you took"), ("% overhealing", "Less overhealing")):
+        if any(r.best and what in r.text for r in held):
+            good = [x for x in good if line not in x[1]]  # said already, and better
     out = _about(pull, raid_tries)
+    out.records = list(held)
     out.spec, out.good, out.bad, out.small = n.spec, _most(good), _most(bad), untaught(pull, n)
     if not n.judged:
         out.plain.append(f"You were only up for {n.alive // 1000} seconds, too short to judge how you played.")
@@ -512,7 +630,8 @@ def untaught(pull: Pull, n: Numbers) -> list[str]:
 # ---- a night ----------------------------------------------------------------------
 
 def night(played: Sequence[Played], cd: Cooldowns, raid: Sequence[Pull],
-          base_of: Callable[[Played], Baseline | None]) -> list[Note]:
+          base_of: Callable[[Played], Baseline | None],
+          held_of: Callable[[Played], list[Record]] = lambda _: []) -> list[Note]:
     """One per boss: a boss with many tries by how it went over the night, another by its last pull.
     `raid`: every pull of the night, theirs or not."""
     out = []
@@ -521,9 +640,12 @@ def night(played: Sequence[Played], cd: Cooldowns, raid: Sequence[Pull],
         pulls = [x for x in raid if x.boss == boss]
         if len(mine) >= MANY:
             out.append(_over_the_night(boss, mine, pulls, cd))
+            if kill := next((x for x in reversed(mine) if x[0].kill), None):
+                out[-1].records = held_of(kill)
         else:
             last = mine[-1]
-            out.append(summary(last, base_of(last), cd, mine[:-1], [x for x in pulls if x.start < last[0].start]))
+            out.append(summary(last, base_of(last), cd, mine[:-1], [x for x in pulls if x.start < last[0].start],
+                               held_of(last)))
     return out
 
 
