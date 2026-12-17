@@ -253,3 +253,24 @@ async def test_names_are_offered_from_the_guild(guild, open_to_all):
     assert [c["value"] for c in choices] == ["Corvin Dusk"]
     assert "I haven't seen that name" in (await guild.slash(guild.raiders[0], "myraid join", character="corvn dusk")).text
     assert key_of(" Corvin   DUSK ") == "corvin dusk" and {TANK, ROGUE, PRIEST, RET} == {1, 2, 3, 4}
+
+
+async def test_a_report_that_always_fails_is_given_up_on(open_to_all):
+    cog, tried = open_to_all.cog, []
+
+    async def fails(follow):
+        tried.append(follow.code)
+        raise KeyError("a bug")
+
+    cog.look = fails
+    cog.follow(HOST, "OldOldOldOldOld1")
+    cog.follows[0].since -= 13 * 3600
+    cog.follow(HOST, CODE)
+    cog._task = asyncio.create_task(cog._keep_looking())
+    for _ in range(100):
+        if len(tried) == 2:
+            break
+        await asyncio.sleep(0.02)
+    await asyncio.sleep(0.05)
+    cog._task.cancel()
+    assert [f.code for f in cog.follows] == [CODE]  # the newer one gets more tries

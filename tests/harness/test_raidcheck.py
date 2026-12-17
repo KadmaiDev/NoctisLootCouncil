@@ -231,3 +231,21 @@ async def test_an_old_report_isnt_followed(guild, logs, checking):
     await guild.wait_until(lambda: replies(guild, logs), what="the raid check")
     assert "Live:" not in replies(guild, logs)[0].text
     assert checking.bot.get_cog("RaidCheckCog").watches == []
+
+
+async def test_broken_summaries_dont_stop_the_raid_check(guild, logs, checking):
+    class Broken:
+        async def update(self, session, host, code):
+            raise KeyError("a bug")
+
+        def kept(self, code):
+            return None
+
+    wcl, cog = checking.bot.wcl, checking.bot.get_cog("RaidCheckCog")
+    full = wcl.lines
+    wcl.lines, wcl.ended_at = cut_after(full, 1), int(time.time())
+    await guild.fake.say(guild.officers[0], logs, LINK)
+    await until(lambda: cog.watches)
+    checking.bot.summaries, wcl.lines = Broken(), full
+    await cog.look(cog.watches[0])
+    assert "**Pull 2**" in replies(guild, logs)[0].text

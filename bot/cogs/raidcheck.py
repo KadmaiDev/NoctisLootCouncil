@@ -213,6 +213,8 @@ class RaidCheckCog(commands.Cog):
                 await self.bot.summaries.update(self.bot._session(), watch.host, watch.code)
             except warcraftlogs.WclError as exc:
                 log.warning("Could not read report %s for the raid summaries: %s", watch.code, exc)
+            except Exception:  # whatever is wrong with them, the raid check goes on
+                log.exception("The raid summaries failed on report %s", watch.code)
         channel = self.bot.get_partial_messageable(watch.channel_id, guild_id=self.bot.config.guild_id)
         message = channel.get_partial_message(watch.message_id)
         try:

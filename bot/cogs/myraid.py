@@ -140,6 +140,8 @@ class MyRaidCog(commands.Cog):
                     await self.look(follow)
                 except Exception:
                     log.exception("Could not read report %s for the raid summaries", follow.code)
+                    if time.time() - follow.since > FOLLOW_FOR:
+                        self._drop(follow)  # it won't get better: no more requests spent on it
             if time.time() - self._pruned > 86400:
                 self._pruned = time.time()
                 await asyncio.to_thread(self.summaries.raw.prune)
