@@ -14,7 +14,7 @@ BOSSES = 12  # on one card: a layout message takes 40 parts
 ONLY_YOU = "Compared only with your own pulls"
 
 # Spells and the like, to be picked out in bold: capitalised words in a row, without the sentence's own first word.
-_NAME = re.compile(r"\bSlice and Dice\b|\b(?!(?:No|The|Your|You|In|At|A|All|Only|Once|Stay|Press|Walk|Keep|Use)\b)[A-Z][\w']+"
+_NAME = re.compile(r"\bSlice and Dice\b|\b(?!(?:No|The|Its|Your|You|In|At|A|All|Only|Once|Stay|Press|Walk|Keep|Use)\b)[A-Z][\w']+"
                    r"(?:(?: (?:of|the)){0,2} [A-Z][\w']+)+")
 
 

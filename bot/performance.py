@@ -24,7 +24,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 
 from . import bosses
 from .pulllog import MELEE, PullLog, clock
-from .specs import COOLDOWNS, HEALER, PHYSICAL_ONLY, SPECS, TANK, role_of, spec_of
+from .specs import CHANNELS, COOLDOWNS, HEALER, PHYSICAL_ONLY, SPECS, TANK, role_of, spec_of
 
 TIMED = (*COOLDOWNS, *dict.fromkeys(s for spec in SPECS.values() for g in spec.core for s in g if s not in COOLDOWNS))
 
@@ -136,7 +136,7 @@ def read(log: PullLog, p: int) -> Numbers:
     n.hit_by, n.killed, n.chased = said.hit_by, said.killed, said.chased
     n.deaths = [_death(log, p, d) for d in log.of("deaths", p)]
     n.dispels = sum(log.when(e) <= log.counted for e in log.of("dispels", p))
-    n.used = {s: at for s in TIMED if (at := log.used(p, s))}
+    n.used = {s: _pressed(at, CHANNELS.get(s, 0)) for s in TIMED if (at := log.used(p, s))}
     n.mana_back = sum(t <= log.counted for t in log.used(p, *MANA_USES))
     n.damage = _damage(log, p)
     if not n.judged:
@@ -154,6 +154,15 @@ def read(log: PullLog, p: int) -> Numbers:
         n.over = round(100 * over / (real + over), 1) if real + over else None
     _resources(log, p, n)
     return n
+
+
+def _pressed(at: list[int], channel: int) -> list[int]:
+    """When it was pressed, for a channel the log has as a cast for every pulse."""
+    out: list[int] = []
+    for t in at:
+        if not out or t - out[-1] >= 1000 * channel:
+            out.append(t)
+    return out
 
 
 def _damage(log: PullLog, p: int) -> list[int]:
@@ -376,9 +385,8 @@ def _against(now: Played, base: Baseline, cd: Cooldowns, good: list, bad: list) 
     for group in spec.core if spec else ():
         uses, room = _pace(n, group, cd)
         u = _usual(_share(t, group, cd) for t in then)
-        if u is not None and (base.same_boss or u >= 15):
-            weigh(_share(n, group, cd) - u, f"{' or '.join(group)} {uses} times; at {base.pace} it would have been "
-                                            f"about {round(u / 100 * room)}")
+        if u is not None and (base.same_boss or u >= 15) and abs(uses - (usual := round(u / 100 * room))) >= 2:  # one press is chance
+            weigh(_share(n, group, cd) - u, f"{' or '.join(group)} {uses} times; at {base.pace} it would have been about {usual}")
     if n.role == HEALER:
         u = _usual(t.over for t in then)
         if n.over is not None and u is not None and abs(n.over - u) >= CLEAR - 2:

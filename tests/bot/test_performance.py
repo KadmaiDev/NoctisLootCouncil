@@ -65,6 +65,10 @@ def test_a_spec_is_what_was_played():
     assert spec("Paladin", Seal_of_Command=20, Holy_Strike=20) == "Retribution Paladin"
     assert spec("Rogue", "Rogue-Combat") == "Combat Rogue"  # the casts don't say, Warcraft Logs does
     assert spec("Mage", "Mage") == ""
+    assert spec("Warlock", Searing_Pain=60, Immolate=14, Soul_Fire=8) == "Demonology Warlock"
+    assert spec("Warlock", Incinerate=30, Conflagrate=12, Immolate=20) == "Destruction Warlock"
+    assert spec("Hunter", Strider_Kick=30, Mongoose_Bite=20, Summon_Hawk=36) == "Survival Hunter"
+    assert spec("Hunter", Summon_Hawk=25, Bestial_Wrath=3, Raptor_Strike=1) == "Beast Mastery Hunter"
     for name in specs.SPECS:
         assert name in {s for of in specs.SIGNS.values() for s in of}, name
     for spec_ in specs.SPECS.values():
@@ -143,7 +147,9 @@ def test_healers_running_dry():
     assert "You were under 10% mana by 1:01. You used no mana potion or rune." in said(played(m, PRIEST))
 
 
-def test_a_spec_or_boss_it_hasnt_been_taught_is_said_openly():
+def test_a_spec_or_boss_it_hasnt_been_taught_is_said_openly(monkeypatch):
+    monkeypatch.delitem(specs.SPECS, "Retribution Paladin")
+    monkeypatch.setitem(specs.UNTAUGHT, "Retribution Paladin", specs.DAMAGE)
     text = said(played(PullMaker(1, 0, 120, boss="Elder Something", kill=True).usual(), RET))
     assert "I haven't been taught Retribution Paladin yet" in text and "I haven't been taught this boss yet" in text
     assert "Nothing stood out" not in text
@@ -167,6 +173,127 @@ def test_ancient_of_decay():
     later = played(PullMaker(5, 2_000_000, 120).usual(), ROGUE)
     assert "No Spore Explosion hit you (it had 2 times on earlier tries)." in said(
         later, [played(m, ROGUE), played(PullMaker(2, 500_000, 120).usual().hit(ROGUE, SPORE, 50, 2000), ROGUE)])
+
+
+def on(boss: str, m: PullMaker, who: int, tank: bool = False) -> bosses.Said:
+    return bosses.BOSSES[boss](PullLog(m.saved()), who, tank)
+
+
+def lines_of(some: list) -> str:
+    return "\n".join(text for _, text in some)
+
+
+def ticks(m: PullMaker, who: int, spell: int, a: int, b: int, every: int = 1, amount: int = 500) -> PullMaker:
+    for t in range(a, b, every):
+        m.hit(who, spell, t, amount)
+    return m
+
+
+def test_standing_in_something_counts_from_a_few_seconds():
+    miasma = PullMaker(1, 0, 120, boss="Gharalis the Abyssal").hit(ROGUE, 1263738, 20, 800)
+    assert not on("Gharalis the Abyssal", miasma, ROGUE).bad  # one hit on the way out
+    ticks(miasma, ROGUE, 1263738, 50, 54)
+    ticks(miasma, ROGUE, 1263738, 80, 83)
+    said = on("Gharalis the Abyssal", miasma, ROGUE)
+    assert "You stood in the acid of Rotting Spit for 7 seconds in all, at 0:50 and 1:20 (3,500 damage)." in lines_of(said.bad)
+    ticks(miasma, PRIEST, 1263738, 30, 33).die(PRIEST, 32, 1263738)
+    said = on("Gharalis the Abyssal", miasma, PRIEST)
+    assert "from 0:30, and it killed you (1,500 damage)" in lines_of(said.bad) and said.killed
+
+
+def test_a_tanks_own_job_isnt_held_against_them():
+    for boss, spell, every, seconds in (("Time-Lost Battalion", 1313148, 1, 5), ("Council of Thorns", 1289130, 3, 15),
+                                        ("Tracker Stillwind", 1289053, 1, 4)):
+        m = ticks(ticks(PullMaker(1, 0, 120, boss=boss), TANK, spell, 20, 20 + seconds, every), ROGUE, spell, 20, 20 + seconds, every)
+        assert on(boss, m, ROGUE).bad and not on(boss, m, TANK, tank=True).bad, boss
+
+
+def test_a_bolt_that_jumped_needs_two():
+    m = PullMaker(1, 0, 120, boss="Elder Tangleclaw").hit(ROGUE, 1302131, 20, 900)
+    assert not on("Elder Tangleclaw", m, ROGUE).bad
+    m.hit(ROGUE, 1302131, 40, 900).hit(PRIEST, 1302131, 40.1, 700)
+    assert "Chain Lightning hit you at 0:40 for 900." in lines_of(on("Elder Tangleclaw", m, ROGUE).bad)
+
+
+def test_a_wild_spirit_is_told_apart_from_someone_elses():
+    boss, fixate, detonate = "The Wild King", 1327369, 1269508
+    m = PullMaker(1, 0, 120, boss=boss)
+    for who, at, spirit in ((ROGUE, 20, 1), (PRIEST, 30, 2)):
+        m.add("mydebuffs", at, "applydebuff", BOSS, who, fixate, sourceInstance=spirit)
+    for who in (ROGUE, RET):
+        m.add("taken", 28, "damage", BOSS, who, detonate, amount=3000, sourceInstance=1)
+    assert "The Wild Spirit after you reached you at 0:28 and detonated, with someone else in it." in lines_of(on(boss, m, ROGUE).bad)
+    assert "Detonate hit you at 0:28 for 3,000. That was a Wild Spirit reaching someone beside you" in lines_of(on(boss, m, RET).bad)
+    assert lines_of(on(boss, m, PRIEST).good) == "A Wild Spirit came after you once and never reached you"
+    assert not on(boss, m.die(PRIEST, 35), PRIEST).good
+
+
+def test_out_with_a_bang_is_whose_it_was():
+    boss, mark, bang = "Ravus and Darlissa", 1292397, 1292406
+    m = PullMaker(1, 0, 120, boss=boss).aura("mydebuffs", BOSS, ROGUE, mark, 20, 26).hit(ROGUE, bang, 26, 1800)
+    assert lines_of(on(boss, m, ROGUE).good) == "You carried Out With a Bang once and nobody else got hit"
+    m.aura("mydebuffs", BOSS, ROGUE, mark, 50, 56).hit(ROGUE, bang, 56, 1800).hit(PRIEST, bang, 56, 1700)
+    said = on(boss, m, ROGUE)
+    assert "Out With a Bang went off on you at 0:56 with someone else in it." in lines_of(said.bad) and not said.good
+    assert "It was on someone else" in lines_of(on(boss, m, PRIEST).bad)
+
+
+def test_mark_of_doom_dispelled_at_once_is_nobodys_to_carry_away():
+    boss, doom, burst = "Umbrinoth", 1295704, 1296053
+    for held, who, tank, blamed in ((5, RET, False, True), (2, RET, False, False), (5, TANK, True, False)):
+        m = PullMaker(1, 0, 120, boss=boss).aura("mydebuffs", BOSS, who, doom, 20, 20 + held)
+        m.hit(who, burst, 20 + held, 1500).hit(ROGUE, burst, 20 + held, 1600)
+        said = on(boss, m, who, tank)
+        assert bool(said.bad) is blamed and not said.good
+        assert "keep 5 yards away from whoever has it" in lines_of(on(boss, m, ROGUE).bad)
+
+
+def test_what_caught_most_of_the_raid_is_nobodys_fault():
+    m = PullMaker(1, 0, 120, boss="Umbrinoth")
+    for who in (TANK, ROGUE, PRIEST):
+        m.hit(who, 1296425, 30, 2000)
+    assert not on("Umbrinoth", m, ROGUE).bad
+    m.hit(ROGUE, 1296425, 60, 2000)
+    assert "Phase Explosion hit you at 1:00 for 2,000." in lines_of(on("Umbrinoth", m, ROGUE).bad)
+
+
+def test_a_second_arcane_orb_while_vulnerable():
+    boss, soak, vulnerable = "Del'lynar Songwood", 1295764, 1298674
+    m = PullMaker(1, 0, 120, boss=boss).hit(ROGUE, soak, 20, 900).aura("mydebuffs", BOSS, ROGUE, vulnerable, 20, 50)
+    m.hit(ROGUE, soak, 60, 900)
+    assert lines_of(on(boss, m, ROGUE).good) == "You took a charge off the Arcane Orb twice"
+    m.hit(ROGUE, soak, 45, 4600)
+    said = on(boss, m, ROGUE)
+    assert "You stepped into an Arcane Orb at 0:45 while still Vulnerable" in lines_of(said.bad) and not said.good
+    assert not on(boss, m, ROGUE, tank=True).bad
+
+
+def test_how_far_power_overwhelming_may_go_depends_on_where_they_stand():
+    """The officers' word: 18 to 20, slightly more for healers and ranged."""
+    def rode(who: int, stacks: int):
+        m = PullMaker(1, 0, 120, boss="Well of Sorrow").usual().add("mydebuffs", 10, "applydebuff", BOSS, who, 1293537)
+        for n in range(2, stacks + 1):
+            m.add("mydebuffs", 10 + n, "applydebuffstack", BOSS, who, 1293537, stack=n)
+        return on("Well of Sorrow", m.add("mydebuffs", 60, "removedebuff", BOSS, who, 1293537), who)
+    assert lines_of(rode(ROGUE, 20).good) and lines_of(rode(PRIEST, 23).good)
+    assert not rode(ROGUE, 22).good and not rode(ROGUE, 22).bad  # neither worth praise nor a warning
+    assert "Clear it at 18 to 20." in lines_of(rode(ROGUE, 23).bad)
+    assert "Clear it at 18 to 20, or slightly more at range." in lines_of(rode(PRIEST, 26).bad)
+
+
+def test_every_boss_of_a_fight_is_one_to_keep_debuffs_on():
+    """The Council of Thorns: the one a shaman looked after took 2% of the raid's damage."""
+    m = PullMaker(1, 0, 100).add("damage", 5, "damage", ROGUE, BOSS, SINISTER, amount=98_000)
+    saved = m.add("damage", 6, "damage", ROGUE, 61, SINISTER, amount=2000).add("damage", 7, "damage", ROGUE, 62, SINISTER, amount=2000).saved()
+    npc = {"type": "NPC", "petOwner": None, "gameID": 8, "icon": ""}
+    saved["actors"] = [*saved["actors"], {"id": 61, "name": "Elder Two", "subType": "Boss", **npc}, {"id": 62, "name": "Add", "subType": "NPC", **npc}]
+    assert PullLog(saved).targets == {BOSS, 61}
+
+
+def test_a_channel_is_one_press():
+    """Penance is logged as a cast for every pulse."""
+    assert performance._pressed([0, 1000, 2000, 12_000, 13_000, 14_000], specs.CHANNELS["Penance"]) == [0, 12_000]
+    assert performance._pressed([0, 1000], 0) == [0, 1000]
 
 
 @pytest.mark.parametrize("boss", sorted(bosses.BOSSES))

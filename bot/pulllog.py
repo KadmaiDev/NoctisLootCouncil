@@ -7,7 +7,7 @@ from typing import Iterable
 
 MELEE = 1  # the ability ID of a plain swing
 LOST = 1 / 3  # of the raid dead at once (three at least): the pull is lost, and what happens after doesn't count
-TARGET = 0.2  # an enemy that took this share of the raid's damage is one to keep debuffs on
+TARGET = 0.1  # an enemy that took this share of the raid's damage is one to keep debuffs on, and so is every boss
 # kind of event -> the player it belongs to
 WHOSE = {"casts": "sourceID", "damage": "sourceID", "healing": "sourceID", "debuffs": "sourceID", "dispels": "sourceID",
          "taken": "targetID", "buffs": "targetID", "mydebuffs": "targetID", "deaths": "targetID"}
@@ -55,7 +55,7 @@ class PullLog:
             if not self.is_player(e.get("targetID")):
                 taken[e.get("targetID")] += e.get("amount", 0)
         whole = sum(taken.values())
-        return {i for i, n in taken.items() if n >= TARGET * whole} if whole else set()
+        return {i for i, n in taken.items() if n and (n >= TARGET * whole or (self.actors.get(i) or {}).get("subType") == "Boss")}
 
     def _life(self, p: int) -> list[tuple[int, int]]:
         """When they were alive: until each death, and again from the first thing they cast afterwards."""

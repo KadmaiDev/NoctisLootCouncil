@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import discord
 import pytest
 
+from bot import specs
 from bot.performance import Pull
 from bot.summaries import key_of
 from bot.warcraftlogs import WclError
@@ -175,7 +176,9 @@ async def test_nothing_is_fetched_for_a_raid_nobody_joined_from(guild, channels,
     assert open_to_all.wcl.fetched == [] and told(guild, guild.fake.owner) == []
 
 
-async def test_the_owner_hears_once_about_what_it_doesnt_know(guild, channels, open_to_all):
+async def test_the_owner_hears_once_about_what_it_doesnt_know(guild, channels, open_to_all, monkeypatch):
+    monkeypatch.delitem(specs.SPECS, "Retribution Paladin")
+    monkeypatch.setitem(specs.UNTAUGHT, "Retribution Paladin", specs.DAMAGE)
     owner = guild.fake.owner
     await guild.slash(guild.raiders[0], "myraid join", character="Corvin Dusk")
     open_to_all.wcl.pull(60, boss="Elder Something", kill=True)
