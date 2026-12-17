@@ -44,17 +44,20 @@ local function Start()
     if on and advanced ~= false then return end
     if SetCVar and not advanced then pcall(SetCVar, "advancedCombatLogging", "1") end
     if not on and LoggingCombat then
+        local was = on
         pcall(LoggingCombat, true)
         on = State()
-        if on ~= false then
+        -- Ours to stop again only if it was certainly off before and is certainly on now.
+        if on and was == false then
             ns.db.loggingOurs = true
             ns.Say(L["Combat logging is on for this raid. /nlc logging off if you don't want it."])
         end
     end
     on, advanced = State()
-    if (on == false or advanced == false) and not told then
+    if (not on or advanced == false) and not told then
         told = true
-        ns.Say(on == false and L["Couldn't turn combat logging on: type /combatlog."]
+        ns.Say(on == nil and L["Can't tell whether combat logging is on. /combatlog switches it and says which it is now."]
+            or on == false and L["Couldn't turn combat logging on: type /combatlog."]
             or L["Advanced Combat Logging is off and couldn't be turned on: tick it under Options, Network. Without it the raid check can't see flasks and food."])
     end
 end

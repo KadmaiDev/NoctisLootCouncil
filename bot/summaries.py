@@ -22,8 +22,6 @@ from .store import Store
 log = logging.getLogger("noctis")
 
 NIGHTS_BACK = 6  # raids before this one that a pull can be held against
-TWIN_MS = 90_000  # two people's clocks: the same boss begun this close together is one pull, logged twice
-TWIN_LENGTH_MS = 8_000
 MESSAGE = 1900  # characters of a Discord message; it takes 2000
 
 
@@ -94,7 +92,7 @@ class Summaries:
                 pull = Pull(host, code, f["id"], f["name"], begun + f["startTime"], f["endTime"] - f["startTime"],
                             bool(f.get("kill")), f.get("bossPercentage"), None, f["startTime"])
                 night = rules.night_of(pull.start // 1000, self.tz).isoformat()
-                if self.store.raid_twin(pull, TWIN_MS, TWIN_LENGTH_MS):
+                if self.store.raid_twin(pull, players):
                     self.store.add_raid_pull(pull, zone, night, players, twin=True)
                     continue
                 saved = await asyncio.to_thread(self.raw.load, code, f["id"])
@@ -108,6 +106,8 @@ class Summaries:
                 for unknown in read[2]:
                     self.store.note_unknown(unknown.kind, unknown.name, unknown.who, zone, host, code, f["id"])
                 new.append(pull)
+            for key in {key for key, *_ in self.store.raider_characters()} - joined:
+                await self.catch_up(key)  # they joined while this was going on
             return new
 
     def kept(self, code: str):
@@ -174,7 +174,7 @@ class Summaries:
         if now is None:
             return None
         tries = [x for x in tonight if x[0].boss == pull.boss and x[0].start < pull.start]
-        raid = [x for x in self.store.raid_pulls_of(night) if x.boss == pull.boss and x.start < pull.start]
+        raid = [x for x in self.store.raid_pulls_with(key, night) if x.boss == pull.boss and x.start < pull.start]
         return performance.summary(now, base_of(now), cd, tries, raid)
 
     def about_night(self, key: str, night: str, code: str | None = None) -> Night:
@@ -186,7 +186,7 @@ class Summaries:
         zones = list(dict.fromkeys(self.store.raid_zones(night, code)))
         day = dt.date.fromisoformat(night)
         return Night(f"Your raid on {day:%A} {day.day} {day:%B}", zones,
-                     performance.night(played, cd, self.store.raid_pulls_of(night), base_of))
+                     performance.night(played, cd, self.store.raid_pulls_with(key, night), base_of))
 
 
 def lesson(unknown: list[dict], host: str, code: str, night: dt.date) -> str:

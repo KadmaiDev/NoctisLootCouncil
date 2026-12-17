@@ -132,3 +132,32 @@ test("without the game's functions nothing breaks", function()
     wow.type("/nlc logging")
     C_ChatInfo.IsLoggingCombat, LoggingCombat, SetCVar = ask, log, set
 end)
+
+test("a log it can't check on is asked for, but never taken for its own", function()
+    for _, mine in ipairs({ false, true }) do -- the player had one running, or not
+        local ns = start()
+        local ask = C_ChatInfo.IsLoggingCombat
+        wow.logging = mine
+        C_ChatInfo.IsLoggingCombat = function() error("not here") end
+        go(RAID)
+        wow.fire("ENCOUNTER_START", 3337, "Bandalar", 1, 20)
+        eq(wow.logging, true)
+        eq(ns.db.loggingOurs, nil)
+        eq(said("Can't tell whether combat logging is on"), 1)
+        eq(said("Combat logging is on for this raid"), 0)
+        go(OUTSIDE)
+        wow.wait(900)
+        eq(wow.logging, true)
+        C_ChatInfo.IsLoggingCombat = ask
+    end
+end)
+
+test("a setter that fails is no log of ours", function()
+    local ns = start()
+    local log = LoggingCombat
+    LoggingCombat = function() error("not now") end
+    go(RAID)
+    eq(ns.db.loggingOurs, nil)
+    eq(said("type /combatlog"), 1)
+    LoggingCombat = log
+end)

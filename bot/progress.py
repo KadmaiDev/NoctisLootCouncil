@@ -12,9 +12,9 @@ from . import render, rules
 GOLD, LIVE = 0xC8A45C, 0xD9534F
 TITLE = "Raid progress"
 FOOTER = "From the guild's Warcraft Logs · updates by itself while a raid is being logged"
-TWIN_MS, TWIN_LENGTH_MS = 90_000, 8_000  # two people's logs: the same boss begun this close together is one pull
 OURS = 0.5  # a log with at least this share of guild members in it is the guild's raid
 FEW = 8  # fewer players than this in a log isn't a raid (a dungeon run has 5)
+SOME = 3  # of the guild in a log that carries its name: another guild can have the same one
 
 
 @dataclass(frozen=True)
@@ -63,19 +63,28 @@ def raids_of(zones: Iterable[dict]) -> list[dict]:
     return sorted(found.values(), key=lambda z: -z["id"])
 
 
-def is_ours(players: set[str], members: set[str]) -> bool:
-    """Whether a log's raid was the guild's, by who was in it (names lower-cased)."""
-    return len(players) >= FEW and len(players & members) >= OURS * len(players)
+def is_ours(players: set[str], members: set[str], named: bool = False) -> bool:
+    """Whether a log's raid was the guild's, by who was in it (names lower-cased). `named`: the log was
+    uploaded for a guild of that name, which needs only a few of them in it (any, while the roster isn't known)."""
+    here = len(players & members)
+    return named and (here >= SOME or not members) or len(players) >= FEW and here >= OURS * len(players)
+
+
+def _by_pull(pulls: Iterable[Pull]) -> list[list[Pull]]:
+    """The pulls in order, each with everyone's log of it: one a report at most."""
+    out: list[list[Pull]] = []
+    for p in sorted(pulls, key=lambda p: (p.start, p.code)):
+        twins = [g for g in out[-8:] if rules.same_pull(g[0], p) and all(q.code != p.code for q in g)]
+        if twins:
+            min(twins, key=lambda g: p.start - g[0].start).append(p)
+        else:
+            out.append([p])
+    return out
 
 
 def once(pulls: Iterable[Pull]) -> list[Pull]:
     """The pulls in order, each once though two people logged the raid."""
-    out: list[Pull] = []
-    for p in sorted(pulls, key=lambda p: (p.start, p.code)):
-        if not any(q.code != p.code and q.boss == p.boss and p.start - q.start < TWIN_MS
-                   and abs(p.length - q.length) < TWIN_LENGTH_MS for q in out[-3:]):
-            out.append(p)
-    return out
+    return [g[0] for g in _by_pull(pulls)]
 
 
 def standings(zones: Sequence[dict], pulls: Iterable[Pull]) -> list[Raid]:
@@ -110,9 +119,11 @@ def _boss(b: Boss) -> str:
     return f"⚔️ **{render.md(b.name)}** · best {b.best:.0f}% · {render.plural(b.tries, 'try', 'tries')}"
 
 
-def _raid(r: Raid) -> str:
+def _raid(r: Raid, short: bool = False) -> str:
     cleared = r.down == len(r.bosses)
     out = [f"**{'🏆 ' if cleared else ''}{render.md(r.name)}** · {r.down} of {len(r.bosses)}", _bar(r.down, len(r.bosses))]
+    if short:
+        return "\n".join(out[:1 if cleared else 2])
     out += [_boss(b) for b in r.bosses if b.down] + [_boss(b) for b in r.bosses if b.tries and not b.down]
     if ahead := [b.name for b in r.bosses if not b.tries]:
         out.append("-# " + ("Still to come: " if r.down or len(ahead) < len(r.bosses) else "Not started: ")
@@ -122,10 +133,10 @@ def _raid(r: Raid) -> str:
 
 def _now(raids: Sequence[Raid], pulls: Sequence[Pull], live: str) -> str:
     """The raid that's going on, by its log's last pull."""
-    tonight = [p for p in once(pulls) if p.code == live]
-    last = tonight[-1]
+    last = max((p for p in pulls if p.code == live), key=lambda p: p.start)
     raid = next((r.name for r in raids if any(b.name == last.boss for b in r.bosses)), "")
-    tries = [p for p in tonight if p.boss == last.boss and p.night == last.night]
+    # Tonight's tries whoever logged them: the one logging now may have started late.
+    tries = [p for p in once(pulls) if p.boss == last.boss and p.night == last.night]
     if last.kill:
         what = f"**{render.md(last.boss)}** just died" + (f" on try {len(tries)} tonight" if len(tries) > 1 else " on the first try")
     else:
@@ -144,9 +155,13 @@ def card(guild: str, zones: Sequence[dict], pulls: Sequence[Pull], live: str = "
     sub = f"{sum(r.down for r in raids)} of {sum(len(r.bosses) for r in raids)} bosses down"
     if pulls:
         sub += f" · last raid {rules.day_label(dt.date.fromisoformat(max(p.night for p in pulls)))}"
-    sections = ([_now(raids, pulls, live)] if live else []) + [_raid(r) for r in raids]
-    if sum(map(len, sections)) > render.MESSAGE_LIMIT:  # many raids: the cleared ones shorten to their heading
-        sections = ([sections[0]] if live else []) + [
-            _raid(r) if r.down < len(r.bosses) else "\n".join(_raid(r).split("\n")[:1]) for r in raids]
+    now = [_now(raids, pulls, live)] if live else []
+    said = {r.name: _raid(r) for r in raids}
+    # Too much for a post: raids shorten to their heading, the cleared ones first and then the oldest.
+    for r in sorted(reversed(raids), key=lambda r: r.down < len(r.bosses)):
+        if sum(map(len, [*now, *said.values()])) <= render.MESSAGE_LIMIT:
+            break
+        said[r.name] = _raid(r, short=True)
+    sections = [*now, *said.values()]
     return render.Card(title=f"{render.md(guild)} · {TITLE}" if guild else TITLE, colour=LIVE if live else GOLD, subtitle=sub,
                        sections=tuple(sections), footer=FOOTER)

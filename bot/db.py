@@ -1,6 +1,8 @@
 import pathlib
 import sqlite3
 
+from .rules import LAST_TIME, MAX_COPIES
+
 SCHEMA = """
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -406,16 +408,19 @@ CREATE TABLE IF NOT EXISTS receipts (
 );
 CREATE INDEX IF NOT EXISTS receipts_item ON receipts(item_id, who_key, at);
 
--- Who got it according to an officer (/loot winner): over anything the games say.
-CREATE TABLE IF NOT EXISTS drop_winners (
-    drop_id INTEGER PRIMARY KEY,                 -- below 0: a drop known only from receipt -drop_id
+-- Who got it according to an officer (/loot winner): over anything the games say. It's of the item that
+-- dropped about then, that raid night, and not of a row of drops or receipts: those come and go as more
+-- officers' games upload, and their numbers are used again.
+CREATE TABLE IF NOT EXISTS loot_said (
+    id      INTEGER PRIMARY KEY,
+    item_id INTEGER NOT NULL,
+    at      INTEGER NOT NULL,                    -- when it dropped
+    copy    INTEGER NOT NULL,                    -- which of its copies, from 0
+    was     TEXT NOT NULL,                       -- who the games said got that one; '' if none did
     who     TEXT NOT NULL,
     set_by  TEXT NOT NULL,
-    at      INTEGER NOT NULL
+    set_at  INTEGER NOT NULL
 );
-CREATE TRIGGER IF NOT EXISTS drops_gone AFTER DELETE ON drops BEGIN
-    DELETE FROM drop_winners WHERE drop_id = OLD.id;  -- the number may be used again
-END;
 
 CREATE TABLE IF NOT EXISTS uploads (
     id         INTEGER PRIMARY KEY,
@@ -461,4 +466,19 @@ def connect(path: pathlib.Path | str) -> sqlite3.Connection:
         conn.execute("UPDATE item_info SET stats = NULL WHERE found = 1 AND slot IS NULL")
         conn.execute("INSERT INTO meta(key, value) VALUES('slot_rows', '1')")
         conn.commit()
+    # 2026-12-17: corrections were kept by the drop's row for a day.
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'drop_winners'").fetchone():
+        conn.executescript("""BEGIN;
+            INSERT INTO loot_said(item_id, at, copy, was, who, set_by, set_at)
+                SELECT d.item_id, d.at, 0, '', w.who, w.set_by, w.at FROM drop_winners w JOIN drops d ON d.id = w.drop_id
+                UNION ALL
+                SELECT r.item_id, r.at, 0, r.who, w.who, w.set_by, w.at FROM drop_winners w JOIN receipts r ON r.id = -w.drop_id;
+            DROP TRIGGER IF EXISTS drops_gone;
+            DROP TABLE drop_winners;
+            COMMIT;""")
+    # Kept before uploads were checked for them (upload.py): a time no clock shows, or too many of one drop.
+    for table in ("drops", "receipts"):
+        conn.execute(f"DELETE FROM {table} WHERE at NOT BETWEEN 0 AND ?", (LAST_TIME,))
+    conn.execute("UPDATE drops SET n = ? WHERE n > ?", (MAX_COPIES, MAX_COPIES))
+    conn.commit()
     return conn

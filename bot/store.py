@@ -186,11 +186,14 @@ class Store:
     def has_raid_pull(self, code: str, fight: int) -> bool:
         return self.conn.execute("SELECT 1 FROM raid_pulls WHERE code = ? AND fight = ?", (code, fight)).fetchone() is not None
 
-    def raid_twin(self, pull: Pull, clocks: int, lengths: int) -> bool:
-        """Another report has the same pull."""
-        return self.conn.execute(
-            "SELECT 1 FROM raid_pulls WHERE twin = 0 AND code <> ? AND boss = ? AND ABS(start - ?) < ? AND ABS(length - ?) < ?",
-            (pull.code, pull.boss, pull.start, clocks, pull.length, lengths)).fetchone() is not None
+    def raid_twin(self, pull: Pull, players: list[str]) -> bool:
+        """Another report has the same pull: the same raid's (two can be on one boss at once), and not one
+        that's already the twin of another pull of this report."""
+        near = [(self._raid_pull(r), set(json.loads(r["players"])), r["twin"]) for r in self.conn.execute(
+            "SELECT * FROM raid_pulls WHERE boss = ? AND ABS(start - ?) < ?", (pull.boss, pull.start, 2 * rules.TWIN_MS))]
+        mine = [p for p, _, _ in near if p.code == pull.code and p.fight != pull.fight]
+        return any(not twin and p.code != pull.code and rules.same_pull(p, pull) and rules.same_raid(them, set(players))
+                   and not any(rules.same_pull(p, m) for m in mine) for p, them, twin in near)
 
     def add_raid_pull(self, pull: Pull, zone: str, night: str, players: list[str], *, twin: bool = False,
                       numbers: dict[str, Numbers] | None = None) -> None:
@@ -204,8 +207,10 @@ class Store:
                 self._add_raid_numbers(key, pull, n)
 
     def _add_raid_numbers(self, key: str, pull: Pull, numbers: Numbers) -> None:
-        self.conn.execute("INSERT OR REPLACE INTO raid_numbers(key, code, fight, numbers) VALUES(?, ?, ?, ?)",
-                          (key, pull.code, pull.fight, json.dumps(dataclasses.asdict(numbers), separators=(",", ":"))))
+        # Only for who is still joined: they may have stopped while the pull was being read.
+        self.conn.execute("INSERT OR REPLACE INTO raid_numbers(key, code, fight, numbers) SELECT key, ?, ?, ? "
+                          "FROM raider_characters WHERE key = ?",
+                          (pull.code, pull.fight, json.dumps(dataclasses.asdict(numbers), separators=(",", ":")), key))
 
     def add_raid_numbers(self, key: str, pull: Pull, numbers: Numbers) -> None:
         with self.conn:
@@ -221,6 +226,14 @@ class Store:
     def raid_pulls_of(self, night: str) -> list[Pull]:
         return [self._raid_pull(r) for r in self.conn.execute(
             "SELECT * FROM raid_pulls WHERE night = ? AND twin = 0 ORDER BY start", (night,))]
+
+    def raid_pulls_with(self, key: str, night: str) -> list[Pull]:
+        """The pulls that night of the raid a character was in, whether they were in each or not: not
+        another group's, that someone logged the same night."""
+        rows = [(self._raid_pull(r), set(json.loads(r["players"]))) for r in self.conn.execute(
+            "SELECT * FROM raid_pulls WHERE night = ? AND twin = 0 ORDER BY start", (night,))]
+        theirs = [players for _, players in rows if key in players]
+        return [p for p, players in rows if any(rules.same_raid(players, t) for t in theirs)]
 
     def raid_zones(self, night: str, code: str | None = None) -> list[str]:
         return [r["zone"] for r in self.conn.execute(
@@ -253,7 +266,8 @@ class Store:
 
     def add_raid_casts(self, code: str, casts: list[tuple[str, str, int]], until: int) -> None:
         with self.conn:
-            self.conn.executemany("INSERT OR IGNORE INTO raid_casts(key, spell, at) VALUES(?, ?, ?)", casts)
+            self.conn.executemany("INSERT OR IGNORE INTO raid_casts(key, spell, at) "
+                                  "SELECT key, ?2, ?3 FROM raider_characters WHERE key = ?1", casts)
             self._set_meta(f"raid_casts:{code}", str(until))
 
     def raid_casts(self, key: str) -> dict[str, list[int]]:
@@ -355,7 +369,7 @@ class Store:
         elif self.has_dropped(item_id) and not (material and item_id in self.materials_listed()):
             return False
         with self.conn:
-            for table in ("votes", "suggestions", "item_sources", "drops", "receipts"):
+            for table in ("votes", "suggestions", "item_sources", "drops", "receipts", "loot_said"):
                 self.conn.execute(f"DELETE FROM {table} WHERE item_id = ?", (item_id,))
             self.conn.execute("DELETE FROM posts WHERE kind IN ('officer', 'items', 'discuss') AND key = ?",
                               (str(item_id),))
@@ -399,9 +413,9 @@ class Store:
 
     def raid_nights(self, limit: int = 25) -> list[tuple[int, str, str, bool]]:
         """(instance ID, its name, night, whether it's marked as another guild's) for the raid nights
-        that have drops and those marked, newest first."""
-        nights = {(r["inst"], self._night(r["at"])): False
-                  for r in self.conn.execute("SELECT DISTINCT inst, at FROM drops WHERE inst IS NOT NULL")}
+        that have drops, or loot seen in chat alone, and those marked, newest first."""
+        nights = {(r["inst"], self._night(r["at"])): False for r in self.conn.execute(
+            "SELECT inst, at FROM drops WHERE inst IS NOT NULL UNION SELECT inst, at FROM receipts WHERE inst IS NOT NULL")}
         nights.update({key: True for key in self._other_raids()})
         newest = sorted(nights, key=lambda k: (k[1], k[0]), reverse=True)[:limit]
         return [(inst, self._instance_name(inst) or f"Instance {inst}", night, nights[(inst, night)])
@@ -840,7 +854,7 @@ class Store:
                                  {k: v for g in joined for k, v in g[1].items()} | rows))
             for parts, rows in drops_of:
                 first, last = min(g[0].at for g in parts), max(g[-1].at for g in parts)
-                copies, known = sum(d.n for g in parts for d in g), sum(rows.values())
+                copies, known = min(sum(d.n for g in parts for d in g), rules.MAX_COPIES), sum(rows.values())
                 if rows:  # the drop's span grows to take in this upload's reports
                     keep = next(iter(rows))  # the row nearest in time to this upload's first report
                     self.conn.execute("UPDATE drops SET n = n + ?, at = MIN(at, ?), "
@@ -877,13 +891,12 @@ class Store:
         infos = {r["id"]: r for r in self.conn.execute(
             "SELECT i.id, i.name, e.emoji, ii.found, ii.env, ii.name AS wh_name FROM items i "
             "LEFT JOIN item_info ii ON ii.item_id = i.id LEFT JOIN icon_emojis e ON e.icon = ii.icon")}
-        said = {r["drop_id"]: r["who"] for r in self.conn.execute("SELECT drop_id, who FROM drop_winners")}
 
         def drop(number: int, item_id: int, when: int, copies: int, boss: str | None, link: str | None = None) -> history.Drop:
             i = infos.get(item_id)
             name = i and (i["name"] or i["wh_name"]) or name_from_link(link) or f"Item {item_id}"
             url = iteminfo.page_url(item_id, i["wh_name"] or name, i["env"]) if i and i["found"] and i["env"] else None
-            return history.Drop(number, item_id, name, when, copies, boss, i and i["emoji"] or "", url, said.get(number))
+            return history.Drop(number, item_id, name, when, copies, boss, i and i["emoji"] or "", url)
 
         for r in self.conn.execute("SELECT * FROM drops ORDER BY at, id").fetchall():
             at(self._instance_name(r["inst"]), self._night(r["at"])).drops.append(
@@ -894,16 +907,25 @@ class Store:
             raid = r["inst"] or next((k[0] for k, item in sorted(seen) if k[1] == r["night"] and item == r["item_id"]), None)
             n = at(raid, r["night"])
             n.awards.setdefault(r["item_id"], []).append(
-                history.Winner(r["who"], r["class"], history.how(self._award_info(r, "", False))))
+                history.Winner(r["who"], r["class"], history.how(self._award_info(r, "", False)), r["at"], r["boss"]))
             if ((n.raid, n.night), r["item_id"]) not in seen:
                 n.drops.append(drop(-history.AWARD - r["number"], r["item_id"], r["at"], 1, r["boss"], r["link"]))
         seen = {(key, d.item_id) for key, n in nights.items() for d in n.drops}
         classes = {r["key"]: r["class"] for r in self.conn.execute("SELECT key, class FROM ms_characters")}
         for r in self.conn.execute("SELECT * FROM receipts ORDER BY at").fetchall():
             n = at(self._instance_name(r["inst"]), self._night(r["at"]))
-            n.receipts.setdefault(r["item_id"], []).append(history.Winner(r["who"], r["class"] or classes.get(r["who_key"])))
+            n.receipts.setdefault(r["item_id"], []).append(history.Winner(r["who"], r["class"] or classes.get(r["who_key"]),
+                                                                              at=r["at"]))
             if ((n.raid, n.night), r["item_id"]) not in seen:
                 n.drops.append(drop(-r["id"], r["item_id"], r["at"], 1, None))
+        for r in self.conn.execute("SELECT * FROM loot_said ORDER BY id").fetchall():
+            # Of the item's drop nearest in time that night; none if it's gone (another guild's raid).
+            that = [(abs(d.at - r["at"]), i, n) for n in nights.values() if n.night == self._night(r["at"])
+                    for i, d in enumerate(n.drops) if d.item_id == r["item_id"]]
+            if that:
+                _, i, n = min(that, key=lambda x: x[0])
+                word = history.Word(r["id"], r["who"], r["was"], r["copy"])
+                n.drops[i] = dataclasses.replace(n.drops[i], words=(*n.drops[i].words, word))
         return sorted(nights.values(), key=lambda n: (n.night, min(d.at for d in n.drops)))
 
     def _boss_of(self, src: str) -> str | None:
@@ -912,14 +934,15 @@ class Store:
         row = self.conn.execute("SELECT name FROM encounters WHERE id = ?", (int(src[1:]),)).fetchone()
         return row["name"] if row else None
 
-    def set_drop_winner(self, drop_id: int, who: str | None, by: str) -> None:
-        """What an officer says of who got a drop; None: back to what the games say."""
+    def set_drop_winner(self, drop: history.Drop, copy: int, got: history.Copy, who: str | None, by: str) -> None:
+        """What an officer says of who got that copy of a drop (`got`: how it stands); None: back to what
+        the games say."""
         with self.conn:
-            if who is None:
-                self.conn.execute("DELETE FROM drop_winners WHERE drop_id = ?", (drop_id,))
-            else:
-                self.conn.execute("INSERT OR REPLACE INTO drop_winners(drop_id, who, set_by, at) VALUES(?, ?, ?, ?)",
-                                  (drop_id, who, by, self.now()))
+            if got.word:
+                self.conn.execute("DELETE FROM loot_said WHERE id = ?", (got.word.id,))
+            if who is not None:
+                self.conn.execute("INSERT INTO loot_said(item_id, at, copy, was, who, set_by, set_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                                  (drop.item_id, drop.at, copy, got.was, who, by, self.now()))
 
     def _undo_awards(self, undone: list[UploadUndone], uploader: str) -> int:
         """Awards taken back in game: remembered (so no older copy brings one back) and removed, with

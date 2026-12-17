@@ -45,6 +45,7 @@ class PullLog:
         self.targets = self._targets()
         self.life = {p: self._life(p) for p in self.players}
         self.lost = None if self.kill else self._lost()
+        self.counted = self.length if self.lost is None else self.lost  # until when what someone did mattered
 
     # ---- the pull ----------------------------------------------------------
 
@@ -97,10 +98,14 @@ class PullLog:
     def used(self, p: int, *names: str) -> list[int]:
         return [self.when(e) for e in self.of("casts", p) if e["type"] == "cast" and self.spell(e) in names]
 
-    def hits(self, p: int, spell_id: int, until: int | None = None) -> list[dict]:
-        """What an enemy's spell did to them, up to `until`."""
-        return [e for e in self.of("taken", p) if e.get("abilityGameID") == spell_id
-                and e.get("amount", 0) + e.get("absorbed", 0) > 0 and (until is None or self.when(e) < until)]
+    def playing(self, p: int) -> list[tuple[int, int]]:
+        """When they were alive and the pull could still be won."""
+        return [(a, min(b, self.counted)) for a, b in self.life[p] if a < self.counted]
+
+    def hits(self, p: int, *spell_ids: int) -> list[dict]:
+        """What an enemy's spells did to them while the pull could still be won."""
+        return [e for e in self.of("taken", p) if e.get("abilityGameID") in spell_ids
+                and e.get("amount", 0) + e.get("absorbed", 0) > 0 and self.when(e) <= self.counted]
 
     def spans(self, p: int, kind: str, name: str) -> list[tuple[int, int]]:
         """When an aura of theirs was up: on themselves (buffs), or put by them on any of the targets (debuffs)."""
@@ -127,8 +132,8 @@ class PullLog:
         return merged(spans)
 
     def up(self, p: int, kind: str, name: str) -> int:
-        """How long of the time they were alive it was up."""
-        return sum(max(0, min(b, d) - max(a, c)) for a, b in self.spans(p, kind, name) for c, d in self.life[p])
+        """How long of the time they were playing it was up."""
+        return sum(max(0, min(b, d) - max(a, c)) for a, b in self.spans(p, kind, name) for c, d in self.playing(p))
 
 
 def merged(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:

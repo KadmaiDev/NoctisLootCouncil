@@ -12,7 +12,7 @@ from bot import bosses, performance, specs
 from bot.performance import Cooldowns, Numbers, Pull
 from bot.pulllog import PullLog, merged
 
-from .pulls import BOSS, BREATH, MELEE, MYCOSIS, MYCOSIS_CAST, PRIEST, RET, ROGUE, SND, SPORE, TANK, PullMaker
+from .pulls import BOSS, BREATH, MELEE, MYCOSIS, MYCOSIS_CAST, PRIEST, RET, ROGUE, SINISTER, SND, SPORE, TANK, PullMaker
 
 BEGUN = 1_797_000_000_000
 TODAY = dt.date(2026, 12, 14)
@@ -198,3 +198,28 @@ def test_a_cooldown_is_the_shortest_gap_shown():
     assert cd.seconds("Templar's Bulwark") == 246  # the two a second apart: something reset it
     assert cd.seconds("Shield Wall") == 900
     assert cd.back("Templar's Bulwark", 300_000) == 492_000 and cd.back("Templar's Bulwark", -1) is None
+
+
+def test_nothing_after_the_pull_was_lost_is_judged():
+    """Three of four dead at 1:00: the rogue, who lives on to 2:00, is judged on the first minute."""
+    maker = PullMaker(1, 0, 120)
+    maker.cast(ROGUE, SINISTER, *range(1, 120, 3)).aura("buffs", ROGUE, ROGUE, SND, 0, 60)
+    for t in range(1, 120, 3):
+        maker.add("damage", t, "damage", ROGUE, 50, SINISTER, amount=1000)
+    for who in (TANK, PRIEST, RET):
+        maker.die(who, 60)
+    for t in (30, 90, 100):
+        maker.hit(ROGUE, BREATH, t, 500).add("dispels", t, "dispel", ROGUE, TANK, MYCOSIS)
+    pull, n = played(maker, ROGUE)
+    assert pull.lost == 60_000 and n.alive == 60_000 and n.up["Slice and Dice"] == 100 and n.dispels == 1
+    assert "Rotting Breath caught you at 0:30." in n.bad[0][1]
+    longer = played(PullMaker(2, 200_000, 120).usual(), ROGUE)
+    assert performance._ratio((pull, n), longer) == 1  # the same over the minute that counted
+
+
+def test_spells_that_share_a_cooldown_count_together():
+    """Only Multi-Shot pressed, and the group is Aimed Shot or Multi-Shot."""
+    n = Numbers(spec="Marksmanship Hunter", life=[[0, 69_000]], used={"Multi-Shot": list(range(0, 69_000, 6900))})
+    uses, room = performance._pace(n, ("Aimed Shot", "Multi-Shot"), Cooldowns([]))
+    assert uses == 10 and round(room) == 11
+    assert all(s in performance.TIMED for spec in specs.SPECS.values() for group in spec.core for s in group)

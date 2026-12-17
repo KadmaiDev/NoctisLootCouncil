@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import sys
 import time
+from types import SimpleNamespace
 
+import discord
 import pytest
 
+from bot.performance import Pull
 from bot.summaries import key_of
 from bot.warcraftlogs import WclError
 from tests.bot.pulls import BULWARK, MASTER, PRIEST, RET, ROGUE, TANK, PullMaker
@@ -25,6 +30,7 @@ class FakeWcl:
         self.ended_at = time.time()  # still being logged
         self.fetched: list[tuple[str, int]] = []
         self.looks, self.error, self.casts_made = 0, "", []
+        self.meanwhile = None  # what happens while a pull is being fetched
 
     def pull(self, seconds_ago: float, seconds: int = 120, **kw) -> PullMaker:
         start = int((time.time() - seconds_ago - seconds) * 1000) - self.begun
@@ -47,6 +53,8 @@ class FakeWcl:
 
     async def pull_events(self, session, host, code, fight):
         self.fetched.append((code, fight["id"]))
+        if self.meanwhile:
+            await self.meanwhile()
         return next(m for m in self.makers if m.fight is fight).events
 
     async def casts(self, session, host, code, fights, spells):
@@ -215,7 +223,7 @@ async def test_the_join_button(guild, open_to_all):
     raider = guild.raiders[0]
     assert "That's for officers." in (await guild.slash(raider, "myraid panel")).text
     panel = (await guild.slash(guild.officers[0], "myraid panel")).messages[0]
-    assert not panel.ephemeral and "nobody else sees it" in panel.text
+    assert not panel.ephemeral and "it goes to you alone" in panel.text and "`/myraid unlink`" in panel.text
     opened = await guild.fake.click(raider, panel, "Send me mine")
     assert "Done" in (await guild.fake.submit(raider, opened, "Corvin Dusk")).text
 
@@ -274,3 +282,130 @@ async def test_a_report_that_always_fails_is_given_up_on(open_to_all):
     await asyncio.sleep(0.05)
     cog._task.cancel()
     assert [f.code for f in cog.follows] == [CODE]  # the newer one gets more tries
+
+
+def broken(status: int = 503) -> discord.HTTPException:
+    kind = discord.Forbidden if status == 403 else discord.HTTPException
+    return kind(SimpleNamespace(status=status, reason="made up"), "made up")
+
+
+async def test_stopping_while_a_pull_is_read(guild, channels, open_to_all):
+    raider, other, wcl, store = guild.raiders[0], guild.raiders[1], open_to_all.wcl, open_to_all.bot.store
+    await guild.slash(raider, "myraid join", character="Corvin Dusk")
+    wcl.casts_made = [{"type": "cast", "sourceID": ROGUE, "abilityGameID": BULWARK, "timestamp": 5}]
+    wcl.pull(60)
+
+    async def they_stop():
+        wcl.meanwhile = None
+        await guild.slash(raider, "myraid stop")
+        await guild.slash(other, "myraid join", character="Wren Hollow")  # and someone else in it joins
+    wcl.meanwhile = they_stop
+    await linked(guild, open_to_all, channels[1], raider)
+    await look(open_to_all)
+    assert [r["key"] for r in store.conn.execute("SELECT key FROM raid_numbers")] == ["wren hollow"]
+    store.add_raid_casts(CODE, [("corvin dusk", "Evasion", 5)], 9)  # read before they stopped, kept after
+    assert store.raid_casts("corvin dusk") == {} and len(told(guild, raider)) == 1
+
+
+async def test_a_character_changes_hands_while_messages_go_out(guild, channels, open_to_all, monkeypatch):
+    first, second, store, cog = guild.raiders[0], guild.raiders[1], open_to_all.bot.store, open_to_all.cog
+    await guild.slash(first, "myraid join", character="Corvin Dusk")
+    await guild.slash(second, "myraid join", character="Wren Hollow")
+    open_to_all.wcl.pull(60)
+    direct, sent = cog.direct, []
+
+    async def send(user, messages):
+        if user not in (first.id, second.id):  # the owner hears about a spec it doesn't know
+            return True
+        sent.append(user)
+        if len(sent) == 1:  # an officer undoes the second while the first one's is being sent
+            store.forget_raider_character("wren hollow")
+        return await direct(user, messages)
+    monkeypatch.setattr(cog, "direct", send)
+    await linked(guild, open_to_all, channels[1], first)
+    await look(open_to_all)
+    assert sent == [first.id]
+
+
+async def test_a_night_discord_wouldnt_take_is_sent_later(guild, channels, open_to_all, monkeypatch):
+    raider, wcl, cog, store = guild.raiders[0], open_to_all.wcl, open_to_all.cog, open_to_all.bot.store
+    await guild.slash(raider, "myraid join", character="Corvin Dusk")
+    wcl.pull(9000)
+    wcl.ended_at = time.time() - 7200
+    night, direct, tried = cog._night, cog.direct, []
+    monkeypatch.setattr(cog, "_night", lambda *a: [*night(*a), *night(*a)])  # two pages
+
+    async def send(user, messages):
+        if user != raider.id:  # the owner hears about a spec it doesn't know
+            return True
+        tried.append(user)
+        if len(tried) == 2:
+            raise broken()
+        return await direct(user, messages)
+    monkeypatch.setattr(cog, "direct", send)
+    await linked(guild, open_to_all, channels[1], raider)
+    await look(open_to_all)
+    assert len(told(guild, raider)) == 2 and cog.waits.waiting(CODE)  # the test message, and the first page
+    (kept,) = store.raid_follows()
+    looks = wcl.looks
+    assert kept["sending"] is True
+    await look(open_to_all)
+    assert len(told(guild, raider)) == 3 and cog.follows == [] and wcl.looks == looks and len(tried) == 3
+
+
+async def test_another_groups_kill_the_same_night_isnt_yours(guild, channels, open_to_all):
+    raider, wcl, store = guild.raiders[0], open_to_all.wcl, open_to_all.bot.store
+    await guild.slash(raider, "myraid join", character="Corvin Dusk")
+    wcl.ended_at = time.time() - 7200
+    for n in range(6):
+        wcl.pull(9600 - n * 300, left=60 - n)
+    await linked(guild, open_to_all, channels[1], raider)
+    mine = store.raid_pulls_of  # (the other group's report is in the database first)
+    theirs = wcl.makers[-1]
+    start = wcl.begun + theirs.fight["startTime"] + 2000
+    night = open_to_all.bot.summaries.store._night(start // 1000)
+    store.add_raid_pull(Pull(HOST, "ZbCd1234EfGh5678", 1, "Ancient of Decay", start, 120_000, True, 0, None, 0), "Hyjal Summit", night,
+                        [f"stranger {n}" for n in range(10)])
+    await look(open_to_all)
+    text = told(guild, raider)[1]
+    assert "6 tries" in text and "illed" not in text and len(mine(night)) == 7
+    # A short wipe and then the kill in someone else's log: two tries, not one.
+    key = "corvin dusk"
+    wipe, kill = (Pull(HOST, c, 9, "Chillhowl", start + t, 30_000, k, 50, None, 0) for c, t, k in (("A" * 16, 0, False), ("B" * 16, 70_000, True)))
+    assert not store.raid_twin(wipe, [key])
+    store.add_raid_pull(wipe, "Barrow Deeps", night, [key])
+    assert not store.raid_twin(kill, [key]) and store.raid_twin(dataclasses.replace(wipe, code="B" * 16, start=start + 900), [key])
+    assert not store.raid_twin(dataclasses.replace(wipe, code="B" * 16), ["stranger 1"])
+
+
+async def test_links_by_the_dozen_dont_end_the_raid_going_on(guild, channels, open_to_all):
+    await guild.slash(guild.raiders[0], "myraid join", character="Corvin Dusk")
+    open_to_all.wcl.pull(60)
+    await linked(guild, open_to_all, channels[1], guild.raiders[0])
+    await look(open_to_all)
+    for n in range(30):
+        open_to_all.cog.follow(HOST, f"Old{n:013d}")
+    assert open_to_all.cog.follows[0].code == CODE and len(open_to_all.cog.follows) == 20
+
+
+async def test_old_logs_that_cant_be_cleared_out_stop_nothing(open_to_all, monkeypatch):
+    cog, looked = open_to_all.cog, asyncio.Event()
+
+    def fails():
+        raise OSError("held open")
+
+    async def look_at(follow):
+        looked.set()
+    monkeypatch.setattr(cog.summaries.raw, "prune", fails)
+    monkeypatch.setattr(sys.modules[type(cog).__module__], "LOOK_EVERY", 0.01)
+    cog.look = look_at
+    cog._task = asyncio.create_task(cog._keep_looking())
+    for _ in range(100):
+        if cog._pruned:
+            break
+        await asyncio.sleep(0.02)
+    await asyncio.sleep(0.05)
+    assert cog._pruned and not cog._task.done()
+    cog.follow(HOST, CODE)
+    await asyncio.wait_for(looked.wait(), 5)
+    cog._task.cancel()

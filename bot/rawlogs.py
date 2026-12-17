@@ -48,7 +48,12 @@ class RawLogs:
         """Deletes what's older than KEEP_DAYS; how many went."""
         before, gone = (now or time.time()) - KEEP_DAYS * 86400, 0
         for path in self.folder.glob("*") if self.folder.is_dir() else ():
-            if path.name.endswith((".json.gz", ".part")) and path.stat().st_mtime < before:
-                path.unlink(missing_ok=True)
-                gone += 1
+            if not path.name.endswith((".json.gz", ".part")):
+                continue
+            try:
+                if path.stat().st_mtime < before:
+                    path.unlink()
+                    gone += 1
+            except OSError:  # finished and renamed just now, or held open by something: the next time will do
+                continue
         return gone

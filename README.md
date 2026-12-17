@@ -242,7 +242,7 @@ Raid buffs (Fortitude, Mark of the Wild, Kings, Intellect, Spirit) are read from
 
 With `CHANNEL_RAID_PROGRESS` set, the bot keeps one post there with every WoW: Forever raid and how far the guild is: bosses down, when each first died and after how many tries, and for those still standing the best try so far. While a raid is being logged live, a **Raiding now** line on top shows the boss, the tries tonight and the best one, within a minute or two of each pull reaching Warcraft Logs.
 
-- It reads the Warcraft Logs reports anyone links in `CHANNEL_RAID_LOGS` or `CHANNEL_RAID_LINKS`. A report counts if at least half the people in it are in the guild's roster (from the level milestones' upload), or if it was uploaded to the guild on Warcraft Logs. Two people's logs of one raid count once, and pulls under 20 seconds don't count.
+- It reads the WoW: Forever reports (`forever.warcraftlogs.com`) anyone links in `CHANNEL_RAID_LOGS` or `CHANNEL_RAID_LINKS`. A report counts if at least half the people in it are in the guild's roster (from the level milestones' upload), or if it was uploaded to a guild of that name on Warcraft Logs and at least three are. Two people's logs of one raid count once, and pulls under 20 seconds don't count.
 - `/progress add <link>` (officers) counts an older report, or one it left out; `/progress remove <link>` takes one off for good.
 - Kills nobody logged aren't on it. The raids and bosses are Warcraft Logs' list, asked for once a day, so a new raid appears by itself. A minute's look costs about 1 of the API's 1000 points an hour, shared with the raid check's.
 
@@ -251,7 +251,7 @@ With `CHANNEL_RAID_PROGRESS` set, the bot keeps one post there with every WoW: F
 With `CHANNEL_LOOT_HISTORY` set, the bot keeps a post there for each raid night: every drop by boss, and who got it. `CHANNEL_LOOT_LOG` has only what was handed out with the addon; this has everything the officers' games saw.
 
 - Who got it comes from the award, when the addon was used (with how: the council's vote, the roll, disenchanted), otherwise from the game's loot chat, which the addon notes from 0.1.7 on and the companion sends from 0.2.6 on. Under master loot that's whoever the item was handed to: one traded on afterwards still shows the first.
-- `/loot winner` (officers) corrects or fills in one: pick the drop, then the raider, or `Disenchanted`; `none` goes back to what the game saw.
+- `/loot winner` (officers) corrects or fills in one: pick the drop (each copy is on the list by itself), then the raider, or `Disenchanted`; `none` goes back to what the game saw. It holds whatever the officers' games upload afterwards.
 - Raids marked with `/loot otherguild`, and items taken off as not loot, aren't on it.
 
 ### Personal raid summaries

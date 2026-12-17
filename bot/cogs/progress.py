@@ -15,7 +15,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from .. import progress, render, rules, warcraftlogs
+from .. import follows, progress, render, rules, warcraftlogs
 from ..checks import officer_only
 from ..client import LootBot, UserError, reply
 
@@ -25,7 +25,6 @@ LOOK_EVERY = 60  # seconds
 LIVE_FOR = 30 * 60  # nothing logged for this long: the raid isn't going on now
 OVER_AFTER = 60 * 60  # and for this long: it's over
 FOLLOW_FOR = 12 * 60 * 60
-MOST_FOLLOWED = 5
 ZONES_EVERY = 24 * 60 * 60  # the raids and their bosses are asked for again
 
 
@@ -47,6 +46,7 @@ class ProgressCog(commands.Cog):
         self.follows = [Follow(**f) for f in bot.store.progress_follows()]
         self._task: asyncio.Task | None = None
         self._zones_at = 0.0
+        self.waits = follows.Waits()
         self._lock = asyncio.Lock()
 
     async def cog_load(self) -> None:
@@ -63,14 +63,25 @@ class ProgressCog(commands.Cog):
             return
         text = " ".join([message.content, *(e.url or "" for e in message.embeds), *(e.description or "" for e in message.embeds)])
         for host, code in warcraftlogs.find_links(text):
-            if not any(f.code == code for f in self.follows) and not self.bot.store.progress_removed(code):
-                self._save([*self.follows, Follow(host, code, int(time.time()))][-MOST_FOLLOWED:])
+            # Another game's site (classic., www.) can have a guild and a boss of the same name.
+            if host == warcraftlogs.FOREVER and not any(f.code == code for f in self.follows) \
+                    and not self.bot.store.progress_removed(code):
+                self._follow(Follow(host, code, int(time.time())))
+
+    def _follow(self, follow: Follow) -> None:
+        # One that has been looked at and kept is a raid that's going on.
+        kept, gone = follows.added(self.follows, follow, lambda f: f.pulls >= 0)
+        self._save(kept)
+        for f in gone:
+            log.warning("Too many reports at once: %s isn't read for the raid progress", f.code)
+            self._live(f.code, False)
 
     def _save(self, follows: list[Follow]) -> None:
         self.follows = follows
         self.bot.store.save_progress_follows([dataclasses.asdict(f) for f in follows])
 
     def _drop(self, follow: Follow) -> None:
+        self.waits.worked(follow.code)
         self._save([f for f in self.follows if f.code != follow.code])
         self._live(follow.code, False)
 
@@ -95,10 +106,13 @@ class ProgressCog(commands.Cog):
             except Exception:
                 log.exception("Could not read the raids from Warcraft Logs")
             for follow in list(self.follows):
+                if self.waits.waiting(follow.code):
+                    continue
                 try:
                     await self.look(follow)
                 except Exception:
                     log.exception("Could not read report %s for the raid progress", follow.code)
+                    self.waits.failed(follow.code)
                     if time.time() - follow.since > FOLLOW_FOR:
                         self._drop(follow)
             await asyncio.sleep(LOOK_EVERY)
@@ -120,22 +134,26 @@ class ProgressCog(commands.Cog):
             ended_at, pulls = await self.bot.wcl.progress(self.bot._session(), follow.host, follow.code)
             over = now - ended_at >= OVER_AFTER or now - follow.since > FOLLOW_FOR
             if pulls and (pulls != follow.pulls or over):
-                follow.ours = await self.read(follow.host, follow.code, follow.ours)
+                counted = await self.read(follow.host, follow.code, follow.ours)
+                follow.ours = follow.ours or counted  # an officer may have added it meanwhile
         except warcraftlogs.WclError as exc:
             log.warning("Could not read report %s for the raid progress: %s", follow.code, exc)
+            self.waits.failed(follow.code)
             if now - follow.since > FOLLOW_FOR:
                 self._drop(follow)
             return
         if follow not in self.follows:
             return  # taken off in the meantime
+        self.waits.worked(follow.code)
         if over or (pulls and not follow.ours):
             return self._drop(follow)
         follow.pulls = pulls
         self._save(self.follows)
         self._live(follow.code, follow.ours and now - ended_at < LIVE_FOR)
 
-    async def read(self, host: str, code: str, ours: bool = False) -> bool:
-        """Keeps a report's pulls. False if the raid wasn't the guild's (`ours`: it's known to be)."""
+    async def read(self, host: str, code: str, ours: bool = False, asked: bool = False) -> bool:
+        """Keeps a report's pulls. False if the raid wasn't the guild's (`ours`: it's known to be) or an
+        officer has taken the report out, even while it was being fetched; `asked`: one wants it in."""
         async with self._lock:
             store = self.bot.store
             head = await self.bot.wcl.kills(self.bot._session(), host, code)
@@ -143,7 +161,11 @@ class ProgressCog(commands.Cog):
             players = {a["name"].lower() for a in (head.get("masterData") or {}).get("actors") or [] if a.get("name")}
             theirs = str((head.get("guild") or {}).get("name") or "").casefold()
             members = {c.name.lower() for c in store.roster_characters()}
-            if not (ours or guild and theirs == guild or progress.is_ours(players, members)):
+            if not (ours or progress.is_ours(players, members, bool(guild) and theirs == guild)):
+                return False
+            if asked:
+                store.keep_progress_report(code)
+            elif store.progress_removed(code):
                 return False
             begun = int(head["startTime"])
             store.save_progress_pulls(code, host, [progress.Pull(
@@ -169,13 +191,15 @@ class ProgressCog(commands.Cog):
         host, code = self._link(link)
         await interaction.response.defer(ephemeral=True, thinking=True)
         try:
-            await self.read(host, code, ours=True)
+            await self.read(host, code, ours=True, asked=True)
             ended_at, pulls = await self.bot.wcl.progress(self.bot._session(), host, code)
         except warcraftlogs.WclError as exc:
             raise UserError(str(exc)) from exc
-        self.bot.store.keep_progress_report(code)
-        if time.time() - ended_at < OVER_AFTER and not any(f.code == code for f in self.follows):
-            self._save([*self.follows, Follow(host, code, int(time.time()), -1, True)][-MOST_FOLLOWED:])
+        if follow := next((f for f in self.follows if f.code == code), None):  # linked before: now it's known to be ours
+            follow.ours = True
+            self._save(self.follows)
+        elif time.time() - ended_at < OVER_AFTER:
+            self._follow(Follow(host, code, int(time.time()), 0, True))
         count = len(self.bot.store.progress_pulls(code))
         await reply(interaction, f"Counted: {render.plural(count, 'boss pull')} from that report."
                     if count else "That report has no boss pulls yet.", ephemeral=True)

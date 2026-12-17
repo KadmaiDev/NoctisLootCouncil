@@ -16,6 +16,7 @@ import datetime as dt
 import logging
 import re
 import time
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import Callable
 
@@ -141,6 +142,7 @@ class Api:
         self._basic = "Basic " + base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
         self._token: str | None = None
         self._progress: dict[tuple[str, str], tuple[float, tuple[int, int]]] = {}
+        self._asking: defaultdict[tuple[str, str], asyncio.Lock] = defaultdict(asyncio.Lock)
 
     async def _sign_in(self, session: aiohttp.ClientSession) -> str:
         async with session.post(TOKEN_URL, data={"grant_type": "client_credentials"},
@@ -308,14 +310,15 @@ class Api:
     async def progress(self, session: aiohttp.ClientSession, host: str, code: str) -> tuple[int, int]:
         """How far a report has got: its last moment (seconds since the epoch) and its finished boss pulls.
         Cheap (about one point), for asking every minute; two who follow the same report share an answer."""
-        at, answer = self._progress.get((host, code), (float("-inf"), (0, 0)))
-        if time.monotonic() - at < PROGRESS_FOR:
+        async with self._asking[host, code]:  # who asks meanwhile waits for this one's answer
+            at, answer = self._progress.get((host, code), (float("-inf"), (0, 0)))
+            if time.monotonic() - at < PROGRESS_FOR:
+                return answer
+            head = await self._ask(session, host, PROGRESS_QUERY, {"code": code})
+            answer = int(head.get("endTime") or 0) // 1000, len(_finished(head))
+            self._progress = {(host, code): (time.monotonic(), answer)} | {
+                k: v for k, v in self._progress.items() if k != (host, code) and time.monotonic() - v[0] < PROGRESS_FOR}
             return answer
-        head = await self._ask(session, host, PROGRESS_QUERY, {"code": code})
-        answer = int(head.get("endTime") or 0) // 1000, len(_finished(head))
-        self._progress = {(host, code): (time.monotonic(), answer)} | {
-            k: v for k, v in self._progress.items() if k != (host, code) and time.monotonic() - v[0] < PROGRESS_FOR}
-        return answer
 
 
 def _from_kept(fights: list[dict], kept: Callable[[int], dict[str, list[dict]] | None],

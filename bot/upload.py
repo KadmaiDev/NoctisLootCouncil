@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from .rules import HANDLINGS
+from .rules import HANDLINGS, LAST_TIME, MAX_COPIES
 
 LINK_NAME = re.compile(r"\|h\[(.*?)\]\|h")
 
@@ -114,6 +114,12 @@ def _int(v: Any) -> int | None:
     return None
 
 
+def _when(v: Any) -> int | None:
+    """A time in seconds since the epoch; None for one no clock shows (milliseconds, a negative number)."""
+    at = _int(v)
+    return at if at is not None and 0 <= at <= LAST_TIME else None
+
+
 def _str(v: Any) -> str | None:
     return v if isinstance(v, str) and v != "" else None
 
@@ -154,8 +160,8 @@ def parse_upload(body: Any) -> Upload:
             name=_str(raw.get("name")) or name_from_link(link),
             link=link,
             quality=_int(raw.get("q")),
-            first=_int(raw.get("first")),
-            last=_int(raw.get("last")),
+            first=_when(raw.get("first")),
+            last=_when(raw.get("last")),
             seen=max(_int(raw.get("seen")) or 0, 0),
             sources=sources,
             inst=_int(raw.get("inst")),
@@ -186,16 +192,15 @@ def parse_upload(body: Any) -> Upload:
         if not isinstance(raw, dict):
             skipped += 1
             continue
-        iid, at = _int(raw.get("id")), _int(raw.get("at"))
-        if iid is None or at is None:
+        iid, at, n = _int(raw.get("id")), _when(raw.get("at")), max(_int(raw.get("n")) or 1, 1)
+        if iid is None or at is None or n > MAX_COPIES:
             skipped += 1
             continue
-        drops.append(UploadDrop(id=iid, at=at, src=_str(raw.get("src")), inst=_int(raw.get("inst")),
-                                n=max(_int(raw.get("n")) or 1, 1)))
+        drops.append(UploadDrop(id=iid, at=at, src=_str(raw.get("src")), inst=_int(raw.get("inst")), n=n))
 
     receipts: list[UploadReceipt] = []
     for raw in _container(body, "got", list):
-        iid, at, who = (_int(raw.get("id")), _int(raw.get("at")), _str(raw.get("who"))) if isinstance(raw, dict) else (None,) * 3
+        iid, at, who = (_int(raw.get("id")), _when(raw.get("at")), _str(raw.get("who"))) if isinstance(raw, dict) else (None,) * 3
         if iid is None or at is None or who is None or not who.strip() or len(who) > 80:
             skipped += 1
             continue
@@ -206,7 +211,7 @@ def parse_upload(body: Any) -> Upload:
         if not isinstance(raw, dict):
             skipped += 1
             continue
-        iid, at, who, how = _int(raw.get("id")), _int(raw.get("at")), _str(raw.get("who")), _str(raw.get("how"))
+        iid, at, who, how = _int(raw.get("id")), _when(raw.get("at")), _str(raw.get("who")), _str(raw.get("how"))
         if iid is None or at is None or who is None or how is None:
             skipped += 1
             continue

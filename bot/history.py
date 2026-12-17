@@ -13,6 +13,7 @@ from . import render, rules
 from .model import AwardInfo
 
 AWARD = 10**9  # drops known only from an award are numbered below minus this
+CLOCKS = 120  # seconds two officers' games may differ by
 DISENCHANTED = "Disenchanted"  # /loot winner's word for an item nobody kept
 FOOTER = "Wrong or missing? Officers: /loot winner"
 
@@ -22,6 +23,25 @@ class Winner:
     who: str
     cls: str | None = None
     how: str = ""  # "council, 3 of 4 votes", "main-spec roll, 87"; '' when only the game's loot chat said so
+    at: int = 0
+    boss: str | None = None  # whose drop it was, if the award says
+
+
+@dataclass(frozen=True)
+class Word:
+    """What an officer said of one copy of a drop (/loot winner)."""
+    id: int
+    who: str
+    was: str = ""  # who had it until then; '' if that wasn't noted
+    copy: int = 0  # and which of the copies it was
+
+
+@dataclass(frozen=True)
+class Copy:
+    """One copy of a drop."""
+    winner: Winner | None
+    was: str = ""  # who got it by the games alone
+    word: Word | None = None
 
 
 @dataclass(frozen=True)
@@ -35,7 +55,7 @@ class Drop:
     boss: str | None  # None: trash, or not known
     emoji: str = ""
     url: str | None = None
-    set_to: str | None = None  # what an officer said
+    words: tuple[Word, ...] = ()  # what officers said
 
 
 @dataclass(frozen=True)
@@ -57,31 +77,68 @@ def how(award: AwardInfo) -> str:
     return f"{said}, {award.roll}" if award.roll is not None else said
 
 
-def winners(night: Night) -> dict[int, list[Winner | None]]:
-    """Who got each drop, by its number: one a copy, None where nobody knows."""
-    out: dict[int, list[Winner | None]] = {}
-    pools: dict[int, list[Winner]] = {}
-    for d in night.drops:
-        if d.item_id not in pools:
-            awards = list(night.awards.get(d.item_id, []))
-            named = {w.who.lower() for w in awards}
+def _deal(events: Sequence[Winner], drops: Sequence[Drop]) -> dict[int, list[Winner]]:
+    """Which drop each award or receipt was of, by the drop's number: the same boss's where that's known,
+    else the last one before it that still has a copy to give."""
+    out: dict[int, list[Winner]] = {d.id: [] for d in drops}
+    bosses = {d.boss for d in drops if d.boss}
+    for w in sorted(events, key=lambda w: (w.boss not in bosses, w.at)):
+        left = [d for d in drops if len(out[d.id]) < d.copies]
+        if not left:
+            break
+        out[min(left, key=lambda d: (bool(w.boss and d.boss and w.boss != d.boss), _apart(d.at, w.at))).id].append(w)
+    return out
+
+
+def _apart(dropped: int, got: int) -> int:
+    late = got - dropped
+    return max(late, 0) if late >= -CLOCKS else 10**8 - late  # nobody gets a drop before it drops
+
+
+def copies(night: Night) -> dict[int, list[Copy]]:
+    """Who got each copy of each drop, by the drop's number."""
+    out: dict[int, list[Copy]] = {}
+    by_item: dict[int, list[Drop]] = {}
+    for d in sorted(night.drops, key=lambda d: d.at):
+        by_item.setdefault(d.item_id, []).append(d)
+    for item_id, drops in by_item.items():
+        awards, receipts = (_deal(kind.get(item_id, []), drops) for kind in (night.awards, night.receipts))
+        for d in drops:
             # Whoever received it and then handed it on isn't who got it: awards come first, and the
             # receipts after them only fill the copies that are left.
-            pools[d.item_id] = awards + [w for w in night.receipts.get(d.item_id, []) if w.who.lower() not in named]
-    for d in sorted(night.drops, key=lambda d: d.at):
-        if d.set_to:
-            pool = pools[d.item_id]
-            known = next((w for w in pool if w.who.lower() == d.set_to.lower()), None)
-            if known:
-                pool.remove(known)
-            out[d.id] = [known or Winner(d.set_to)] + [None] * (d.copies - 1)
-    for d in sorted(night.drops, key=lambda d: d.at):
-        pool = pools[d.item_id]
-        got = out.setdefault(d.id, [None] * d.copies)
-        for i, w in enumerate(got):
-            if w is None and pool:
-                got[i] = pool.pop(0)
+            got, rest = sorted(awards[d.id], key=lambda w: w.at), sorted(receipts[d.id], key=lambda w: w.at)
+            for w in got:
+                if same := next((r for r in rest if r.who.lower() == w.who.lower()), None):
+                    rest.remove(same)
+            found: list[Winner | None] = [*got, *rest][:d.copies]
+            out[d.id] = [Copy(w, w.who if w else "") for w in found + [None] * (d.copies - len(found))]
+            for word in d.words:
+                _correct(out[d.id], word)
     return out
+
+
+def _correct(got: list[Copy], word: Word) -> None:
+    """Puts an officer's word in the place of the copy it was said of: the one that went to whom they
+    corrected, else one the games now agree on, else by its place. The others stay as they are."""
+    free = [i for i, c in enumerate(got) if c.word is None]
+
+    def to(who: str) -> int | None:
+        return next((i for i in free if got[i].was.lower() == who.lower()), None)
+    at = to(word.was) if word.was else None
+    if at is None:
+        at = to(word.who)
+    if at is None and not word.was:
+        at = to("")
+    if at is None:
+        at = word.copy if word.copy in free else next(iter(free), None)
+    if at is not None:
+        known = got[at].winner
+        got[at] = Copy(known if known and known.who.lower() == word.who.lower() else Winner(word.who), got[at].was, word)
+
+
+def winners(night: Night) -> dict[int, list[Winner | None]]:
+    """Who got each drop, by its number: one a copy, None where nobody knows."""
+    return {number: [c.winner for c in got] for number, got in copies(night).items()}
 
 
 def _line(d: Drop, w: Winner | None, classes: Mapping[str, str]) -> str:
@@ -109,7 +166,8 @@ def cards(night: Night, classes: Mapping[str, str] = {}) -> list[render.Card]:
         f"{render.md(night.raid)} · {rules.day_label(dt.date.fromisoformat(night.night))}", render.plural(count, "item"), lines, FOOTER)]
 
 
-def drop_label(d: Drop, raid: str, who: Sequence[Winner | None]) -> str:
-    """A drop in /loot winner's list: 'Crystalline Rampart · Wed 16 Dec · Amethrax · Corvin Dusk'."""
-    names = ", ".join(w.who for w in who if w) or "not noted"
-    return " · ".join(p for p in (d.item, d.boss or raid, names) if p)
+def drop_label(d: Drop, raid: str, got: Sequence[Copy], copy: int) -> str:
+    """One copy of a drop in /loot winner's list: 'Crystalline Rampart (1 of 2) · Amethrax · Corvin Dusk'."""
+    which = f" ({copy + 1} of {d.copies})" if d.copies > 1 else ""
+    w = got[copy].winner
+    return f"{d.item}{which} · {d.boss or raid} · {w.who if w else 'not noted'}"

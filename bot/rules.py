@@ -17,6 +17,8 @@ DISENCHANT = "de"  # an award's how: handed to the disenchanter, never a win
 # other (sync-format.md, section 2). A boss drops once per kill, so this can't merge two kills.
 MIN_QUALITY = 4  # epic and up: what the game saw drop below this doesn't go on the list
 DROP_WINDOW_SECONDS = 900
+MAX_COPIES = 40  # of one item from one boss: more is a broken file, not a drop
+LAST_TIME = 4_102_444_800  # 2100, in seconds: a time after it is in some other unit
 
 # A raid night runs past midnight: anything before 06:00 local time belongs to the evening before.
 NIGHT_CUTOFF_HOURS = 6
@@ -72,6 +74,22 @@ def tally(votes: list[Vote], needed: int) -> Tally:
 def same_drop(at: int, other_at: int) -> bool:
     """Two reports of a drop with the same item and source are one drop if close enough in time."""
     return abs(at - other_at) <= DROP_WINDOW_SECONDS
+
+
+TWIN_MS, TWIN_LENGTH_MS = 90_000, 8_000  # two people's logs of one pull: their clocks, and when each saw it end
+
+
+def same_pull(a, b) -> bool:
+    """Whether pulls from two people's logs (anything with boss, kill, start and length, in ms) are one
+    pull: the same boss and outcome, about as long, and going on at the same time. One that began after
+    the other was over is the next try, logged by someone else."""
+    return (a.boss == b.boss and a.kill == b.kill and abs(a.length - b.length) < TWIN_LENGTH_MS
+            and abs(a.start - b.start) < min(TWIN_MS, a.length, b.length))
+
+
+def same_raid(a: set[str], b: set[str]) -> bool:
+    """Whether two pulls' players are one raid: half of the smaller at least."""
+    return bool(a and b) and 2 * len(a & b) >= min(len(a), len(b))
 
 
 # The game's equip slots, as the posts name them.

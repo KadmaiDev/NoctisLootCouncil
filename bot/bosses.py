@@ -96,10 +96,10 @@ def ancient_of_decay(log: PullLog, p: int, tank: bool) -> Said:
         said.bad.append((8, f"You caught Mycosis from a patch on the floor at {times(log, patches)}" + (
             ", just after your dispel. The dispel leaves a patch under you: step straight out of it, away from the raid."
             if just_off else ", not from the boss. Watch the floor on your way back in.")))
-    spores = log.hits(p, spore, log.lost)
+    spores = log.hits(p, spore)
     said.hit_by["Spore Explosion"] = len(spores)
     struck(log, p, spores, "Spore Explosion", "When mushrooms start to cast, get 9 yards away.", 9, said, True)
-    breaths = [] if tank else log.hits(p, breath, log.lost)
+    breaths = [] if tank else log.hits(p, breath)
     if breaths:
         said.bad.append((7, f"Rotting Breath caught you at {times(log, breaths)}. It only hits in front of the boss, "
                             "so stay behind."))
@@ -137,7 +137,7 @@ def khalith(log: PullLog, p: int, tank: bool) -> Said:
     if not fixated or tank:
         return said
     caught = sum(e["abilityGameID"] == MELEE and "Khalith" in (log.actors.get(e["sourceID"]) or {}).get("name", "")
-                 for e in log.of("taken", p))
+                 for e in log.of("taken", p) if log.when(e) <= log.counted)
     said.chased = fixated * 20_000
     if caught:
         said.bad.append((7, f"Khalith caught you {often(caught)} while chasing you. Keep moving around Arrax."))
@@ -153,7 +153,7 @@ def well_of_sorrow(log: PullLog, p: int, tank: bool) -> Said:
     said = Said()
     power, runs = 1293537, []  # [most stacks, when it ended]
     for e in log.of("mydebuffs", p):
-        if e["abilityGameID"] != power:
+        if e["abilityGameID"] != power or log.when(e) > log.counted + 100:  # (100: what ends with a death)
             continue
         if e["type"] == "applydebuff":
             runs.append([1, None])

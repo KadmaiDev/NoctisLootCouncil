@@ -288,18 +288,18 @@ class LootCog(commands.Cog):
         self.bot.notify()
         await reply(interaction, text, ephemeral=True)
 
-    def _drops(self) -> dict[int, tuple[history.Drop, history.Night, list]]:
-        """Every drop by its number, newest first."""
-        found = [(d, n, got[d.id]) for n in self.bot.store.history_nights() for got in [history.winners(n)] for d in n.drops
-                 if d.id > -history.AWARD]  # (the others are awards: /nlc undo in game takes one back)
-        return {x[0].id: x for x in sorted(found, key=lambda x: -x[0].at)}
+    def _drops(self) -> dict[str, tuple[history.Drop, history.Night, list[history.Copy], int]]:
+        """Every copy of every drop, newest first, by what the list sends back for it."""
+        found = [(d, n, got[d.id], i) for n in self.bot.store.history_nights() for got in [history.copies(n)] for d in n.drops
+                 for i in range(d.copies)]
+        return {f"{d.id}:{i}": (d, n, got, i) for d, n, got, i in sorted(found, key=lambda x: (-x[0].at, x[0].id, x[3]))}
 
     async def drop_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
         out = []
-        for d, n, got in self._drops().values():
-            label = f"{rules.short_day_label(dt.date.fromisoformat(n.night))} · {history.drop_label(d, n.raid, got)}"
+        for value, (d, n, got, i) in self._drops().items():
+            label = f"{rules.short_day_label(dt.date.fromisoformat(n.night))} · {history.drop_label(d, n.raid, got, i)}"
             if all(word in label.lower() for word in current.lower().split()):
-                out.append(app_commands.Choice(name=label[:100], value=str(d.id)))
+                out.append(app_commands.Choice(name=label[:100], value=value))
         return out[:25]
 
     async def winner_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
@@ -312,14 +312,15 @@ class LootCog(commands.Cog):
     @officer_only()
     async def winner(self, interaction: discord.Interaction, drop: app_commands.Range[str, 1, 100],
                      who: app_commands.Range[str, 2, 40]) -> None:
-        found = self._drops().get(int(drop)) if re.fullmatch(r"-?\d{1,12}", drop.strip()) else None
+        found = self._drops().get(drop.strip())
         if found is None:
             raise UserError("Pick the drop from the list that appears as you type.")
         back, name = who.strip().lower() == "none", " ".join(who.split())
         name = self.bot.store.raider_names().get(name.lower(), name)
-        self.bot.store.set_drop_winner(found[0].id, None if back else name, interaction.user.display_name)
+        dropped, _, got, i = found
+        self.bot.store.set_drop_winner(dropped, i, got[i], None if back else name, interaction.user.display_name)
         self.bot.notify()
-        item = f"**{render.md(found[0].item)}**"
+        item = f"**{render.md(dropped.item)}**"
         await reply(interaction, f"{item} is back to what the game saw." if back else f"{item} → **{render.md(name)}**.", ephemeral=True)
 
     @loot.command(name="status", description="What's decided: council items and their priorities")

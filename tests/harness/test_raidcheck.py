@@ -6,7 +6,9 @@ import datetime as dt
 import io
 import time
 import zipfile
+from types import SimpleNamespace
 
+import discord
 import pytest
 
 from bot import combatlog
@@ -214,6 +216,44 @@ async def test_a_deleted_post_a_new_one_and_trouble(guild, logs, checking):
     watch.pulls = 0
     await cog.look(watch)
     assert cog.watches == []
+
+
+async def test_a_post_it_cant_edit(guild, logs, checking, monkeypatch):
+    """The check is made once and sent again when Discord takes it; without permission it's let go."""
+    wcl, cog, full = checking.bot.wcl, checking.bot.get_cog("RaidCheckCog"), checking.bot.wcl.lines
+    read, raid = [], wcl.raid
+
+    async def counted(*args):
+        read.append(args)
+        return await raid(*args)
+
+    async def progress(*args):
+        done = await raid(None, "h", "c", None)
+        return done.ended_at, len(done.pulls)
+    wcl.raid, wcl.progress = counted, progress
+    wcl.lines, wcl.ended_at = cut_after(full, 1), int(time.time())
+    await guild.fake.say(guild.officers[0], logs, LINK)
+    await until(lambda: cog.watches)
+    (watch,), edit, status = cog.watches, discord.PartialMessage.edit, 503
+
+    async def refused(self, **kwargs):
+        raise (discord.Forbidden if status == 403 else discord.HTTPException)(SimpleNamespace(status=status, reason="made up"), "made up")
+    monkeypatch.setattr(discord.PartialMessage, "edit", refused)
+    read.clear()
+    wcl.lines = full
+    for _ in range(3):
+        await cog.look(watch)
+        assert cog.waits.waiting(watch.message_id)  # the loop leaves it alone for longer each time
+    assert len(read) == 1 and cog.watches == [watch]
+    monkeypatch.setattr(discord.PartialMessage, "edit", edit)
+    await cog.look(watch)
+    post = replies(guild, logs)[0]
+    assert len(read) == 1 and "**Pull 2**" in post.text and len(post.payload["attachments"]) == 2
+    assert not cog.waits.waiting(watch.message_id) and cog._unsent == {}
+    monkeypatch.setattr(discord.PartialMessage, "edit", refused)
+    status, watch.pulls = 403, 1
+    await cog.look(watch)
+    assert cog.watches == [] and cog._unsent == {}
 
 
 async def test_a_report_that_never_gets_a_pull(guild, logs, checking):

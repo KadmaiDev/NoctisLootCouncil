@@ -20,7 +20,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from .. import bosses, raidcards, render, rules, specs, summaries, warcraftlogs
+from .. import bosses, follows, raidcards, render, rules, specs, summaries, warcraftlogs
 from ..checks import officer_only
 from ..client import NO_MENTIONS, LootBot, UserError, reply
 from ..performance import Pull
@@ -31,11 +31,11 @@ log = logging.getLogger("noctis")
 LOOK_EVERY = 60  # seconds
 LIVE_FOR = 60 * 60  # a report whose last event is newer than this is still being logged
 FOLLOW_FOR = 12 * 60 * 60
-MOST_FOLLOWED = 5
 FRESH_FOR = 15 * 60  # a pull that ended longer ago than this is left to the night's message
 WORTH_A_MESSAGE_MS = 60_000  # a shorter pull is a reset, unless it's a kill
 NIGHT_WITHIN = 7 * 86400  # an older raid's report is kept for comparison, without a message
 MOST_CHARACTERS = 10
+DELIVER_FOR = 24 * 60 * 60  # a night's messages Discord won't take are tried again for this long
 
 
 @dataclass
@@ -45,6 +45,7 @@ class Follow:
     code: str
     since: int
     pulls: int = -1
+    sending: bool = False  # the raid is over and read: only its messages are left to send
 
 
 class JoinForm(discord.ui.Modal):
@@ -77,7 +78,9 @@ class JoinButton(discord.ui.DynamicItem[discord.ui.Button], template=r"nlc:myrai
 
 
 WHAT = ("A short private message about your own raiding: what went well and what to try next time, after each boss pull "
-        "and at the end of the night. You're only ever compared with your own earlier pulls, and nobody else sees it.")
+        "and at the end of the night. You're only ever compared with your own earlier pulls, and it goes to you alone.\n"
+        "-# It works on trust: whoever first gives a character's name gets its summaries, and those of its earlier raids. If "
+        "someone else has yours, an officer can undo that (`/myraid unlink`), and see who gets which (`/myraid list`).")
 
 
 class MyRaidCog(commands.Cog):
@@ -88,6 +91,7 @@ class MyRaidCog(commands.Cog):
         self.follows = [Follow(**f) for f in bot.store.raid_follows()]
         self._task: asyncio.Task | None = None
         self._pruned = 0.0
+        self.waits = follows.Waits()
 
     async def cog_load(self) -> None:
         self._task = asyncio.create_task(self._keep_looking())
@@ -126,7 +130,11 @@ class MyRaidCog(commands.Cog):
     def follow(self, host: str, code: str) -> None:
         if any(f.code == code for f in self.follows):
             return
-        self._save([*self.follows, Follow(host, code, int(time.time()))][-MOST_FOLLOWED:])
+        # One that has been looked at and kept is a raid that's going on, or has messages to send.
+        kept, gone = follows.added(self.follows, Follow(host, code, int(time.time())), lambda f: f.pulls >= 0 or f.sending)
+        self._save(kept)
+        for f in gone:
+            log.warning("Too many reports at once: %s isn't read for the raid summaries", f.code)
 
     def _save(self, follows: list[Follow]) -> None:
         self.follows = follows
@@ -136,20 +144,28 @@ class MyRaidCog(commands.Cog):
         await self.bot.wait_until_ready()
         while True:
             for follow in list(self.follows):
+                if self.waits.waiting(follow.code):
+                    continue
                 try:
                     await self.look(follow)
                 except Exception:
                     log.exception("Could not read report %s for the raid summaries", follow.code)
+                    self.waits.failed(follow.code)
                     if time.time() - follow.since > FOLLOW_FOR:
                         self._drop(follow)  # it won't get better: no more requests spent on it
             if time.time() - self._pruned > 86400:
                 self._pruned = time.time()
-                await asyncio.to_thread(self.summaries.raw.prune)
+                try:
+                    await asyncio.to_thread(self.summaries.raw.prune)
+                except Exception:  # old files lying about are no reason to stop
+                    log.exception("Could not clear out old raid logs")
             await asyncio.sleep(LOOK_EVERY)
 
     async def look(self, follow: Follow) -> None:
         """One look at a followed report: its new pulls' messages, and the night's once the raid is over."""
         now = time.time()
+        if follow.sending:
+            return await self._finish(follow, now)
         try:
             ended_at, pulls = await self.summaries.wcl.progress(self.bot._session(), follow.host, follow.code)
             over = now - ended_at >= LIVE_FOR or now - follow.since > FOLLOW_FOR
@@ -157,18 +173,28 @@ class MyRaidCog(commands.Cog):
                 await self.summaries.update(self.bot._session(), follow.host, follow.code)
         except warcraftlogs.WclError as exc:
             log.warning("Could not read report %s for the raid summaries: %s", follow.code, exc)
+            self.waits.failed(follow.code)
             if now - follow.since > FOLLOW_FOR:
                 self._drop(follow)  # a private one, or gone
             return
+        self.waits.worked(follow.code)
         await self.tell_owner()
         if over:
-            await self.send_nights(follow.code, now)
-            return self._drop(follow)
+            follow.sending = True
+            self._save(self.follows)
+            return await self._finish(follow, now)
         await self.send_pulls(follow.code, now)
         follow.pulls = pulls
         self._save(self.follows)
 
+    async def _finish(self, follow: Follow, now: float) -> None:
+        """The night's messages; kept until they're out, without asking Warcraft Logs again."""
+        if await self.send_nights(follow.code, now) or now - follow.since > FOLLOW_FOR + DELIVER_FOR:
+            return self._drop(follow)
+        self.waits.failed(follow.code)
+
     def _drop(self, follow: Follow) -> None:
+        self.waits.worked(follow.code)
         self._save([f for f in self.follows if f.code != follow.code])
 
     # ---- the messages ----------------------------------------------------------
@@ -186,16 +212,29 @@ class MyRaidCog(commands.Cog):
         except (discord.Forbidden, discord.NotFound):
             return False
 
-    async def _send_once(self, user_id: int, what: str, cards: list[discord.ui.LayoutView]) -> None:
-        if not cards or self.bot.store.raid_was_sent(user_id, what):
-            return
-        try:
-            if not await self.direct(user_id, cards):
-                log.warning("A raider's direct messages are closed: their summary wasn't sent")
-        except discord.HTTPException as exc:
-            log.warning("Could not send a raid summary: %s", exc)
-            return  # the next look tries again
-        self.bot.store.mark_raid_sent(user_id, what)
+    async def _send_once(self, user_id: int, key: str, what: str, cards: list[discord.ui.LayoutView]) -> bool:
+        """Sends them one after another, each once. False if Discord failed and the rest is to be tried again."""
+        store = self.bot.store
+        if not cards or store.raid_was_sent(user_id, what):
+            return True
+        for n, card in enumerate(cards):
+            if store.raider_owner(key) != user_id:
+                return True  # they stopped, or an officer undid it, while others' were being sent
+            page = f"{what}#{n}"
+            if store.raid_was_sent(user_id, page):
+                continue
+            try:
+                if not await self.direct(user_id, [card]):
+                    log.warning("A raider's direct messages are closed: their summary wasn't sent")
+                    break
+            except discord.HTTPException as exc:
+                log.warning("Could not send a raid summary: %s", exc)
+                return False
+            if len(cards) > 1:
+                store.mark_raid_sent(user_id, page)
+        if store.raider_owner(key) == user_id:
+            store.mark_raid_sent(user_id, what)
+        return True
 
     def _characters(self) -> list[tuple[str, str, int, bool]]:
         """(key, name, user, whether they want every pull) of everyone who joined."""
@@ -216,18 +255,20 @@ class MyRaidCog(commands.Cog):
                 what = f"pull:{code}:{pull.fight}"
                 if every and not store.raid_was_sent(user, what) and (note := self.summaries.about_pull(key, pull)):
                     zone = (store.raid_zones(store.raid_night_of_pull(code, pull.fight) or "", code) or [""])[0]
-                    await self._send_once(user, what, [raidcards.pull_card(note, name, zone)])
+                    await self._send_once(user, key, what, [raidcards.pull_card(note, name, zone)])
 
-    async def send_nights(self, code: str, now: float) -> None:
-        store = self.bot.store
+    async def send_nights(self, code: str, now: float) -> bool:
+        """False if some couldn't be sent and are to be tried again."""
+        store, done = self.bot.store, True
         today = rules.night_of(int(now), self.bot.tz)
         for night in store.raid_nights_in(code):
             if (today - dt.date.fromisoformat(night)).total_seconds() > NIGHT_WITHIN:
                 continue
             for key, name, user, _ in self._characters():
                 what = f"night:{code}:{night}:{key}"
-                if not store.raid_was_sent(user, what):
-                    await self._send_once(user, what, self._night(key, name, night, code))
+                if store.raider_owner(key) == user and not store.raid_was_sent(user, what):
+                    done &= await self._send_once(user, key, what, self._night(key, name, night, code))
+        return done
 
     async def tell_owner(self) -> None:
         """The bosses and specs met that there are no rules for, once each, by the log they were met in."""

@@ -130,11 +130,67 @@ async def test_another_guilds_raid_counts_only_when_an_officer_says_so(guild, bo
 
 
 async def test_a_raid_logged_for_the_guild_is_the_guilds(guild, board):
-    board.wcl.players, board.wcl.guild = [f"Stranger Danger{c}" for c in "abcdefghij"], "Noctis"
+    board.wcl.players, board.wcl.guild = RAIDERS[:3] + [f"Stranger Danger{c}" for c in "abcdefg"], "Noctis"
     board.wcl.pull("Ancient of Decay", left=30)
     assert await board.cog.read(HOST, CODE)
     await shows(guild, "### Noctis · Raid progress")
     await shows(guild, "⚔️ **Ancient of Decay** · best 30% · 1 try")
+
+
+async def test_taken_out_while_it_is_being_read(guild, board):
+    board.wcl.pull("Bandalar", kill=True)
+    await linked(guild, board)
+    kills, gate, asked = board.wcl.kills, asyncio.Event(), asyncio.Event()
+
+    async def slow(*args):
+        asked.set()
+        await gate.wait()
+        return await kills(*args)
+    board.wcl.kills = slow
+    reading = asyncio.create_task(look(board))
+    await asked.wait()
+    assert "Taken out" in (await guild.slash(guild.officers[0], "progress remove", link=LINK)).text
+    gate.set()
+    await reading
+    assert board.bot.store.progress_pulls() == [] and board.cog.follows == []
+
+
+async def test_added_before_the_first_pull(guild, board):
+    """Nobody in it is on the roster: the officer's word holds when the pulls come."""
+    board.wcl.players = [f"Stranger Danger{c}" for c in "abcdefghij"]
+    await linked(guild, board)
+    await look(board)
+    assert "no boss pulls yet" in (await guild.slash(guild.officers[0], "progress add", link=LINK)).text
+    assert len(board.cog.follows) == 1
+    board.wcl.pull("Bandalar", kill=True)
+    await look(board)
+    await shows(guild, "1 of 2 bosses down")
+    assert len(board.cog.follows) == 1
+
+
+async def test_another_games_report_is_left_alone_unless_an_officer_adds_it(guild, board):
+    board.wcl.guild = "Noctis"
+    board.wcl.pull("Bandalar", kill=True)
+    link = f"https://classic.warcraftlogs.com/reports/{CODE}"
+    await guild.fake.say(guild.raiders[0], guild.fake.channel("raid-links"), link)
+    await asyncio.sleep(0.2)
+    assert board.cog.follows == []
+    assert "Counted: 1 boss pull" in (await guild.slash(guild.officers[0], "progress add", link=link)).text
+
+
+async def test_a_batch_of_old_links_doesnt_end_the_raid_going_on(guild, board):
+    board.wcl.pull("Bandalar", left=40)
+    await linked(guild, board)
+    await look(board)
+    for n in range(30):
+        links = f"https://{HOST}/reports/Old{n:013d}"
+        await guild.fake.say(guild.raiders[0], guild.fake.channel("raid-links"), links)
+    for _ in range(100):
+        if board.cog.follows[-1].code.endswith("29"):
+            break
+        await asyncio.sleep(0.02)
+    assert board.cog.follows[0].code == CODE and len(board.cog.follows) == 20
+    assert board.bot.store.progress_live() == CODE
 
 
 @pytest.mark.skipif(find_luajit() is None, reason="LuaJIT not found (set LUAJIT)")

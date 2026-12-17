@@ -22,7 +22,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from .. import combatlog, raidcheck, raidpicture, render, rules, warcraftlogs
+from .. import combatlog, follows, raidcheck, raidpicture, render, rules, warcraftlogs
 from ..checks import is_officer, officer_only
 from ..client import NO_MENTIONS, LootBot, UserError
 
@@ -149,12 +149,24 @@ def post(check: raidcheck.Check, again: tuple[str, str] | None = None,
     return view, files
 
 
+@dataclass
+class Unsent:
+    """A check that Discord didn't take: kept, so that trying again doesn't ask Warcraft Logs for it all."""
+    pulls: int  # the report's, when it was made
+    over: bool
+    view: discord.ui.LayoutView
+    files: list[tuple[str, bytes]]
+    shown: int  # pulls in it
+
+
 class RaidCheckCog(commands.Cog):
     def __init__(self, bot: LootBot):
         self.bot = bot
         self._one_at_a_time = asyncio.Lock()  # a night's log is a lot to hold twice
         self.watches = [Watch(**w) for w in bot.store.raid_watches()]
         self._task: asyncio.Task | None = None
+        self.waits = follows.Waits()
+        self._unsent: dict[int, Unsent] = {}  # by message
 
     async def cog_load(self) -> None:
         self._task = asyncio.create_task(self._keep_looking())
@@ -180,16 +192,24 @@ class RaidCheckCog(commands.Cog):
         self.bot.store.save_raid_watches([dataclasses.asdict(w) for w in watches])
 
     def _drop(self, watch: Watch) -> None:
+        self._forget(watch)
         self._save([w for w in self.watches if w.message_id != watch.message_id])
+
+    def _forget(self, watch: Watch) -> None:
+        self.waits.worked(watch.message_id)
+        self._unsent.pop(watch.message_id, None)
 
     async def _keep_looking(self) -> None:
         await self.bot.wait_until_ready()
         while True:
             for watch in list(self.watches):
+                if self.waits.waiting(watch.message_id):
+                    continue
                 try:
                     await self.look(watch)
                 except Exception:
                     log.exception("Could not follow report %s", watch.code)
+                    self.waits.failed(watch.message_id)
             await asyncio.sleep(LOOK_EVERY)
 
     async def look(self, watch: Watch) -> None:
@@ -204,11 +224,15 @@ class RaidCheckCog(commands.Cog):
             ended_at, pulls = await self.bot.wcl.progress(self.bot._session(), watch.host, watch.code)
         except warcraftlogs.WclError as exc:
             log.warning("Could not look at report %s: %s", watch.code, exc)
+            self.waits.failed(watch.message_id)
             return
         over = not is_live(ended_at, now) or now - watch.since > FOLLOW_FOR
         if pulls == watch.pulls and not over:
             return
-        if self.bot.summaries:  # it reads the new pull too: first, so the pull is fetched once for both
+        ready = self._unsent.get(watch.message_id)
+        if ready and (ready.pulls, ready.over) != (pulls, over):
+            ready = None  # there's more to show by now
+        if self.bot.summaries and not ready:  # it reads the new pull too: first, so the pull is fetched once for both
             try:
                 await self.bot.summaries.update(self.bot._session(), watch.host, watch.code)
             except warcraftlogs.WclError as exc:
@@ -218,21 +242,29 @@ class RaidCheckCog(commands.Cog):
         channel = self.bot.get_partial_messageable(watch.channel_id, guild_id=self.bot.config.guild_id)
         message = channel.get_partial_message(watch.message_id)
         try:
-            view, files, raid = await self.from_report(watch.host, watch.code, again=True, over=over)
+            if not ready:
+                view, files, raid = await self.from_report(watch.host, watch.code, again=True, over=over)
+                ready = Unsent(pulls, over, view, [(f.filename, f.fp.read()) for f in files], len(raid.pulls))
             if watch not in self.watches:
                 return  # posted again, or checked again by hand, in the meantime
-            await message.edit(view=view, attachments=files, allowed_mentions=NO_MENTIONS)
-        except UserError as exc:  # not now: the next look tries again
+            self._unsent[watch.message_id] = ready
+            await message.edit(view=ready.view, attachments=[discord.File(io.BytesIO(b), filename=n) for n, b in ready.files],
+                               allowed_mentions=NO_MENTIONS)
+        except UserError as exc:  # not now: tried again in a while
             log.warning("Could not bring report %s up to date: %s", watch.code, exc)
-            return
+            return self.waits.failed(watch.message_id)
         except discord.NotFound:
             return self._drop(watch)  # someone deleted the post: that's an answer
+        except discord.Forbidden as exc:  # "Check again" starts it again once that's put right
+            log.warning("The bot may not edit the raid check of report %s any more; it isn't followed: %s", watch.code, exc)
+            return self._drop(watch)
         except discord.HTTPException as exc:
             log.warning("Could not edit the raid check of report %s: %s", watch.code, exc)
-            return
+            return self.waits.failed(watch.message_id)
         if over:
             return self._drop(watch)
-        watch.pulls = len(raid.pulls)
+        self._forget(watch)
+        watch.pulls = ready.shown
         self._save(self.watches)
 
     # ---- reading a log ---------------------------------------------------------

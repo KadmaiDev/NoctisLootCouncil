@@ -59,3 +59,43 @@ def test_it_fits_a_post_however_much_is_cleared():
     text = progress.card("Noctis", zones, pulls).text()
     assert len(text) < 4000 and "🏆 The Long Named Raid 3** · 13 of 13" in text
     assert len(progress.card("Noctis", zones, pulls).sections) == 6 and render.MESSAGE_LIMIT == 3500
+
+
+def test_the_next_try_in_someone_elses_log_is_a_try_of_its_own():
+    """One stops logging after a wipe, another starts before the next pull."""
+    wipe = Pull("A", 1, "Chillhowl", 1_000_000, 30_000, False, 60, "2026-12-13")
+    kill = Pull("B", 1, "Chillhowl", 1_070_000, 32_000, True, 0, "2026-12-13")
+    assert progress.once([wipe, kill]) == [wipe, kill]
+    again = Pull("B", 1, "Chillhowl", 1_070_000, 32_000, False, 50, "2026-12-13")
+    assert progress.once([wipe, again]) == [wipe, again]
+    other = Pull("B", 1, "Chillhowl", 1_005_000, 32_000, True, 0, "2026-12-13")
+    assert len(progress.once([wipe, other])) == 2  # it can't have been both
+    # Two short tries in each log: each is paired with its own.
+    a = [Pull("A", n, "Chillhowl", 1_000_000 + n * 40_000, 35_000, False, 60, "2026-12-13") for n in range(2)]
+    b = [Pull("B", n, "Chillhowl", 1_020_000 + n * 40_000, 35_000, False, 60, "2026-12-13") for n in range(2)]
+    assert progress.once([*a, *b]) == a
+
+
+def test_two_people_logging_live():
+    """Either can be the one the post follows, and the other's earlier tries count."""
+    first = pull("Chillhowl", 1, left=50)
+    mine = pull("Chillhowl", 2, left=40)
+    theirs = Pull("B", 1, "Chillhowl", mine.start + 3000, 200_000, False, 40, mine.night)
+    for live in ("A", "B"):
+        card = progress.card("Noctis", ZONES, [first, mine, theirs], live=live)
+        assert card.sections[0].endswith("**Chillhowl** · 2 tries tonight · last 40% · best tonight 40%")
+
+
+def test_a_guild_of_the_same_name_isnt_the_guild():
+    members, strangers = {f"m{i}" for i in range(20)}, {f"x{i}" for i in range(10)}
+    assert not progress.is_ours(strangers, members, named=True)
+    assert progress.is_ours(strangers | {"m1", "m2", "m3"}, members, named=True)
+    assert progress.is_ours(strangers, set(), named=True)  # the roster isn't known yet
+
+
+def test_it_fits_a_post_with_every_raid_half_done():
+    zones = [{"id": i, "name": f"The Long Named Raid {i}", "bosses": [f"A Boss With Quite A Long Name {i}-{n}" for n in range(13)]} for i in range(6)]
+    pulls = [pull(b, n + 100 * z["id"], kill=True) for z in zones for n, b in enumerate(z["bosses"][:-1])]
+    card = progress.card("Noctis", zones, pulls)
+    assert len(card.text()) < 4000 and len(card.sections) == 6
+    assert "Still to come" in card.sections[0] and card.sections[-1] == "**The Long Named Raid 5** · 12 of 13\n" + "▰" * 12 + "▱"

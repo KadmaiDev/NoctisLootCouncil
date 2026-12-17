@@ -26,6 +26,8 @@ from . import bosses
 from .pulllog import MELEE, PullLog, clock
 from .specs import COOLDOWNS, HEALER, PHYSICAL_ONLY, SPECS, TANK, role_of, spec_of
 
+TIMED = (*COOLDOWNS, *dict.fromkeys(s for spec in SPECS.values() for g in spec.core for s in g if s not in COOLDOWNS))
+
 JUDGED_MS = 40_000
 BIN_MS = 5_000  # damage is kept in steps of this
 DISPELLER_MS = 15_000  # a damage dealer dispelling this often has that for a job
@@ -45,7 +47,7 @@ class Numbers:
     spec: str = ""
     cls: str = ""
     tank: bool = False
-    life: list[list[int]] = field(default_factory=list)
+    life: list[list[int]] = field(default_factory=list)  # alive, until the pull was lost
     up: dict[str, float] = field(default_factory=dict)  # share of the time alive, per cent
     used: dict[str, list[int]] = field(default_factory=dict)  # spells of COOLDOWNS
     cover: float | None = None  # share of the boss's blows taken with the block up
@@ -124,17 +126,17 @@ Played = tuple[Pull, Numbers]
 def read(log: PullLog, p: int) -> Numbers:
     actor = log.actors[p]
     cast = Counter(log.spell(e) for e in log.of("casts", p) if e["type"] == "cast")
-    n = Numbers(cls=str(actor.get("subType") or ""), life=[list(s) for s in log.life[p]])
+    n = Numbers(cls=str(actor.get("subType") or ""), life=[list(s) for s in log.playing(p)])
     n.spec = spec_of(n.cls, cast, str(actor.get("icon") or ""))
     blows = [log.when(e) for e in log.of("taken", p)
-             if e["abilityGameID"] == MELEE and not log.is_player(e.get("sourceID"))]
+             if e["abilityGameID"] == MELEE and not log.is_player(e.get("sourceID")) and log.when(e) <= log.counted]
     n.tank = n.role == TANK or len(blows) >= TANK_HITS
     said = bosses.BOSSES[log.boss](log, p, n.tank) if log.boss in bosses.BOSSES else bosses.Said()
     n.good, n.bad = [list(x) for x in said.good], [list(x) for x in said.bad]
     n.hit_by, n.killed, n.chased = said.hit_by, said.killed, said.chased
     n.deaths = [_death(log, p, d) for d in log.of("deaths", p)]
-    n.dispels = len(log.of("dispels", p))
-    n.used = {s: at for s in COOLDOWNS if (at := log.used(p, s))}
+    n.dispels = sum(log.when(e) <= log.counted for e in log.of("dispels", p))
+    n.used = {s: at for s in TIMED if (at := log.used(p, s))}
     n.mana_back = len(log.used(p, *MANA_USES))
     n.damage = _damage(log, p)
     if not n.judged:
@@ -147,7 +149,7 @@ def read(log: PullLog, p: int) -> Numbers:
             spans = log.spans(p, "buffs", spec.cover)
             n.cover = round(100 * sum(any(a <= t <= b + 50 for a, b in spans) for t in blows) / len(blows), 1)
     if n.role == HEALER:
-        heals = log.of("healing", p)
+        heals = [e for e in log.of("healing", p) if log.when(e) <= log.counted]
         real, over = sum(e.get("amount", 0) for e in heals), sum(e.get("overheal", 0) for e in heals)
         n.over = round(100 * over / (real + over), 1) if real + over else None
     _resources(log, p, n)
@@ -185,6 +187,8 @@ def _resources(log: PullLog, p: int, n: Numbers) -> None:
         if e["type"] != "cast" or e.get("resourceActor", 1) != 1:
             continue
         t = log.when(e)
+        if t > log.counted:
+            break
         for r in e.get("classResources") or []:
             if r["type"] == 0 and r.get("max"):
                 n.end_mana = r["amount"] / r["max"]
@@ -260,7 +264,7 @@ def _day(day: dt.date, today: dt.date) -> str:
 
 def _ratio(now: Played, then: Played) -> float | None:
     """Damage for the time alive, over the stretch both pulls have."""
-    stretch = min(now[0].length, then[0].length) // BIN_MS * BIN_MS
+    stretch = min(now[0].counted, then[0].counted) // BIN_MS * BIN_MS
     rates = []
     for _, n in (now, then):
         alive = n.alive_until(stretch)
@@ -272,7 +276,8 @@ def _ratio(now: Played, then: Played) -> float | None:
 
 def _pace(n: Numbers, group: tuple[str, ...], cd: Cooldowns) -> tuple[int, float]:
     """How often they pressed it, and how often they could have in the time they were alive."""
-    return sum(len(n.used.get(s, ())) for s in group), n.alive / 1000 / cd.seconds(group[0]) + 1
+    until = n.life[-1][1] if n.life else 0
+    return sum(t <= until for s in group for t in n.used.get(s, ())), n.alive / 1000 / cd.seconds(group[0]) + 1
 
 
 def _share(n: Numbers, group: tuple[str, ...], cd: Cooldowns) -> float:

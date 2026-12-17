@@ -1,4 +1,5 @@
 """Warcraft Logs reports on the loot log: the link, the API, and matching a report to its night."""
+import asyncio
 import base64
 import datetime as dt
 
@@ -247,6 +248,20 @@ async def test_a_pulls_events_are_asked_for_together():
 
 async def test_how_far_a_report_has_got():
     assert await warcraftlogs.Api("id", "secret").progress(EventSession(), FOREVER, CODE) == (1792572880, 1)
+
+
+async def test_three_who_ask_at_once_are_one_request(monkeypatch):
+    api, asked, gate = warcraftlogs.Api("id", "secret"), [], asyncio.Event()
+
+    async def ask(session, host, query, variables, *more):
+        asked.append(variables["code"])
+        await gate.wait()
+        return {"endTime": 5000, "fights": []}
+    monkeypatch.setattr(api, "_ask", ask)
+    waiting = [asyncio.create_task(api.progress(None, FOREVER, code)) for code in (CODE, CODE, CODE, "B" * 16)]
+    await asyncio.sleep(0.01)
+    gate.set()
+    assert [await w for w in waiting] == [(5, 0)] * 4 and sorted(asked) == sorted([CODE, "B" * 16])
 
 
 async def test_why_a_site_refuses_the_key():
