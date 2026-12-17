@@ -191,6 +191,7 @@ function ns.LogAward(award, unit)
     end
     award.at = at
     log[#log + 1] = award
+    ns.ShareAward(award)
     return award
 end
 
@@ -428,18 +429,25 @@ ns.Command("newnight", function()
 end, L["start a new raid night (wins reset after 12 hours anyway)"])
 
 ns.Command("undo", function()
+    -- Our own last award: one another loot master made is theirs to take back.
     local log = ns.db.log
-    local e = log[#log]
-    if not e then ns.Say(L["Nothing to undo."]) return end
-    log[#log] = nil
+    local n = #log
+    while n > 0 and log[n].by do n = n - 1 end
+    local e = log[n]
+    if not e then
+        ns.Say(#log > 0 and L["Nothing of yours to undo: %s gave out the last item."]:format(log[#log].by) or L["Nothing to undo."])
+        return
+    end
+    table.remove(log, n)
     -- The bot may have the award from an earlier upload: the next one tells it to take it back.
     if e.id then
         local undone = ns.db.undone
         undone[#undone + 1] = { id = e.id, who = e.who, at = e.at }
+        ns.ShareUndo(e)
     end
     ns.Say(L["Removed: %s won %s."]:format(e.who, e.link or "?"))
     if ns.RollChanged then ns.RollChanged() end
-end, L["remove the last award (it no longer counts as a win)"])
+end, L["remove your last award (it no longer counts as a win)"])
 
 -- An item nobody wants goes to the guild's disenchanter: logged (how = "de") so the log shows
 -- where it went, and never counted as a win. The loot master still hands it over.

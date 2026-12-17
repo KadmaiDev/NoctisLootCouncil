@@ -28,7 +28,8 @@ local function Field(s)
     return s
 end
 
-local function Row(e, n)
+-- The id is the award's time and item, so it's the same in every officer's export.
+local function Row(e)
     local itemString = e.link and e.link:match("item:[%-%d:]+") or ("item:" .. e.id)
     local subType, equipLoc
     if C_Item and C_Item.GetItemInfoInstant and e.link then
@@ -38,7 +39,7 @@ local function Row(e, n)
     end
     local note = e.note or (e.roll and L["roll %d"]:format(e.roll))
     return concat({
-        Field(e.who), date("%Y/%m/%d", e.at), date("%H:%M:%S", e.at), e.at .. "-" .. n,
+        Field(e.who), date("%Y/%m/%d", e.at), date("%H:%M:%S", e.at), e.at .. "-" .. e.id,
         Field(e.link or itemString), Field(e.id), itemString, Field(RESPONSE[e.how] or e.how), "",
         Field(e.class), Field(e.inst), Field(e.boss), "", "", "", "", "",
         Field(RESPONSE_ID[e.how] or ""), e.how == "de" and "true" or "false", Field(subType), Field(equipLoc), Field(note), Field(ns.db.me),
@@ -48,10 +49,10 @@ end
 -- The CSV for the awards since `since` (nil = all), and how many there are.
 function ns.ExportCSV(since)
     local lines, count = { HEADER }, 0
-    for n, e in ipairs(ns.db.log) do
+    for _, e in ipairs(ns.db.log) do
         if e.id and (not since or e.at >= since) then
             count = count + 1
-            lines[#lines + 1] = Row(e, n)
+            lines[#lines + 1] = Row(e)
         end
     end
     return concat(lines, "\n"), count

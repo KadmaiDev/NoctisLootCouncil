@@ -62,6 +62,11 @@ An award (`log` entry):
 | `inst` | string / nil | raid name, e.g. "Molten Core" |
 | `boss` | string / nil | boss name, if the award followed a kill |
 | `nms`, `nos` | number / nil | how many wanted it main spec / off spec |
+| `by` | string / nil | whose addon made the award, if not this one's (the companion doesn't send it) |
+
+Since addon 0.1.8 the addons in a raid share their awards and `undone` entries (`addon/Share.lua`), so
+`log` holds the whole guild's awards of the night on every PC that was there, each with the winner, item
+and time it has in the loot master's. The bot needs nothing for it: it keeps one of each (section 2).
 
 ## 2. Upload: companion → bot
 
@@ -183,7 +188,8 @@ never loads half a file. The new decisions reach the game at the next `/reload` 
 The addon applies them at login when `at` is newer than the last decisions it applied
 (`db.decisionsAt`): each listed item gets that handling and note (items not in its list are
 added as not seen yet); `"none"` clears an item's handling and note and adds nothing. Items
-decided only in game keep their decision. It then says
+decided only in game keep their decision. Since 0.1.8 the addon also passes the decisions on, as they
+are in this file, to a loot master or officer in the raid whose game has older ones. It then says
 "Decisions from 27 Oct, 18:40: 34 council, 112 roll."
 
 ## 5. Level milestones: the addon → companion → bot

@@ -1,5 +1,13 @@
 # Changelog
 
+## Noctis Loot Council 0.1.8
+
+- **The loot log is shared in the raid.** Every award the loot master makes (how it was won, the council's votes and reasons, the winner's bid, what went to the disenchanter), and every one taken back with `/nlc undo`, now reaches everyone in the raid who has the addon and is in the same guild. So any officer's companion app can send the whole night to Discord; it doesn't have to be the loot master's. Whoever takes over as loot master also knows who has already won tonight. Someone who was disconnected catches up by themselves, and a loot master whose game crashed gets their awards back.
+- **Discord's decisions are shared too.** If an officer's companion app fetched newer council and roll decisions than the loot master has, the loot master's addon gets them when the raid forms, and says who sent them. They count from raid leaders and assistants, and from guild ranks with "officer" in their name.
+- `/nlc undo` takes back your own last award, never one another loot master made.
+- `/nlc export` gives an award the same ID in every officer's export.
+- Combat logging: when the game can't say whether the combat log is on, the addon tells you so, and no longer turns off a log it may not have started.
+
 ## Noctis Loot Council 0.1.7
 
 - **Pick the disenchanter in the window.** The loot master's window has a button over the drops that shows who disenchants; press it to pick someone from your group. Pressing Disenchant on a drop with nobody set, or when they aren't in the raid, asks who and gives them the item. `/nlc disenchanter First Last` still works.

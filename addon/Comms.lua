@@ -13,14 +13,20 @@
 -- votes go by WHISPER to the loot master and each council member only, so other raiders'
 -- addons never see them. They never go raid-wide: if a whisper can't be sent (the name format
 -- Forever wants for a whisper isn't known yet), the sender is told, and a bid becomes a roll.
+--
+-- What isn't urgent (the loot log and Discord's decisions, Share.lua) goes raid-wide through
+-- ns.SendLater: a queue under a prefix of its own, since the game limits how many messages each
+-- prefix may send, and these mustn't hold up a bid or a vote. One of any length goes in parts,
+-- and one the game won't take now (too many at once, or during a fight) is tried again.
 local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
 
-local type, ipairs, select, concat, tostring = type, ipairs, select, table.concat, tostring
+local type, ipairs, select, concat, tostring, tonumber, time = type, ipairs, select, table.concat, tostring, tonumber, time
 local Plain = ns.Plain
 
 local PREFIX = "NoctisLC"
+local LATER = "NoctisLS"
 local MAX = 255
 
 local handlers = {} -- [kind] = { fn(member, fields...) }
@@ -28,6 +34,7 @@ local warned = false
 
 if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
     pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX)
+    pcall(C_ChatInfo.RegisterAddonMessagePrefix, LATER)
 end
 
 local function Escape(s)
@@ -61,9 +68,9 @@ local function Sent(result)
     return result == ok
 end
 
-local function Raw(text, channel, target)
+local function Raw(text, channel, target, prefix)
     if not (C_ChatInfo and C_ChatInfo.SendAddonMessage) or #text > MAX then return false end
-    local ok, result = pcall(C_ChatInfo.SendAddonMessage, PREFIX, text, channel, target)
+    local ok, result = pcall(C_ChatInfo.SendAddonMessage, prefix or PREFIX, text, channel, target)
     return ok and Sent(result)
 end
 
@@ -124,14 +131,9 @@ function ns.SendTo(names, kind, ...)
     return missed
 end
 
--- Could this group member be running the loot: the group's leader, an assistant, or the
--- master looter? Session messages (a roll or council starting, moving on, ending) only count
--- from them, so another raider's addon can't open pop-ups or steer the council. If the game
--- can't tell us, anyone can.
-function ns.MayRunLoot(unit)
-    if ns.previewing then return true end -- the preview's sample loot master has no unit
-    if not unit then return false end
-    if unit == "player" then return true end -- our own messages, back to us
+-- Is this group member the group's leader, an assistant, or the master looter? If the game
+-- can't tell us, yes.
+function ns.RunsLoot(unit)
     if not (UnitIsGroupLeader or UnitIsGroupAssistant) then return true end
     if UnitIsGroupLeader and UnitIsGroupLeader(unit) then return true end
     if UnitIsGroupAssistant and UnitIsGroupAssistant(unit) then return true end
@@ -150,17 +152,112 @@ function ns.MayRunLoot(unit)
     return false
 end
 
+-- Could this group member be running the loot? Session messages (a roll or council starting,
+-- moving on, ending) only count from them, so another raider's addon can't open pop-ups or
+-- steer the council.
+function ns.MayRunLoot(unit)
+    if ns.previewing then return true end -- the preview's sample loot master has no unit
+    if not unit then return false end
+    return unit == "player" or ns.RunsLoot(unit) -- our own messages come back to us
+end
+
+---------------------------------------------------------------------------
+-- Messages that can wait
+---------------------------------------------------------------------------
+local EVERY = 1.2     -- seconds between two parts: the game allows about one a second, after a few at once
+local AGAIN = 5       -- seconds until a part the game wouldn't take is tried again
+local GIVE_UP = 900   -- seconds a message is kept trying for (a long fight and the run back)
+local QUEUE_MAX = 200
+local PARTS_MAX = 99
+
+local queue, sending, lastID = {}, false, 0
+
+-- The text in parts of "<message>:<part>:<parts>:<text>", never cutting a letter in two.
+local function Parts(text)
+    local room, out, from = MAX - 12, {}, 1
+    while from <= #text do
+        local to = from + room - 1
+        if to < #text then
+            while to > from and (text:byte(to + 1) or 0) >= 128 and text:byte(to + 1) < 192 do to = to - 1 end
+        end
+        out[#out + 1] = text:sub(from, to)
+        from = to + 1
+    end
+    lastID = lastID % 999 + 1
+    for i, part in ipairs(out) do out[i] = ("%d:%d:%d:%s"):format(lastID, i, #out, part) end
+    return out
+end
+
+local function Work()
+    local m = queue[1]
+    while m and (time() > m.at + GIVE_UP or not GroupChannel()) do
+        table.remove(queue, 1)
+        m = queue[1]
+    end
+    if not m then sending = false return end
+    m.parts = m.parts or Parts(m.text)
+    local wait = AGAIN
+    if Raw(m.parts[m.next], GroupChannel(), nil, LATER) then
+        wait = EVERY
+        m.next = m.next + 1
+        if m.next > #m.parts then table.remove(queue, 1) end
+    end
+    C_Timer.After(wait, Work)
+end
+
+-- Sends this to the whole group when its turn comes. key names it: one still waiting under the
+-- same key is replaced.
+function ns.SendLater(key, kind, ...)
+    if ns.previewing or not GroupChannel() or not (C_Timer and C_Timer.After) then return end
+    ns.DropLater(key)
+    if #queue >= QUEUE_MAX then return end
+    queue[#queue + 1] = { key = key, text = ns.Encode(kind, ...), at = time(), next = 1 }
+    if not sending then
+        sending = true
+        C_Timer.After(0, Work)
+    end
+end
+
+-- Forgets a waiting message (someone else has said it), unless part of it has gone already.
+function ns.DropLater(key)
+    for i = #queue, 1, -1 do
+        if queue[i].key == key and queue[i].next == 1 then table.remove(queue, i) end
+    end
+end
+
+local arriving = {} -- [NameKey] = { id, n, parts }: the message each member is sending us
+
+local function Arrived(m, text)
+    local id, i, n, part = text:match("^(%d+):(%d+):(%d+):(.*)$")
+    i, n = tonumber(i), tonumber(n)
+    if not n or n > PARTS_MAX then return end
+    local a = arriving[m.key]
+    if i == 1 then
+        a = { id = id, n = n, parts = {} }
+        arriving[m.key] = a
+    elseif not a or a.id ~= id or a.n ~= n or i ~= #a.parts + 1 then
+        arriving[m.key] = nil -- a part is missing: it's asked for again some other time
+        return
+    end
+    a.parts[i] = part
+    if i == n then
+        arriving[m.key] = nil
+        Deliver(m, ns.Decode(concat(a.parts)))
+    end
+end
+
 function ns.OnMessage(kind, fn)
     handlers[kind] = handlers[kind] or {}
     handlers[kind][#handlers[kind] + 1] = fn
 end
 
 ns.On("CHAT_MSG_ADDON", function(prefix, text, _, sender)
-    if not Plain(prefix) or prefix ~= PREFIX or not Plain(text) or not Plain(sender) or type(text) ~= "string" then return end
-    local fields = ns.Decode(text)
-    if not handlers[fields[1]] then return end
+    if not Plain(prefix) or (prefix ~= PREFIX and prefix ~= LATER) or not Plain(text) or not Plain(sender) or type(text) ~= "string" then return end
+    local fields = prefix == PREFIX and ns.Decode(text)
+    if fields and not handlers[fields[1]] then return end
     -- Only group members count; ourselves too (raid-wide messages come back to us), as "player".
     local m
     if ns.NameKey(sender) == ns.NameKey(ns.PlayerName()) then m = Myself() else m = ns.GroupMember(sender) end
-    if m then Deliver(m, fields) end
+    if not m then return end
+    if fields then Deliver(m, fields) else Arrived(m, text) end
 end)

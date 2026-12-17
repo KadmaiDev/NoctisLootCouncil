@@ -213,6 +213,7 @@ function commands.raid(...)
             leader = leader == "1" }
     end
     wow.raid(members)
+    wow.fire("GROUP_ROSTER_UPDATE")
 end
 
 function commands.leader(on) wow.leader = on == "1" end
