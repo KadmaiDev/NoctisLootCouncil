@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import discord
 import pytest
 
+from bot import render
 from bot.client import LootBot
 from bot.config import Config
 from bot.iteminfo import ItemInfo
@@ -543,3 +544,15 @@ async def test_cog_loads_with_the_commands(tmp_path, channels):
     group = bot.tree.get_command("loot")
     assert sorted(c.name for c in group.commands) == ["add", "import", "otherguild", "priorities", "remove", "status",
                                                     "token", "wcl", "winner"]
+
+
+async def test_posts_without_pictures_are_edited_without_naming_attachments(tmp_path, channels):
+    # Discord wants Attach Files for an edit that names attachments, even an empty list (2026-12-17).
+    bot = make_bot(tmp_path, channels)
+    for body in ("Corvin Dusk", "Fenn Harrow"):
+        assert await bot._upsert_card("history", "x", LOG, render.Card("A night", 0, body=body))
+    (post,) = channels[LOG].messages.values()
+    assert channels[LOG].edits == 1 and "Fenn Harrow" in text(post) and "attachments" not in post
+    for body in ("Corvin Dusk", "Fenn Harrow"):
+        assert await bot._upsert_card("items", "7", ITEMS, render.Card("An item", 0, body=body), 7)
+    assert next(iter(channels[ITEMS].messages.values()))["attachments"] == []

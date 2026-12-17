@@ -865,9 +865,10 @@ class LootBot(commands.Bot):
         if post and post.channel_id == channel_id:
             message = channel.get_partial_message(post.message_id)
             try:
-                # The attachments replace the post's: the drawn title, or none.
-                await message.edit(content=None, embed=None, view=view, allowed_mentions=NO_MENTIONS,
-                                   attachments=title_files(title_png))
+                # An item's attachments replace the post's: the drawn title, or none. Other posts have no
+                # pictures, and naming attachments at all, even none, needs the Attach Files permission.
+                files = {} if item_id is None else {"attachments": title_files(title_png)}
+                await message.edit(content=None, embed=None, view=view, allowed_mentions=NO_MENTIONS, **files)
                 self.store.save_post(dataclasses.replace(post, digest=digest))
                 return True
             except discord.NotFound:
