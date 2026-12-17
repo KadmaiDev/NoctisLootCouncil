@@ -9,12 +9,12 @@ import asyncio
 import datetime as dt
 import logging
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import aiohttp
 
 from . import bosses, performance, rules, specs, warcraftlogs
-from .performance import Baseline, Cooldowns, Numbers, Played, Pull
+from .performance import Baseline, Cooldowns, Note, Numbers, Played, Pull
 from .pulllog import PullLog
 from .rawlogs import RawLogs
 from .store import Store
@@ -33,6 +33,14 @@ class Unknown:
     kind: str  # boss, spec
     name: str
     who: str = ""
+
+
+@dataclass
+class Night:
+    """What there is to say about a raid night: a note per boss, none if they weren't there."""
+    title: str = ""
+    zones: list[str] = field(default_factory=list)
+    notes: list[Note] = field(default_factory=list)
 
 
 def key_of(name: str) -> str:
@@ -156,8 +164,8 @@ class Summaries:
             return performance.baseline(now, tonight, before, today)
         return tonight, cd, base_of
 
-    def about_pull(self, key: str, pull: Pull) -> str | None:
-        """The message about one pull, or None if they weren't in it."""
+    def about_pull(self, key: str, pull: Pull) -> Note | None:
+        """What to say about one pull, or None if they weren't in it."""
         night = self.store.raid_night_of_pull(pull.code, pull.fight)
         if night is None:
             return None
@@ -169,28 +177,16 @@ class Summaries:
         raid = [x for x in self.store.raid_pulls_of(night) if x.boss == pull.boss and x.start < pull.start]
         return performance.summary(now, base_of(now), cd, tries, raid)
 
-    def about_night(self, key: str, night: str, code: str | None = None) -> list[str]:
-        """The messages about a raid night (of one report, or all of it), ready to send; none if they weren't there."""
+    def about_night(self, key: str, night: str, code: str | None = None) -> Night:
+        """What to say about a raid night (of one report, or all of it)."""
         tonight, cd, base_of = self._context(key, night)
         played = [x for x in tonight if code is None or x[0].code == code]
         if not played:
-            return []
+            return Night()
         zones = list(dict.fromkeys(self.store.raid_zones(night, code)))
         day = dt.date.fromisoformat(night)
-        title = f"## Your raid on {day:%A} {day.day} {day:%B}\n-# {' and '.join(zones)}. Compared only with your own earlier pulls."
-        texts = performance.night(played, cd, self.store.raid_pulls_of(night), base_of)
-        return in_messages([title, *texts])
-
-
-def in_messages(parts: list[str]) -> list[str]:
-    """Joined into as few messages as Discord takes."""
-    out: list[str] = []
-    for part in parts:
-        if out and len(out[-1]) + len(part) + 2 <= MESSAGE:
-            out[-1] += "\n\n" + part
-        else:
-            out.append(part[:MESSAGE])
-    return out
+        return Night(f"Your raid on {day:%A} {day.day} {day:%B}", zones,
+                     performance.night(played, cd, self.store.raid_pulls_of(night), base_of))
 
 
 def lesson(unknown: list[dict], host: str, code: str, night: dt.date) -> str:

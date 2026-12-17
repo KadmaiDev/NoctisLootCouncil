@@ -103,22 +103,22 @@ async def test_joining_once_covers_every_raid(guild, channels, open_to_all):
     wcl.pull(60, left=50)
     await linked(guild, open_to_all, channels[1], stranger)  # anyone's link, in a channel it only reads
     await look(open_to_all)
-    assert told(guild, rogue)[1].startswith("**Ancient of Decay** · try 1, boss at 50% · 2:00")
+    assert told(guild, rogue)[1].startswith("-# HYJAL SUMMIT\n### Ancient of Decay\nTry 1 · 2:00\n▰▰▰▰▰▱▱▱▱▱ boss at 50%\n")
     await look(open_to_all)  # nothing new: no request for the pull, no message
     assert wcl.fetched == [(CODE, 1)] and len(told(guild, rogue)) == 2
     wcl.pull(0, kill=True)
     await look(open_to_all)
-    assert "killed on try 2" in told(guild, rogue)[2] and wcl.fetched == [(CODE, 1), (CODE, 2)]
+    assert "### ✅ Ancient of Decay\nKilled on try 2 · 2:00" in told(guild, rogue)[2] and wcl.fetched == [(CODE, 1), (CODE, 2)]
     wcl.ended_at = time.time() - 3700  # the raid is over
     await look(open_to_all)
-    assert "Your raid on " in told(guild, rogue)[3] and "Hyjal Summit. Compared only with your own" in told(guild, rogue)[3]
+    assert "Your raid on " in told(guild, rogue)[3] and "Corvin Dusk · Compared only with your own pulls" in told(guild, rogue)[3]
     assert open_to_all.cog.follows == [] and told(guild, stranger) == []
     assert guild.fake.channel("raid-logs").posts[-1].content.startswith("tonight")  # it never writes there
     await linked(guild, open_to_all, channels[1], stranger)  # the same report again
     await look(open_to_all)
     assert len(told(guild, rogue)) == 4 and len(wcl.fetched) == 2
     it = await guild.slash(rogue, "myraid last")
-    assert "killed on try 2" in it.text and it.ephemeral
+    assert "Killed on try 2" in it.text and it.ephemeral
 
 
 async def test_a_finished_report_gives_one_message(guild, channels, open_to_all):
@@ -128,7 +128,7 @@ async def test_a_finished_report_gives_one_message(guild, channels, open_to_all)
         open_to_all.wcl.pull(ago)
     await linked(guild, open_to_all, channels[0], guild.officers[0])
     await look(open_to_all)
-    assert len(told(guild, guild.raiders[0])) == 2 and "try 2, boss at 50%" in told(guild, guild.raiders[0])[1]
+    assert len(told(guild, guild.raiders[0])) == 2 and "Try 2 · 2:00\n▰▰▰▰▰▱▱▱▱▱ boss at 50%" in told(guild, guild.raiders[0])[1]
 
 
 async def test_only_the_night_for_who_wants_that(guild, channels, open_to_all):
@@ -208,7 +208,7 @@ async def test_stopping_deletes_what_was_kept(guild, channels, open_to_all):
         assert store.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0, table
     it = await guild.slash(raider, "myraid join", character="Corvin Dusk")  # the saved pull is still here
     assert "`/myraid last`" in it.text
-    assert "try 1" in (await guild.slash(raider, "myraid last")).text
+    assert "Try 1" in (await guild.slash(raider, "myraid last")).text
 
 
 async def test_the_join_button(guild, open_to_all):

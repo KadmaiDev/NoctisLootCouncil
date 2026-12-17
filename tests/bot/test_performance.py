@@ -29,7 +29,7 @@ def played(maker: PullMaker, who: int):
 def said(now, tonight=(), nights=(), casts=None) -> str:
     tries = [x for x in tonight if x[0].boss == now[0].boss and x[0].start < now[0].start]
     cd = Cooldowns([*tonight, *(x for _, n in nights for x in n), now], casts)
-    return performance.summary(now, performance.baseline(now, tonight, nights, TODAY), cd, tries, [x[0] for x in tries])
+    return performance.summary(now, performance.baseline(now, tonight, nights, TODAY), cd, tries, [x[0] for x in tries]).text()
 
 
 def pulls(n: int, who: int, **kw):
@@ -185,8 +185,9 @@ def test_a_night_of_many_tries():
             m.hit(TANK, BREATH, 70, 3000).hit(TANK, MELEE, 71, 2000).die(TANK, 71)
             m.events["casts"] = [e for e in m.events["casts"] if e["sourceID"] != TANK or e["timestamp"] - m.start < 70_000]
         mine.append(played(m, TANK))
-    (text,) = performance.night(mine, Cooldowns(mine, {"Templar's Bulwark": [BEGUN - 900_000]}), [p for p, _ in mine], lambda now: None)
-    assert text.startswith("**Your night on Ancient of Decay** · 8 tries, best 53%")
+    (note,) = performance.night(mine, Cooldowns(mine, {"Templar's Bulwark": [BEGUN - 900_000]}), [p for p, _ in mine], lambda now: None)
+    text = note.text()
+    assert text.startswith("**Ancient of Decay** · 8 tries, best 53%")
     assert "more often in the second half of the night." in text
     assert ("You died 3 times while the pull could still be won. In 3 of them Rotting Breath and another hit landed within "
             "4 seconds. Templar's Bulwark was ready for 3 of the 3.") in text

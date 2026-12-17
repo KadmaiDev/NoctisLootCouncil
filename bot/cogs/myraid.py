@@ -20,7 +20,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from .. import bosses, render, rules, specs, summaries, warcraftlogs
+from .. import bosses, raidcards, render, rules, specs, summaries, warcraftlogs
 from ..checks import officer_only
 from ..client import NO_MENTIONS, LootBot, UserError, reply
 from ..performance import Pull
@@ -173,21 +173,24 @@ class MyRaidCog(commands.Cog):
 
     # ---- the messages ----------------------------------------------------------
 
-    async def direct(self, user_id: int, texts: list[str]) -> bool:
+    async def direct(self, user_id: int, messages: list[str | discord.ui.LayoutView]) -> bool:
         """Sends someone direct messages. False if they don't take them."""
         try:
             user = self.bot.get_user(user_id) or await self.bot.fetch_user(user_id)
-            for text in texts:
-                await user.send(text, allowed_mentions=NO_MENTIONS, suppress_embeds=True)
+            for message in messages:
+                if isinstance(message, str):
+                    await user.send(message, allowed_mentions=NO_MENTIONS, suppress_embeds=True)
+                else:
+                    await user.send(view=message, allowed_mentions=NO_MENTIONS)
             return True
         except (discord.Forbidden, discord.NotFound):
             return False
 
-    async def _send_once(self, user_id: int, what: str, texts: list[str]) -> None:
-        if not texts or self.bot.store.raid_was_sent(user_id, what):
+    async def _send_once(self, user_id: int, what: str, cards: list[discord.ui.LayoutView]) -> None:
+        if not cards or self.bot.store.raid_was_sent(user_id, what):
             return
         try:
-            if not await self.direct(user_id, texts):
+            if not await self.direct(user_id, cards):
                 log.warning("A raider's direct messages are closed: their summary wasn't sent")
         except discord.HTTPException as exc:
             log.warning("Could not send a raid summary: %s", exc)
@@ -199,11 +202,9 @@ class MyRaidCog(commands.Cog):
         every = {u: bool(r["every"]) for _, _, u in self.bot.store.raider_characters() if (r := self.bot.store.raider(u))}
         return [(key, name, user, every.get(user, False)) for key, name, user in self.bot.store.raider_characters()]
 
-    def _tagged(self, user_id: int, name: str, texts: list[str]) -> list[str]:
-        """For someone with several characters: which one a message is about."""
-        if texts and len(self.bot.store.raider_characters(user_id)) > 1:
-            texts = [f"-# {render.md(name)}\n{texts[0]}", *texts[1:]]
-        return texts
+    def _night(self, key: str, name: str, night: str, code: str | None = None) -> list[discord.ui.LayoutView]:
+        said = self.summaries.about_night(key, night, code)
+        return raidcards.night_cards(said.title, said.zones, said.notes, name)
 
     async def send_pulls(self, code: str, now: float) -> None:
         store = self.bot.store
@@ -213,8 +214,9 @@ class MyRaidCog(commands.Cog):
         for pull in fresh:
             for key, name, user, every in self._characters():
                 what = f"pull:{code}:{pull.fight}"
-                if every and not store.raid_was_sent(user, what) and (text := self.summaries.about_pull(key, pull)):
-                    await self._send_once(user, what, self._tagged(user, name, [text]))
+                if every and not store.raid_was_sent(user, what) and (note := self.summaries.about_pull(key, pull)):
+                    zone = (store.raid_zones(store.raid_night_of_pull(code, pull.fight) or "", code) or [""])[0]
+                    await self._send_once(user, what, [raidcards.pull_card(note, name, zone)])
 
     async def send_nights(self, code: str, now: float) -> None:
         store = self.bot.store
@@ -225,7 +227,7 @@ class MyRaidCog(commands.Cog):
             for key, name, user, _ in self._characters():
                 what = f"night:{code}:{night}:{key}"
                 if not store.raid_was_sent(user, what):
-                    await self._send_once(user, what, self._tagged(user, name, self.summaries.about_night(key, night, code)))
+                    await self._send_once(user, what, self._night(key, name, night, code))
 
     async def tell_owner(self) -> None:
         """The bosses and specs met that there are no rules for, once each, by the log they were met in."""
@@ -279,10 +281,7 @@ class MyRaidCog(commands.Cog):
             return f"You already get the summaries for **{render.md(name)}**."
         if len(mine) >= MOST_CHARACTERS:
             raise UserError(f"That's {MOST_CHARACTERS} characters already; `/myraid stop` starts over.")
-        hello = (f"You'll get your own raid summaries for **{render.md(name)}** here, for every guild raid that's logged from now "
-                 "on.\nAfter each pull and at the end of the night (`/myraid when` for the night only). `/myraid stop` ends "
-                 "them and deletes what was kept. Run those in the server, not here.")
-        if not await self.direct(user.id, [hello]):
+        if not await self.direct(user.id, [raidcards.joined_card(name)]):
             raise UserError("I can't send you direct messages, so nothing was set up. Turn on **Direct Messages** for this server "
                             "(right-click the server → Privacy Settings), then join again.")
         store.join_raider(user.id, user.display_name, key, name)
@@ -324,8 +323,8 @@ class MyRaidCog(commands.Cog):
         if newest is None:
             raise UserError("There's no raid with your character in it yet. It starts with the next log that's posted.")
         night, key, name = newest
-        for text in self._tagged(interaction.user.id, name, self.summaries.about_night(key, night)):
-            await interaction.followup.send(text, ephemeral=True, allowed_mentions=NO_MENTIONS)
+        for card in self._night(key, name, night):
+            await interaction.followup.send(view=card, ephemeral=True, allowed_mentions=NO_MENTIONS)
 
     @group.command(name="stop", description="No more summaries, and delete what was kept about you")
     async def stop(self, interaction: discord.Interaction) -> None:

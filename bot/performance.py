@@ -435,51 +435,72 @@ def _left(pull: Pull) -> float:
     return pull.left if pull.left is not None else 100
 
 
-def heading(pull: Pull, tries: Sequence[Pull]) -> str:
+@dataclass
+class Note:
+    """What there is to say about one pull, or about a night on one boss. raidcards.py draws it."""
+    boss: str
+    result: str  # "killed on try 5", "try 4", "22 tries"
+    kill: bool
+    length: str = ""
+    left: float | None = None  # the boss's health at the end (a night: at the best try), unless it died
+    best: bool = False  # the raid's best try so far
+    night: bool = False
+    spec: str = ""
+    good: list[str] = field(default_factory=list)
+    bad: list[str] = field(default_factory=list)
+    plain: list[str] = field(default_factory=list)
+    small: list[str] = field(default_factory=list)  # what's left out, and why
+
+    def text(self) -> str:
+        """All of it as plain text."""
+        head = " · ".join(p for p in (f"**{self.boss}**", self.result + (
+            f", {'best' if self.night else 'boss at'} {self.left:.0f}%" if self.left is not None else ""), self.length,
+            "the raid's best try so far" if self.best else "") if p)
+        return "\n".join([head, *(["**Went well**", *(f"- {s}" for s in self.good)] if self.good else []),
+                          *(["**For next time**", *(f"- {s}" for s in self.bad)] if self.bad else []), *self.plain, *self.small])
+
+
+def _about(pull: Pull, tries: Sequence[Pull]) -> Note:
     """`tries`: the raid's earlier ones on this boss tonight."""
     nth = len(tries) + 1
     if pull.kill:
-        how = f"killed on try {nth}" if nth > 1 else "killed first try"
-    else:
-        how = f"try {nth}, boss at {_left(pull):.0f}%"
-    best = not pull.kill and tries and all(_left(pull) < _left(t) for t in tries)
-    return f"**{pull.boss}** · {how} · {clock(pull.length)}" + (" · the raid's best try so far" if best else "")
+        return Note(pull.boss, f"killed on try {nth}" if nth > 1 else "killed first try", True, clock(pull.length))
+    best = bool(tries) and all(_left(pull) < _left(t) for t in tries)
+    return Note(pull.boss, f"try {nth}", False, clock(pull.length), _left(pull), best)
 
 
-def _listed(title: str, said: Iterable[tuple[float, str]]) -> list[str]:
-    out = [f"- {text.rstrip('.')}." for _, text in list(said)[:MOST]]
-    return [f"**{title}**", *out] if out else []
+def _most(said: Iterable[tuple[float, str]]) -> list[str]:
+    return [f"{text.rstrip('.')}." for _, text in list(said)[:MOST]]
 
 
-def summary(now: Played, base: Baseline | None, cd: Cooldowns, tries: Sequence[Played], raid_tries: Sequence[Pull]) -> str:
-    """The message about one pull."""
+def summary(now: Played, base: Baseline | None, cd: Cooldowns, tries: Sequence[Played], raid_tries: Sequence[Pull]) -> Note:
+    """What to say about one pull."""
     pull, n = now
     good, bad = lines(now, base, cd, tries)
-    out = [heading(pull, raid_tries)]
+    out = _about(pull, raid_tries)
+    out.spec, out.good, out.bad, out.small = n.spec, _most(good), _most(bad), untaught(pull, n)
     if not n.judged:
-        out.append(f"You were only up for {n.alive // 1000} seconds, too short to judge how you played.")
-    out += _listed("Went well", good) + _listed("For next time", bad)
-    unknown = untaught(pull, n)
-    if n.judged and not bad and not unknown:
-        out.append("Nothing stood out to change.")
-    return "\n".join([*out, *unknown])
+        out.plain.append(f"You were only up for {n.alive // 1000} seconds, too short to judge how you played.")
+    elif not bad and not out.small:
+        out.plain.append("Nothing stood out to change.")
+    return out
 
 
 def untaught(pull: Pull, n: Numbers) -> list[str]:
     """What's missing from a message because the bot doesn't know the spec or the boss yet, said openly."""
     out = []
     if n.judged and n.spec not in SPECS:
-        out.append(f"-# I haven't been taught {n.spec or 'your spec'} yet, so this leaves out how you played it.")
+        out.append(f"I haven't been taught {n.spec or 'your spec'} yet, so this leaves out how you played it.")
     if pull.boss not in bosses.BOSSES:
-        out.append("-# I haven't been taught this boss yet, so this leaves out what to watch for on it.")
+        out.append("I haven't been taught this boss yet, so this leaves out what to watch for on it.")
     return out
 
 
 # ---- a night ----------------------------------------------------------------------
 
 def night(played: Sequence[Played], cd: Cooldowns, raid: Sequence[Pull],
-          base_of: Callable[[Played], Baseline | None]) -> list[str]:
-    """One text per boss: a boss with many tries by how it went over the night, another by its last pull.
+          base_of: Callable[[Played], Baseline | None]) -> list[Note]:
+    """One per boss: a boss with many tries by how it went over the night, another by its last pull.
     `raid`: every pull of the night, theirs or not."""
     out = []
     for boss in dict.fromkeys(pull.boss for pull, _ in played):
@@ -493,7 +514,7 @@ def night(played: Sequence[Played], cd: Cooldowns, raid: Sequence[Pull],
     return out
 
 
-def _over_the_night(boss: str, mine: Sequence[Played], pulls: Sequence[Pull], cd: Cooldowns) -> str:
+def _over_the_night(boss: str, mine: Sequence[Played], pulls: Sequence[Pull], cd: Cooldowns) -> Note:
     judged = [x for x in mine if x[1].judged]
     played = Counter(n.spec for _, n in judged)
     spec = played.most_common(1)[0][0] if played else ""
@@ -533,14 +554,14 @@ def _over_the_night(boss: str, mine: Sequence[Played], pulls: Sequence[Pull], cd
         if len(mana) >= MANY and full > 0.8 * len(mana):
             bad.append((10, f"You ended {full} of {len(mana)} tries with over 75% of your mana. Consecration is a good way to "
                             "spend it while the boss is on you"))
-    how = "killed" if any(p.kill for p in pulls) else f"best {min(map(_left, pulls)):.0f}%"
-    out = [f"**Your night on {boss}** · {len(pulls)} tries, {how}"]
-    out += _listed("Went well", sorted(good, key=lambda x: -x[0]))
-    out += _listed("Worth working on", sorted(bad, key=lambda x: -x[0]))
-    unknown = untaught(mine[-1][0], dataclasses.replace(judged[-1][1], spec=spec) if judged else Numbers())
-    if len(out) == 1 and not unknown:
-        out.append("You played it much the same all night, and nothing stood out to change.")
-    return "\n".join([*out, *unknown])
+    kill = any(p.kill for p in pulls)
+    out = Note(boss, f"killed after {len(pulls)} tries" if kill else f"{len(pulls)} tries", kill,
+               left=None if kill else min(map(_left, pulls)), night=True, spec=spec,
+               good=_most(sorted(good, key=lambda x: -x[0])), bad=_most(sorted(bad, key=lambda x: -x[0])),
+               small=untaught(mine[-1][0], dataclasses.replace(judged[-1][1], spec=spec) if judged else Numbers()))
+    if not (out.good or out.bad or out.small):
+        out.plain.append("You played it much the same all night, and nothing stood out to change.")
+    return out
 
 
 def _times(n: int) -> str:

@@ -1,0 +1,105 @@
+"""How the personal raid summaries look in Discord: what performance.py has to say, as cards."""
+from __future__ import annotations
+
+import re
+
+import discord
+
+from . import render
+from .performance import Note
+
+KILL, WIPE, NIGHT = 0x4CAF6D, 0xD9A441, 0xC8A45C
+CARD = 3400  # characters of text on one card; a Discord layout message takes 4000
+BOSSES = 12  # on one card: a layout message takes 40 parts
+ONLY_YOU = "Compared only with your own pulls"
+
+# Spells and the like, to be picked out in bold: capitalised words in a row, without the sentence's own first word.
+_NAME = re.compile(r"\bSlice and Dice\b|\b(?!(?:No|The|Your|You|In|At|A|All|Only|Once|Stay|Press|Walk|Keep|Use)\b)[A-Z][\w']+"
+                   r"(?:(?: (?:of|the)){0,2} [A-Z][\w']+)+")
+
+
+def bar(left: float) -> str:
+    """The boss's health as it was left, like the game's bar: full is full."""
+    full = min(10, max(1 if left > 0 else 0, round(left / 10)))
+    return "▰" * full + "▱" * (10 - full)
+
+
+def _said(text: str) -> str:
+    return _NAME.sub(lambda m: f"**{m[0]}**", text)
+
+
+def _result(note: Note) -> str:
+    """Under a boss's name: how it went."""
+    out = f"{note.result[:1].upper()}{note.result[1:]}" + (f" · {note.length}" if note.length else "")
+    if note.best:
+        out += " · **the raid's best try so far**"
+    if note.left is not None:
+        out += f"\n{bar(note.left)} {'best try: ' if note.night else ''}boss at {note.left:.0f}%"
+    return out
+
+
+def _footer(*parts: str) -> discord.ui.TextDisplay:
+    return discord.ui.TextDisplay("-# " + " · ".join(p for p in parts if p))
+
+
+def _card(colour: int, *items: discord.ui.Item) -> discord.ui.LayoutView:
+    view, box = discord.ui.LayoutView(timeout=None), discord.ui.Container(accent_colour=colour)
+    for item in items:
+        box.add_item(item)
+    view.add_item(box)
+    return view
+
+
+def pull_card(note: Note, name: str, zone: str) -> discord.ui.LayoutView:
+    """The message about one pull."""
+    parts = [discord.ui.TextDisplay(f"-# {render.md(zone.upper())}\n### {'✅ ' if note.kill else ''}{note.boss}\n{_result(note)}"),
+             discord.ui.Separator()]
+    for title, said in (("🟢 Went well", note.good), ("🎯 For next time", note.bad)):
+        if said:
+            parts.append(discord.ui.TextDisplay("\n".join([f"**{title}**", *(f"- {_said(s)}" for s in said)])))
+    if rest := [*note.plain, *(f"-# {s}" for s in note.small)]:
+        parts.append(discord.ui.TextDisplay("\n".join(rest)))
+    return _card(KILL if note.kill else WIPE, *parts, discord.ui.Separator(visible=False),
+                 _footer(render.md(name), note.spec, ONLY_YOU))
+
+
+def _boss(note: Note) -> str:
+    """A boss on the night's card: shorter, a sign before each line instead of headings."""
+    out = [f"**{'✅ ' if note.kill else ''}{note.boss}**", _result(note)]
+    out += [f"🟢 {_said(s)}" for s in note.good] + [f"🎯 {_said(s)}" for s in note.bad]
+    out += [f"-# {s}" for s in (*note.plain, *note.small)]
+    return "\n".join(out)
+
+
+def night_cards(title: str, zones: list[str], notes: list[Note], name: str) -> list[discord.ui.LayoutView]:
+    """The messages about a night: one card, or more when it doesn't fit."""
+    if not notes:
+        return []
+    kills = sum(n.kill for n in notes)
+    count = f"{kills} of {len(notes)} bosses killed" if len(notes) > 1 else ""
+    head = f"### {title}\n-# " + " · ".join(p for p in (render.md(" and ".join(zones)), count) if p)
+    pages: list[list[str]] = [[]]
+    for text in map(_boss, notes):
+        if pages[-1] and (len(pages[-1]) >= BOSSES or sum(map(len, pages[-1])) + len(text) > CARD):
+            pages.append([])
+        pages[-1].append(text[:CARD])
+    out = []
+    for i, page in enumerate(pages):
+        parts = [discord.ui.TextDisplay(head)] if i == 0 else []
+        for text in page:
+            if parts:
+                parts.append(discord.ui.Separator())
+            parts.append(discord.ui.TextDisplay(text))
+        if i == len(pages) - 1:
+            parts += [discord.ui.Separator(), _footer(render.md(name), ONLY_YOU, "🟢 went well", "🎯 for next time")]
+        out.append(_card(NIGHT, *parts))
+    return out
+
+
+def joined_card(name: str) -> discord.ui.LayoutView:
+    """The test message when someone joins."""
+    return _card(NIGHT, discord.ui.TextDisplay(
+        f"### You're in\nYou'll get your own raid summaries for **{render.md(name)}** here, for every guild raid that's logged "
+        "from now on: after each pull, and at the end of the night."), discord.ui.Separator(), discord.ui.TextDisplay(
+        "-# `/myraid when` for the night only · `/myraid last` for your newest raid · `/myraid stop` ends them and deletes what "
+        "was kept. Run those in the server, not here."))

@@ -240,12 +240,17 @@ Raid buffs (Fortitude, Mark of the Wild, Kings, Intellect, Spirit) are read from
 
 For raiders who want it: a short private message about their own play, after each boss pull while the raid is being logged and once for the night.
 
-> **Ancient of Decay** · try 15, boss at 30% · 3:48
-> **Went well**
-> - Holy Shield was up for 100% of the hits you took (your earlier tries: 83%).
+> **Ancient of Decay**
+> Try 15 · 3:48
+> ▰▰▰▱▱▱▱▱▱▱ boss at 30%
 >
-> **For next time**
-> - You died at 2:43 to Rotting Breath and melee hits. Templar's Bulwark was ready: press it when you get low.
+> **🟢 Went well**
+> - **Holy Shield** was up for 100% of the hits you took (your earlier tries: 83%).
+>
+> **🎯 For next time**
+> - You died at 2:43 to **Rotting Breath** and melee hits. **Templar's Bulwark** was ready: press it when you get low.
+
+Each is a card, green for a kill and amber for a wipe; the night's is one card with every boss on it.
 
 `/myraid join` once, with a character's name, covers every raid from then on: whenever someone links a Warcraft Logs report in `CHANNEL_RAID_LOGS` or `CHANNEL_RAID_LINKS` that has the character in it. Run Warcraft Logs' uploader in live mode and link the report at the start, and each pull's message comes a minute or two after the pull; a report linked after the raid gives the night's message only.
 
