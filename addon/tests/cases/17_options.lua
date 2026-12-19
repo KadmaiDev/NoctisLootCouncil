@@ -41,9 +41,8 @@ local function open(which)
     return ns
 end
 
-test("council: an officer whose rank can't edit notes sees who has [LC] and who's in the group", function()
+test("council: from the officer notes, listing who has [LC] and who's in the group", function()
     local ns = open()
-    wow.player.editNotes = false
     wow.roster = { { name = "Seren Vale", officerNote = "[LC] healer" }, { name = "Doran Pike", officerNote = "[lc]" },
         { name = "Bran Holloway", officerNote = "" } }
     wow.fire("GUILD_ROSTER_UPDATE")
@@ -54,88 +53,15 @@ test("council: an officer whose rank can't edit notes sees who has [LC] and who'
     assert(chip("Seren Vale"):GetChecked(), "in the group: lit")
     assert(not chip("Doran Pike"):GetChecked())
     assert(button("Read the notes again"))
-    assert(shows("Your rank can't change officer notes"))
+    assert(shows("The game doesn't let addons change notes"))
     assert(not chip("Seren Vale"):GetScript("OnClick"), "nothing to click")
     eq(printed(), "", "nothing said in chat")
-end)
-
-local function guild()
-    wow.roster = { { name = "Seren Vale", officerNote = "Main healer" }, { name = "Doran Pike", officerNote = "Alt [lc] tank" },
-        { name = "Bran Holloway", officerNote = "" }, { name = "Odo Fenwick", officerNote = "Officer note that is long now" } }
-    wow.fire("GUILD_ROSTER_UPDATE")
-end
-
-test("council: an officer ticks a name to put [LC] in their officer note, and unticks to take it out", function()
-    local ns = open()
-    guild()
-    assert(chip("Doran Pike"):GetChecked(), "tagged, in any case")
-    assert(not chip("Seren Vale"), "not tagged and not in the group: not listed")
-    wow.raid({ { "Seren", "Vale", class = "PRIEST" }, { "Doran", "Pike", class = "WARRIOR" }, { "Wil", "Stranger", class = "MAGE" } })
-    wow.fire("GROUP_ROSTER_UPDATE")
-    assert(chip("Seren Vale") and not chip("Seren Vale"):GetChecked(), "the group, to pick from")
-    assert(not chip("Wil Stranger"), "not in the guild")
-    assert(shows("In your group, so they vote on the next council item: Doran Pike."))
-    chip("Seren Vale"):Click()
-    eq(wow.notesSet[#wow.notesSet].note, "Main healer [LC]")
-    eq(wow.notesSet[#wow.notesSet].public, false)
-    assert(shows("Seren Vale is on the council: [LC] added to their officer note."))
-    assert(chip("Seren Vale"):GetChecked(), "ticked while the server answers")
-    wow.wait(1)
-    assert(chip("Seren Vale"):GetChecked(), "and after")
-    eq(#ns.Council(), 2)
-    -- Taken out again: the rest of the note kept.
-    chip("Doran Pike"):Click()
-    eq(wow.notesSet[#wow.notesSet].note, "Alt tank")
-    wow.wait(5)
-    assert(not chip("Doran Pike"):GetChecked())
-    eq(table.concat(ns.Council(), ","), "Seren Vale")
-    eq(printed(), "", "nothing said in chat")
-end)
-
-test("council: a guild member typed in is tagged; a full note, a stranger and a silent refusal are told", function()
-    local ns = open()
-    guild()
-    NoctisLootCouncilOptionsCouncillor:SetText("Bran")
-    NoctisLootCouncilOptionsCouncillor:Run("OnEnterPressed")
-    eq(wow.notesSet[#wow.notesSet].note, "[LC]", "an empty note: just the tag")
-    wow.wait(5)
-    assert(chip("Bran Holloway"):GetChecked())
-    NoctisLootCouncilOptionsCouncillor:SetText("Odo Fenwick")
-    NoctisLootCouncilOptionsCouncillor:Run("OnEnterPressed")
-    assert(shows("Odo Fenwick's officer note is full"))
-    NoctisLootCouncilOptionsCouncillor:SetText("Wil Stranger")
-    NoctisLootCouncilOptionsCouncillor:Run("OnEnterPressed")
-    assert(shows("Wil Stranger isn't in the guild roster"))
-    local sent = #wow.notesSet
-    wow.notesBlocked = true
-    NoctisLootCouncilOptionsCouncillor:SetText("Seren Vale")
-    NoctisLootCouncilOptionsCouncillor:Run("OnEnterPressed")
-    eq(#wow.notesSet, sent + 1)
-    wow.wait(5)
-    assert(shows("Seren Vale's officer note didn't change"))
-    assert(printed():find("Seren Vale's officer note didn't change", 1, true), "said in chat too")
-    eq(ns.db.councils, nil, "the own list untouched")
-end)
-
-test("/nlc tag and /nlc untag do the same from chat", function()
-    local ns = start()
-    guild()
-    wow.type("/nlc tag Seren Vale")
-    assert(printed():find("Seren Vale is on the council", 1, true))
-    wow.wait(2)
-    eq(wow.roster[1].officerNote, "Main healer [LC]")
-    wow.type("/nlc untag Seren Vale")
-    eq(wow.roster[1].officerNote, "Main healer")
-    wow.player.editNotes = false
-    clearPrinted()
-    wow.type("/nlc tag Bran Holloway")
-    assert(printed():find("Your rank can't change officer notes", 1, true))
 end)
 
 test("the settings window carries the owl and who made it", function()
     open()
     eq(opts().logo.texture, "Interface\\AddOns\\NoctisLootCouncil\\media\\icon.tga")
-    assert(shows("made by Kadmai and Vespera for Noctis"))
+    assert(shows("made by Kadmai for Noctis"))
 end)
 
 test("council: a raid leader who can't read officer notes is told, and can keep their own list", function()

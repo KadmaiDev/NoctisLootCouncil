@@ -22,7 +22,7 @@ local LOGO = "Interface\\AddOns\\" .. ADDON .. "\\media\\icon.tga" -- the guild'
 
 -- Who made it, with the version: the settings window's foot and the Options page.
 local function Credit()
-    return L["Noctis Loot %s · made by Kadmai and Vespera for Noctis"]:format(ns.AddonVersion and ns.AddonVersion() or "?")
+    return L["Noctis Loot %s · made by Kadmai for Noctis"]:format(ns.AddonVersion and ns.AddonVersion() or "?")
 end
 
 local frame, tab, pages = nil, "council", {}
@@ -247,14 +247,6 @@ local function BuildCouncil()
     p.add = ns.Button(p, L["Add"], 70, function()
         local name = (p.input:GetText() or ""):match("^%s*(.-)%s*$")
         if name == "" then return end
-        local _, from = ns.Council()
-        if from ~= "set" and not ownList then -- the officer notes: put the tag in theirs
-            ns.TagCouncil(name, true)
-            p.input:SetText("")
-            p.input:ClearFocus()
-            Refresh()
-            return
-        end
         local list = CouncilList()
         for _, n in ipairs(list) do if ns.NameKey(n) == ns.NameKey(name) then name = nil break end end
         if name then
@@ -275,55 +267,13 @@ local function BuildCouncil()
         local council, from = ns.Council()
         local list = from == "set" or ownList
         lay.Setting(L["Who votes on council items"], L["The guild's way: [LC] in a council member's officer note, and everyone in the raid with it votes. Or keep your own list on this character."], p.source)
-        if not list and from ~= "unread" and ns.CanTagCouncil() then
-            -- Ticked = [LC] in their officer note; a click puts it in or takes it out.
-            local chips, seen, here = {}, {}, {}
-            local inGroup = {}
-            for _, n in ipairs(council or {}) do inGroup[ns.NameKey(n)] = true end
-            local function Tag(name)
-                return function(c)
-                    ns.TagCouncil(name, c:GetChecked() and true or false)
-                    Refresh()
-                end
-            end
-            local function Ticked(name, tagged)
-                local pending = ns.CouncilTagPending(name)
-                if pending ~= nil then return pending end
-                return tagged
-            end
-            for _, n in ipairs(ns.TaggedCouncil(true) or {}) do
-                seen[ns.NameKey(n)] = true
-                if inGroup[ns.NameKey(n)] then here[#here + 1] = n end
-                chips[#chips + 1] = p.pool:Get(n, Ticked(n, true), Tag(n))
-            end
-            for _, m in ipairs(ns.GroupMembers()) do
-                if not seen[m.key] and ns.InGuildRoster(m.name) then
-                    chips[#chips + 1] = p.pool:Get(m.name, Ticked(m.name, false), Tag(m.name))
-                end
-            end
-            lay.Note(p.note(1), #chips > 0
-                and L["Ticked: [LC] in their officer note. Click a name to put it in or take it out; your group is listed to pick from."]
-                or L["Nobody has [LC] in their officer note yet. Type a guild member's name below, or join your raid to pick from it."])
-            lay.Chips(chips)
-            if #here > 0 then
-                lay.Note(p.note(3), L["In your group, so they vote on the next council item: %s."]:format(concat(here, ", ")))
-            end
-            lay.Under(p.input, 26)
-            p.add:ClearAllPoints()
-            p.add:SetPoint("LEFT", p.input, "RIGHT", 8, 0)
-            p.add:Show()
-            p.reread:ClearAllPoints()
-            p.reread:SetPoint("LEFT", p.add, "RIGHT", 8, 0)
-            p.reread:Show()
-            local status = ns.CouncilTagStatus()
-            if status then lay.Note(p.note(4), status) end
-        elseif not list then
+        if not list then
             if from == "unread" then
                 lay.Note(p.note(1), L["Only officers can read officer notes. Without them, the loot master decides council items alone."])
             else
                 local all = ns.TaggedCouncil(true) or {}
                 if #all == 0 then
-                    lay.Note(p.note(1), L["Nobody has [LC] in their officer note yet. Put it in each council member's officer note: Guild & Communities, Roster, click their name."])
+                    lay.Note(p.note(1), L["Nobody has [LC] in their officer note yet. Put it in each council member's officer note: Guild & Communities, Roster, click their name. (The game doesn't let addons change notes.)"])
                 else
                     local chips, inGroup = {}, {}
                     for _, n in ipairs(council) do inGroup[ns.NameKey(n)] = true end
@@ -332,8 +282,8 @@ local function BuildCouncil()
                         and L["With [LC] in their officer note. Lit: in your group, so they vote on the next council item."]
                         or L["With [LC] in their officer note. Those in the raid vote."])
                     lay.Chips(chips)
+                    lay.Note(p.note(3), L["To add or remove someone: Guild & Communities, Roster, click their name, and change their officer note. The game doesn't let addons change notes."])
                 end
-                lay.Note(p.note(3), L["Your rank can't change officer notes, so they're changed in the guild roster."])
             end
             lay.Under(p.reread, 24)
             p.input:Hide()
@@ -722,10 +672,7 @@ local function CreateWindow()
     f.credit:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -PAD, 14)
     f.credit:SetJustifyH("RIGHT")
     f.credit:SetText(Credit())
-    f:HookScript("OnShow", function()
-        if ns.ClearCouncilTagStatus then ns.ClearCouncilTagStatus() end
-        Refresh()
-    end)
+    f:HookScript("OnShow", Refresh)
 end
 
 -- Opens the settings window, on a tab if given.

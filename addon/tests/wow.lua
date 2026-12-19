@@ -132,26 +132,8 @@ function M.load(files, addonName)
         if M.player.officer ~= nil then return M.player.officer end
         return M.player.rank == "Officer" or M.player.rank == "Guild Master"
     end
-    -- Changing a note: the rank's permission (M.player.editNotes; else an officer's), and the
-    -- server's answer a moment later as a roster update. M.notesBlocked: refused without a word,
-    -- as Forever does with restricted calls. M.notesSet lists what was asked.
-    M.notesSet, M.notesBlocked = {}, nil
-    local function SetNote(guid, note, public)
-        M.notesSet[#M.notesSet + 1] = { guid = guid, note = note, public = public }
-        if M.notesBlocked then return end
-        for i, m in ipairs(M.roster) do
-            if (m.guid or ("Player-4170-" .. i)) == guid then
-                if public then m.note = note else m.officerNote = note end
-            end
-        end
-        C_Timer.After(1, function() M.fire("GUILD_ROSTER_UPDATE", false) end)
-    end
     C_GuildInfo = { GuildRoster = function() M.rosterRequests = M.rosterRequests + 1 end,
-        IsGuildOfficer = Officer, CanViewOfficerNote = Officer, SetNote = SetNote,
-        CanEditOfficerNote = function()
-            if M.player.editNotes ~= nil then return M.player.guild ~= nil and M.player.editNotes end
-            return Officer()
-        end }
+        IsGuildOfficer = Officer, CanViewOfficerNote = Officer }
     M.leader = false
     -- Others lead or assist with leader = true or assist = true on their member table.
     UnitIsGroupLeader = function(unit)
