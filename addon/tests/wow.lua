@@ -84,6 +84,7 @@ function M.load(files, addonName)
     end
     date = os.date
     NoctisLootDecisions = nil
+    SimpleLootCouncil = nil -- another loot addon's global; 19_other_councils.lua sets it
     -- The 4th value is the guild's realm, nil when it's the player's own (as in retail).
     GetGuildInfo = function(unit)
         local u = Unit(unit)
