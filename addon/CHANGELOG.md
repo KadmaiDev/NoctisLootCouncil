@@ -1,6 +1,8 @@
 # Changelog
 
-## Noctis Loot Council 0.1.9
+## Noctis Loot Council 1.0.0
+
+The first full release (no longer a beta): rolls have been used on the guild's raid nights since December 2026.
 
 - **Who disenchants tonight?** Once a raid night, on entering the raid as loot master, you're asked, with last time's disenchanter already ticked: one click keeps them. Not during a fight, and not if you've set one already that night.
 - **A settings window.** `/nlc` opens it (`/nlc help` lists the commands now), as do the Settings button on the loot master's window and Options, AddOns, Noctis Loot. Every setting is there with a line on what it does: the council (officer notes or your own list, picked from your group), second main spec, trial ranks (ticked from the guild's ranks), the disenchanter, the pop-up, the loot master's window opening by itself, window size, what's noted and where, the combat log, and level milestones for officers. A guild member who isn't an officer and isn't running the loot sees only their own three: the pop-up, the window size and the combat log.

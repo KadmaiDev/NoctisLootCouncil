@@ -80,7 +80,7 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   me = "First Last",                  -- who last logged in with this file (for the companion app's uploads)
 --   decisionsAt = time()|nil,           -- the newest decisions from Discord applied (Sync.lua)
 --   scale = 0.5-3|nil,                  -- our windows' size (nil = EllesmereUI's Window Scale, else 1) (UI.lua)
---   council = { "First Last", ... }|nil, -- 0.1.9's /nlc councillors list, moved into councils at login
+--   council = { "First Last", ... }|nil, -- the account-wide /nlc councillors list of the 1.0 betas, moved into councils at login
 --   councils = { [character's name key] = { "First Last", ... } }|nil, -- /nlc councillors, each character's own
 --   secondMainOff = true|nil,           -- /nlc secondms off: a main-spec win tonight doesn't put later rolls second
 --   popupOff = true|nil,                -- no Main spec / Off spec / Pass pop-up (Popup.lua)

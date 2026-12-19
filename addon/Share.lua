@@ -10,8 +10,8 @@
 --   LU  guild, id, who, at: one taken back
 --   LH  guild, wants, has, "id:at,id:at...", version: hello: the decisions we've applied (empty if
 --       we've no use for any), the ones our companion app fetched, tonight's awards we know of,
---       and our version (0.1.9 on; guild is empty outside one)
---   LW  who is there? Everyone answers with a hello (0.1.9 on)
+--       and our version (1.0 on; guild is empty outside one)
+--   LW  who is there? Everyone answers with a hello (1.0 on)
 --   LD  guild, at, "18000cWarlock priority", "16866r", "17109n"...: decisions
 --
 -- A hello is said on entering a raid and after each loading screen. Whoever may run the loot sends

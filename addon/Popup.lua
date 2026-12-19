@@ -6,7 +6,7 @@
 --    the bid (with what you wear in that slot) to the loot master and the council only; Pass takes a bid back.
 -- It closes when you choose, when the loot master's addon moves on (bids closed, a roll-off, the
 -- end), or when time is up. /nlc popup off turns it off for this account.
--- A council bid the loot master's addon doesn't confirm within a few seconds (0.1.9 on) becomes a
+-- A council bid the loot master's addon doesn't confirm within a few seconds (1.0 on) becomes a
 -- roll while bids are still open, as if bidding without the addon.
 local ADDON, ns = ...
 if ns.disabled then return end
@@ -281,7 +281,7 @@ ns.OnMessage("S", function(m, sid, a, b, c, d, e, f, g)
     if not ns.MayRunLoot(m.unit) then return end
     if pending and tonumber(sid) ~= pending.sid then DropPending() end -- another item now
     if ns.db.popupOff then return end
-    -- A roll:    sid, link, "roll", seconds, "2" when the second main spec rule is on (0.1.9)
+    -- A roll:    sid, link, "roll", seconds, "2" when the second main spec rule is on (1.0)
     -- A council: sid, itemID, "council", seconds, loot master, council names, link (may be missing)
     -- A council's bids go to the loot master it names, so that must be who sent it.
     if b == "council" and ns.NameKey(d) ~= m.key then return end

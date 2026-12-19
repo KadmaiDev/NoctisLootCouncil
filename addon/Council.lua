@@ -59,7 +59,7 @@ for i, r in ipairs(ns.VOTE_REASONS) do REASON[r.key] = i end
 --   key] = true } (this player's ticks), phase = "bids"|"vote"|"rolloff"|"done", mine = true on
 --   the loot master's addon, ends = time() the phase ends, winner, pool = "ms"|"os" (whose bids
 --   are the candidates: main spec, or off spec when nobody bid main spec), drop (the drop it's
---   for), acks = true if the loot master's addon confirms (0.1.9 on), sent = the number of our
+--   for), acks = true if the loot master's addon confirms (1.0 on), sent = the number of our
 --   last vote message, confirmed = the number of the last one it confirmed, expires = when a
 --   council member's copy gives up waiting }
 -- bid = { name, key, unit, resp = "ms"|"os", tags, note, gear = { itemIDs }, roll }
@@ -236,7 +236,7 @@ ns.OnMessage("V", function(m, sid, cand, why, seq)
     local s = session
     if not s or tonumber(sid) ~= s.sid or s.phase ~= "vote" or not ns.CanVote(s, m.key) then return end
     -- Whispers may arrive out of order: one older than the newest taken from them is ignored
-    -- (addons before 0.1.9 number none).
+    -- (addons before 1.0 number none).
     seq = tonumber(seq)
     s.seqs = s.seqs or {}
     if seq and s.seqs[m.key] and seq <= s.seqs[m.key] then return end
@@ -296,7 +296,7 @@ local function SendVote(s, cand, why)
     return true
 end
 
--- Has the loot master's addon taken our last vote message? (Before 0.1.9 it never says.)
+-- Has the loot master's addon taken our last vote message? (Before 1.0 it never says.)
 function ns.VoteConfirmed(s)
     if not s.acks or s.mine or not s.sent then return true end
     return s.confirmed == s.sent
@@ -586,7 +586,7 @@ ns.On("GROUP_ROSTER_UPDATE", function()
     end
 end)
 
--- 0.1.9 kept one /nlc councillors list for the whole account: it becomes the list of the
+-- The 1.0 betas kept one /nlc councillors list for the whole account: it becomes the list of the
 -- character who logs in first.
 ns.On("PLAYER_LOGIN", function()
     local old, key = ns.db.council, Me()

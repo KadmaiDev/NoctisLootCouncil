@@ -31,7 +31,7 @@ PROJECT_ID = 1771629  # the Noctis Loot Council project on CurseForge
 API = "https://wow.curseforge.com/api"
 GAME_VERSIONS = [17053]  # WoW Forever 1.60.1; at launch, find the live one with --versions
 FOREVER_TYPE = 88568  # CurseForge's game version type for WoW Forever
-RELEASE_TYPE = "beta"  # "release", "beta" or "alpha": beta until it has run in a real raid
+RELEASE_TYPE = "release"  # "release", "beta" or "alpha": a release since 1.0.0
 CHANGELOG = os.path.join(package.ADDON, "CHANGELOG.md")
 TITLE = "Noctis Loot Council"
 
