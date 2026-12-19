@@ -225,7 +225,7 @@ test("no council set: the loot master decides alone, and is told so", function()
     wow.raid({ ILSA, VESPERA })
     wow.type("/nlc council " .. SASH)
     wow.type("/nlc start " .. SASH)
-    assert(printed():find("No council set", 1, true))
+    assert(printed():find("Nobody in the raid has [LC] in their officer note, so you decide alone.", 1, true))
     eq(ns.CouncilSession().council[1], "Kadmai Moonwhisper")
 end)
 
@@ -392,3 +392,71 @@ test("a vote never goes raid-wide: if the whisper fails, the council member is t
     end
     assert(printed():find("Couldn't send your vote privately to Seren Vale", 1, true), printed())
 end)
+
+-- The guild roster with officer notes: Seren and Ilsa are tagged ("[lc]" counts too), Doran
+-- has another note, Bran is tagged but not in the raid.
+local function tagged()
+    wow.roster = {
+        { name = "Seren Vale", level = 60, class = "PRIEST", rank = "Officer", officerNote = "Main [LC]" },
+        { name = "Doran Pike", level = 60, class = "WARRIOR", rank = "Officer", officerNote = "Tank" },
+        { name = "Ilsa Marrow-Forever", level = 60, class = "WARLOCK", rank = "Raider", officerNote = "[lc] rotating" },
+        { name = "Bran Holloway", level = 60, class = "MAGE", rank = "Social", officerNote = "[LC]" },
+        { name = "Vespera Ashward", level = 60, class = "WARLOCK", rank = "Raider" },
+    }
+end
+
+test("the council is everyone in the raid with [LC] in their officer note", function()
+    local ns = start()
+    tagged()
+    wow.raid({ SEREN, DORAN, ILSA, VESPERA })
+    wow.type("/nlc council " .. SASH)
+    clearPrinted()
+    wow.type("/nlc start " .. SASH)
+    eq(table.concat(ns.CouncilSession().council, ","), "Ilsa Marrow,Seren Vale")
+    eq(wow.messages("S")[1][7], "Ilsa Marrow,Seren Vale", "sent with the item")
+    assert(not printed():find("alone", 1, true), printed())
+    clearPrinted()
+    wow.type("/nlc councillors")
+    assert(printed():find("Council, from officer notes with [LC]: Ilsa Marrow, Seren Vale.", 1, true), printed())
+end)
+
+test("/nlc councillors stands in for the officer notes until none", function()
+    local ns = start()
+    tagged()
+    wow.raid({ SEREN, DORAN, ILSA, VESPERA })
+    wow.type("/nlc councillors Doran Pike, Kadmai Moonwhisper")
+    assert(printed():find("Council: Doran Pike, Kadmai Moonwhisper. (Set here; /nlc councillors none goes back to the officer notes.)", 1, true), printed())
+    wow.type("/nlc council " .. SASH)
+    wow.type("/nlc start " .. SASH)
+    eq(table.concat(ns.CouncilSession().council, ","), "Doran Pike,Kadmai Moonwhisper")
+    wow.type("/nlc cancel")
+    wow.type("/nlc councillors none")
+    eq(ns.db.council, nil)
+    eq(table.concat(ns.Council(), ","), "Ilsa Marrow,Seren Vale")
+end)
+
+test("a loot master who can't read officer notes decides alone, and is told why", function()
+    local ns = start()
+    tagged()
+    wow.player.officer = false
+    wow.raid({ SEREN, ILSA })
+    wow.type("/nlc council " .. SASH)
+    clearPrinted()
+    wow.type("/nlc start " .. SASH)
+    assert(printed():find("only officers can read the officer notes, so you decide alone", 1, true), printed())
+    eq(table.concat(ns.CouncilSession().council, ","), "Kadmai Moonwhisper")
+end)
+
+test("joining a raid as an officer asks for the roster; outside a group the notes' list is the whole guild's", function()
+    start()
+    tagged()
+    wow.type("/nlc councillors")
+    assert(printed():find("[LC] in officer notes: Bran Holloway, Ilsa Marrow, Seren Vale. Those in the raid are the council.", 1, true), printed())
+    local asked = wow.rosterRequests
+    wow.raid({ SEREN })
+    wow.fire("GROUP_ROSTER_UPDATE")
+    eq(wow.rosterRequests, asked + 1)
+    wow.fire("GROUP_ROSTER_UPDATE")
+    eq(wow.rosterRequests, asked + 1, "once, on joining")
+end)
+

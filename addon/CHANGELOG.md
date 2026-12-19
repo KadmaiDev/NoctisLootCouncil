@@ -1,5 +1,10 @@
 # Changelog
 
+## Noctis Loot Council 0.1.9
+
+- **The council comes from officer notes.** Put `[LC]` in the officer note of each council member; everyone in the raid with it votes on council items. Whoever runs the loot gets the same council on any character, with nothing to set up, and the rotating raider seat moves with the tag. `/nlc councillors` says who it is; `/nlc councillors First Last, ...` still names one for your character instead, until `/nlc councillors none`. Only officers can read officer notes, so an officer has to run the loot for the tags to count.
+- **See who has the addon.** `/nlc who` asks everyone's addon in your raid and lists them by version, with who wasn't heard from (no addon, or a version older than 0.1.8). The loot master's window shows the count in its header, "Addon: 14 of 20": those are the raiders who get the pop-up.
+
 ## Noctis Loot Council 0.1.8
 
 - **The loot log is shared in the raid.** Every award the loot master makes (how it was won, the council's votes and reasons, the winner's bid, what went to the disenchanter), and every one taken back with `/nlc undo`, now reaches everyone in the raid who has the addon and is in the same guild. So any officer's companion app can send the whole night to Discord; it doesn't have to be the loot master's. Whoever takes over as loot master also knows who has already won tonight. Someone who was disconnected catches up by themselves, and a loot master whose game crashed gets their awards back.

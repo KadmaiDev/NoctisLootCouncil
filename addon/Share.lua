@@ -8,8 +8,10 @@
 -- All of it is raid-wide (ns.SendLater, Comms.lua) and nothing that decides loot waits for it:
 --   LA  guild, id, link, who, class, at, how, roll, note, inst, boss, nms, nos, tags, by: an award
 --   LU  guild, id, who, at: one taken back
---   LH  guild, wants, has, "id:at,id:at...": hello: the decisions we've applied (empty if we've no
---       use for any), the ones our companion app fetched, and tonight's awards we know of
+--   LH  guild, wants, has, "id:at,id:at...", version: hello: the decisions we've applied (empty if
+--       we've no use for any), the ones our companion app fetched, tonight's awards we know of,
+--       and our version (0.1.9 on; guild is empty outside one)
+--   LW  who is there? Everyone answers with a hello (0.1.9 on)
 --   LD  guild, at, "18000cWarlock priority", "16866r", "17109n"...: decisions
 --
 -- A hello is said on entering a raid and after each loading screen. Whoever may run the loot sends
@@ -177,11 +179,66 @@ end)
 ---------------------------------------------------------------------------
 local helloAt, helloDue, saidWanting
 
+---------------------------------------------------------------------------
+-- Who has the addon (/nlc who, the loot master's window)
+---------------------------------------------------------------------------
+local present = {}   -- [name key] = version ("" from 0.1.8, which sends none), heard in this raid
+local askedAt, answeredAt
+local ASK_EVERY = 10 -- seconds between two of our questions
+local ANSWER_EVERY = 15
+
+-- Our version, from the .toc.
+function ns.AddonVersion()
+    local get = C_AddOns and C_AddOns.GetAddOnMetadata
+    if not get then return "?" end
+    local ok, v = pcall(get, ADDON, "Version")
+    return ok and ns.Typed(v, "string") or "?"
+end
+
+local function Heard(m, version)
+    if ns.previewing or not m.key then return end
+    version = Plain(version) and type(version) == "string" and version:sub(1, 20) or ""
+    if present[m.key] ~= version then
+        present[m.key] = version
+        Refresh()
+    end
+end
+
+-- Everyone in the group: { name, version } with version nil where no hello was heard
+-- (no addon, or one older than 0.1.8), "" from 0.1.8. Sorted by name; ourselves included.
+function ns.WhoHasIt()
+    local out, me = {}, ns.NameKey(ns.PlayerName())
+    for _, m in ipairs(ns.GroupMembers()) do
+        local v = present[m.key]
+        if m.key == me then v = ns.AddonVersion() end -- in a raid we're a raidN unit too
+        out[#out + 1] = { name = m.name, version = v }
+    end
+    return out
+end
+
+-- Asks everyone's addon to say hello. Returns false if it asked within the last few seconds, or
+-- there's nobody to ask.
+function ns.AskWho()
+    if ns.previewing or not (IsInRaid and IsInRaid()) then return false end
+    local now = time()
+    if askedAt and now - askedAt < ASK_EVERY then return false end
+    askedAt = now
+    ns.SendLater("LW", "LW")
+    return true
+end
+
+-- Asked once a raid by itself, when the loot master's window first shows the count.
+function ns.AskedWho() return askedAt ~= nil end
+
 local function Hello()
     helloDue = nil
     local guild = MyGuild()
-    if ns.previewing or not ns.db or not guild or not (IsInRaid and IsInRaid()) then return end
+    if ns.previewing or not ns.db or not (IsInRaid and IsInRaid()) then return end
     helloAt = time()
+    if not guild then -- nothing to share: only who we are
+        ns.SendLater("LH", "LH", "", "", "", "", ns.AddonVersion())
+        return
+    end
     saidWanting = WantsDecisions()
     local known, fetched = {}, Fetched()
     for i = #ns.db.log, 1, -1 do
@@ -189,7 +246,8 @@ local function Hello()
         if e.at < helloAt - TONIGHT then break end
         if e.id then known[#known + 1] = e.id .. ":" .. e.at end
     end
-    ns.SendLater("LH", "LH", guild, saidWanting and (ns.db.decisionsAt or 0) or "", fetched and fetched.at or "", concat(known, ","))
+    ns.SendLater("LH", "LH", guild, saidWanting and (ns.db.decisionsAt or 0) or "", fetched and fetched.at or "", concat(known, ","),
+        ns.AddonVersion())
 end
 
 -- Says hello in a few seconds (not everyone at once), and no sooner than HELLO_EVERY after the last.
@@ -210,7 +268,8 @@ local function Answer(what, send)
     end)
 end
 
-ns.OnMessage("LH", function(m, guild, wants, has, known)
+ns.OnMessage("LH", function(m, guild, wants, has, known, version)
+    Heard(m, version)
     if not Ours(guild) or m.unit == "player" or not (C_Timer and C_Timer.After) then return end
     local theirs = {} -- by item and time: names aren't sent
     for id, at in (known or ""):gmatch("(%d+):(%d+)") do theirs[id .. ":" .. at] = true end
@@ -245,10 +304,23 @@ ns.OnMessage("LH", function(m, guild, wants, has, known)
     if lacking then HelloSoon(6, 15) end
 end)
 
+-- Someone asks who is there: a hello in a moment, not everyone at once, and at most one an
+-- ANSWER_EVERY however often they ask.
+ns.OnMessage("LW", function(m)
+    if ns.previewing or m.unit == "player" or helloDue or not (C_Timer and C_Timer.After) then return end
+    if answeredAt and time() - answeredAt < ANSWER_EVERY then return end
+    answeredAt, helloDue = time(), true
+    C_Timer.After(1 + random() * 4, Hello)
+end)
+
 local inRaid
 local function RosterChanged()
     local now = IsInRaid and IsInRaid() and true or false
     if now and (not inRaid or not saidWanting and helloAt and WantsDecisions()) then HelloSoon(3, 8) end
+    if not now and inRaid then -- out of the raid: the next one starts afresh
+        present, askedAt = {}, nil
+        Refresh()
+    end
     inRaid = now
 end
 ns.On("GROUP_ROSTER_UPDATE", RosterChanged)
@@ -258,3 +330,57 @@ ns.On("PLAYER_ENTERING_WORLD", function()
     inRaid = IsInRaid and IsInRaid() and true or false
     if inRaid then HelloSoon(5, 12) end
 end)
+
+---------------------------------------------------------------------------
+-- /nlc who
+---------------------------------------------------------------------------
+-- "0.1.10" after "0.1.9": by each number in turn.
+local function Newer(a, b)
+    local x, y = {}, {}
+    for n in a:gmatch("%d+") do x[#x + 1] = tonumber(n) end
+    for n in b:gmatch("%d+") do y[#y + 1] = tonumber(n) end
+    for i = 1, math.max(#x, #y) do
+        if (x[i] or -1) ~= (y[i] or -1) then return (x[i] or -1) > (y[i] or -1) end
+    end
+    return a > b
+end
+
+-- How many in the group have the addon, of how many.
+function ns.AddonCount()
+    local have, all = 0, ns.WhoHasIt()
+    for _, w in ipairs(all) do if w.version then have = have + 1 end end
+    return have, #all
+end
+
+local function SayWho()
+    local all = ns.WhoHasIt()
+    local by, versions, missing = {}, {}, {}
+    for _, w in ipairs(all) do
+        if w.version == nil then
+            missing[#missing + 1] = w.name
+        else
+            local v = w.version ~= "" and w.version or "0.1.8"
+            if not by[v] then by[v], versions[#versions + 1] = {}, v end
+            by[v][#by[v] + 1] = w.name
+        end
+    end
+    table.sort(versions, Newer)
+    ns.Say(L["Noctis Loot Council in your raid: %d of %d."]:format(#all - #missing, #all))
+    for _, v in ipairs(versions) do ns.Say(("%s: %s"):format(v, concat(by[v], ", "))) end
+    if #missing > 0 then
+        ns.Say(L["Not heard from (no addon, or older than 0.1.8): %s"]:format(concat(missing, ", ")))
+    end
+end
+
+ns.Command("who", function()
+    if not (IsInRaid and IsInRaid()) then
+        ns.Say(L["/nlc who works in a raid."])
+        return
+    end
+    if ns.AskWho() and C_Timer and C_Timer.After then
+        ns.Say(L["Asking everyone's addon..."])
+        C_Timer.After(8, SayWho)
+    else
+        SayWho()
+    end
+end, L["who in your raid has the addon, and which version"])

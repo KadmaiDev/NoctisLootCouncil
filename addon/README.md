@@ -65,15 +65,19 @@ Council items go to the loot council instead of a roll.
 
 The council window shows each candidate's gear, earlier loot, tags, note and votes.
 
+**Who is on the council:** everyone in the raid with `[LC]` in their officer note (in any case, anywhere in the note: "Main: Kadmai [LC]" works). Officers set it once in the guild roster, and whoever runs the loot gets the same council, on any character, because the loot master's addon reads the notes when each council item starts. To rotate the raider seat, move the tag. Only officers can read officer notes, so this works when an officer runs the loot. `/nlc councillors First Last, ...` names a council for one character instead, until `/nlc councillors none`; with neither, the loot master decides alone.
+
 | Command | |
 |---|---|
-| `/nlc councillors First Last, First Last` | who votes (on the loot master's addon) |
+| `/nlc councillors` | who is on the council now, from the officer notes or as set |
+| `/nlc councillors First Last, First Last` | a council for this character instead of the officer notes (`none` goes back to them) |
+| `/nlc who` | who in your raid has the addon, and which version |
 | `/nlc award First Last, reason` | award the council item to a candidate |
 | `/nlc councilwindow` | open the council window again |
 
 ## Windows, export and Discord
 
-- **`/nlc show`** opens the loot master's window: tonight's drops with their decision, a button to start each and one to disenchant it, the running roll with everyone's standing, the item list and the loot log. It opens by itself when the loot master loots a boss (`/nlc autoopen off` stops that).
+- **`/nlc show`** opens the loot master's window (in a raid its header says how many have the addon, "Addon: 14 of 20": they're the ones who get the pop-up): tonight's drops with their decision, a button to start each and one to disenchant it, the running roll with everyone's standing, the item list and the loot log. It opens by itself when the loot master loots a boss (`/nlc autoopen off` stops that).
 - **`/nlc preview [raider|master|council|off]`** shows the windows on a sample raid, for when you want to see them without raiding: the raider's pop-up (a roll item, then a council item), the loot master's window with a night's drops and a roll running (every button works), or a council member's window while another loot master runs a council item. The sample raiders roll, bid and vote by themselves. Only on your own, outside a group: nothing is sent, raid chat lines are shown to you alone, and nothing is saved or uploaded. Closing its bar ends it.
 - **`/nlc logging [on|off|auto]`** keeps the game's combat log running in raids, with Advanced Combat Logging, for Warcraft Logs and the Noctis bot's raid check. `auto`, the default, does it for officers only; `/nlc logging` says how things are. The files are in the game's `Logs` folder and can be large.
 - **`/nlc export [all]`** puts tonight's awards (or all of them) in a box to copy, in RCLootCouncil's CSV format, for oxm.gg's RCLootCouncil import.

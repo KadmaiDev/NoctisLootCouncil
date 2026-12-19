@@ -16,9 +16,11 @@
 -- some off-spec ones roll off between those; no bids at all, and the loot master
 -- disenchants or banks it.
 --
--- The council is /nlc councillors (on the loot master's addon; it's sent with each item).
--- Each council member's addon keeps the same session from the messages, to show the window;
--- only the loot master's decides.
+-- The council: everyone in the raid with [LC] in their officer note (read by the loot master's
+-- addon, which only an officer's can), unless /nlc councillors names it for this character;
+-- nobody, and the loot master decides alone. It's sent with each item. Each council member's
+-- addon keeps the same session from the messages, to show the window; only the loot master's
+-- decides.
 local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
@@ -395,18 +397,72 @@ local function CloseBids()
     After(VOTE, function() Tally(true) end)
 end
 
+---------------------------------------------------------------------------
+-- Who is on the council
+---------------------------------------------------------------------------
+ns.COUNCIL_TAG = "[LC]"
+
+-- The guild roster, asked of the server (it answers with GUILD_ROSTER_UPDATE); the notes are read
+-- from what the client has.
+local function AskRoster()
+    if ns.previewing or not ns.IsGuildOfficer() then return end
+    if C_GuildInfo and C_GuildInfo.GuildRoster then pcall(C_GuildInfo.GuildRoster) end
+end
+
+-- Everyone whose officer note has the tag (in any case), by name, sorted: those in the group,
+-- or everyone in the guild with all = true. nil if this character can't read officer notes.
+function ns.TaggedCouncil(all)
+    if ns.previewing or not ns.IsGuildOfficer() or not GetNumGuildMembers or not GetGuildRosterInfo then return nil end
+    local out, tag = {}, ns.COUNCIL_TAG:upper()
+    for i = 1, ns.Typed(GetNumGuildMembers(), "number") or 0 do
+        local name, _, _, _, _, _, _, note = GetGuildRosterInfo(i)
+        name, note = ns.CleanName(name), ns.Typed(note, "string")
+        if name and note and note:upper():find(tag, 1, true) then
+            if all then
+                out[#out + 1] = name
+            else
+                local m = ns.GroupMember(name)
+                if m then out[#out + 1] = m.name end
+            end
+        end
+    end
+    sort(out)
+    return out
+end
+
+-- The council for the next item, and where it came from: "set" (/nlc councillors), "notes",
+-- "nobody" (no tag in the group) or "unread" (not an officer). Empty unless set or noted.
+function ns.Council()
+    local set = {}
+    for _, name in ipairs(ns.db.council or {}) do set[#set + 1] = name end
+    if #set > 0 then return set, "set" end
+    local tagged = ns.TaggedCouncil()
+    if tagged == nil then return {}, "unread" end
+    return tagged, #tagged > 0 and "notes" or "nobody"
+end
+
+-- Joining a raid as an officer: the roster is asked for, so the notes are there for the first item.
+local wasInRaid
+ns.On("GROUP_ROSTER_UPDATE", function()
+    local now = IsInRaid and IsInRaid() and true or false
+    if now and not wasInRaid then AskRoster() end
+    wasInRaid = now
+end)
+
 function ns.StartCouncil(id, link)
     if session and session.phase ~= "done" then
         ns.Say(L["The council is still on %s. /nlc stop moves it on, /nlc cancel calls it off."]:format(session.link))
         return false
     end
     local me = ns.PlayerName()
-    local council = {}
-    for _, name in ipairs(ns.db.council or {}) do council[#council + 1] = name end
-    if #council == 0 then
-        council[1] = me
-        ns.Say(L["No council set (/nlc councillors), so you decide alone."])
+    local council, from = ns.Council()
+    if from == "unread" then
+        ns.Say(L["No council set (/nlc councillors), and only officers can read the officer notes, so you decide alone."])
+    elseif from == "nobody" then
+        ns.Say(L["Nobody in the raid has %s in their officer note, so you decide alone."]:format(ns.COUNCIL_TAG))
     end
+    if #council == 0 then council[1] = me end
+    AskRoster() -- for the next item: notes changed since are read then
     local voters = {}
     for _, name in ipairs(council) do voters[ns.NameKey(name)] = true end
     session = { sid = ns.NewSession(), id = id, link = link, lm = me, council = council, voters = voters,
@@ -513,12 +569,22 @@ ns.Command("councillors", function(text)
         end
         ns.db.council = list
     end
-    if ns.db.council then
-        ns.Say(L["Council: %s."]:format(concat(ns.db.council, ", ")))
+    AskRoster()
+    local council, from = ns.Council()
+    local inGroup = IsInGroup and IsInGroup()
+    if from == "set" then
+        ns.Say(L["Council: %s. (Set here; /nlc councillors none goes back to the officer notes.)"]:format(concat(council, ", ")))
+    elseif from == "unread" then
+        ns.Say(L["Council: officers' notes with %s, which only officers can read. Without them, the loot master decides council items alone."]:format(ns.COUNCIL_TAG))
+    elseif inGroup then
+        ns.Say(from == "notes" and L["Council, from officer notes with %s: %s."]:format(ns.COUNCIL_TAG, concat(council, ", "))
+            or L["Nobody in your group has %s in their officer note: the loot master decides council items alone."]:format(ns.COUNCIL_TAG))
     else
-        ns.Say(L["No council set: the loot master decides council items alone."])
+        local all = ns.TaggedCouncil(true) or {}
+        ns.Say(#all > 0 and L["%s in officer notes: %s. Those in the raid are the council."]:format(ns.COUNCIL_TAG, concat(all, ", "))
+            or L["Nobody in the guild has %s in their officer note yet: put it in the note of each council member."]:format(ns.COUNCIL_TAG))
     end
-end, L["[First Last, First Last, ...|none]: who votes on council items"])
+end, L["[First Last, First Last, ...|none]: who votes on council items, instead of the officer notes' [LC]"])
 
 ns.Command("award", function(text)
     local s = session

@@ -87,11 +87,19 @@ function M.load(files, addonName)
     end
     M.realm = "Forever"
     GetRealmName = function() return M.realm end
+    -- The .toc's fields, as the game read them at start (M.version: another version for a test).
+    C_AddOns = { GetAddOnMetadata = function(name, field)
+        if field == "Version" and M.version then return M.version end
+        local toc = io.open(name .. ".toc") or io.open("NoctisLootCouncil.toc")
+        local text = toc and toc:read("*a") or ""
+        if toc then toc:close() end
+        return text:match("## " .. field .. ":%s*([^\r\n]+)")
+    end }
     IsInGuild = function() return M.player.guild ~= nil end
     -- The guild roster as the client last heard it from the server: { name = "First Last",
-    -- level, class = "DRUID", rank = "Raider", online = true|nil }. The addon asks for a fresh
-    -- one with C_GuildInfo.GuildRoster (counted in M.rosterRequests); M.rosterArrives() is the
-    -- server's answer.
+    -- level, class = "DRUID", rank = "Raider", online = true|nil, note, officerNote }. The addon
+    -- asks for a fresh one with C_GuildInfo.GuildRoster (counted in M.rosterRequests);
+    -- M.rosterArrives() is the server's answer.
     M.roster, M.rosterRequests = {}, 0
     GetNumGuildMembers = function()
         if not M.player.guild then return 0, 0 end
@@ -106,7 +114,7 @@ function M.load(files, addonName)
         local m = M.player.guild and M.roster[i]
         if not m then return nil end
         local class = m.class and (m.class:sub(1, 1) .. m.class:sub(2):lower())
-        return m.name, m.rank or "Member", m.rankIndex or 3, m.level, class, "Orgrimmar", "", "",
+        return m.name, m.rank or "Member", m.rankIndex or 3, m.level, class, "Orgrimmar", m.note or "", m.officerNote or "",
             m.online or false, 0, m.class, 0, 0, false, false, 4, m.guid or ("Player-4170-" .. i)
     end
     -- Officer: what the guild's rank permissions say (M.player.officer; else rank "Officer" or

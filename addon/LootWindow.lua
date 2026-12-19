@@ -240,6 +240,14 @@ local function RefreshRoll()
     frame.foot:SetShown(leader and true or false)
 end
 
+-- How many in the raid have the addon: who gets the pop-up on a council item.
+local function AddonsLine()
+    if not (IsInRaid and IsInRaid()) or not ns.AddonCount then return "" end
+    if not ns.AskedWho() then ns.AskWho() end -- once a raid: the answers refresh the window
+    local have, all = ns.AddonCount()
+    return L["Addon: %d of %d (/nlc who)"]:format(have, all)
+end
+
 local function LogText()
     local lines = {}
     for i = #ns.db.log, 1, -1 do
@@ -253,6 +261,7 @@ end
 Refresh = function()
     if not frame or not frame:IsShown() then return end
     frame.decisions:SetText(DecisionsLine())
+    frame.addons:SetText(AddonsLine())
     for name, b in pairs(frame.tabs) do
         b:SetEnabled(name ~= tab)
         b:Paint()
@@ -316,6 +325,8 @@ local function CreateWindow()
     end
     f.decisions = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
     f.decisions:SetPoint("RIGHT", f.CloseButton, "LEFT", -10, 0)
+    f.addons = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.addons:SetPoint("RIGHT", f.decisions, "LEFT", -16, 0)
 
     -- Text tabs.
     f.text = ns.CopyBox(f, "NoctisLootCouncilLootText", WIDTH - 56)

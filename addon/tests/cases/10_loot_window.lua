@@ -284,3 +284,17 @@ test("award times stay in order and unique, across items, seconds and /nlc undo"
     local u = ns.db.undone[1]
     assert(not seen[u.who .. "|" .. u.id .. "|" .. u.at], "the re-award reused the undone award's time")
 end)
+
+test("in a raid the window says how many have the addon, and asks them once", function()
+    local ns = start()
+    wow.raid({ { "Seren", "Vale", rank = "Officer", class = "PRIEST" }, { "Ilsa", "Marrow", rank = "Raider", class = "WARLOCK" } })
+    ns.ShowLootWindow("drops")
+    eq(_G.NoctisLootCouncilLoot.addons:GetText(), "Addon: 1 of 3 (/nlc who)")
+    wow.fire("CHAT_MSG_ADDON", "NoctisLS", "1:1:1:" .. ns.Encode("LH", "Noctis", "", "", "", "0.1.9"), "RAID", "Seren Vale", "", 0, 0, "", 0)
+    eq(_G.NoctisLootCouncilLoot.addons:GetText(), "Addon: 2 of 3 (/nlc who)")
+    wow.wait(1)
+    local asked = 0
+    for _, m in ipairs(wow.addon) do if m.prefix == "NoctisLS" and m.text:find("LW", 1, true) then asked = asked + 1 end end
+    eq(asked, 1)
+end)
+
