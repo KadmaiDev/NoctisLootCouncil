@@ -58,6 +58,9 @@ for _, step in ipairs(steps) do
             { name = "Kadmai Moonwhisper", officerNote = "[LC]" }, { name = "Aldric Stone", officerNote = "[LC]" } }
         wow.fire("GROUP_ROSTER_UPDATE")
         wow.fire("GUILD_ROSTER_UPDATE")
+    elseif step == "raider" then -- not an officer, not running the loot
+        wow.player.officer = false
+        wow.player.rank = "Raider"
     elseif step:match("^deprompt") then -- the loot master asked who disenchants, last time's set
         ns.db.disenchanter = step:match("^deprompt:(.+)$") or "Vespera Ashward"
         ns.AskDisenchanter()

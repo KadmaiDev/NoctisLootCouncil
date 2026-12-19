@@ -56,11 +56,13 @@ test("council: from the officer notes, listing who has [LC] and who's in the gro
     eq(printed(), "", "nothing said in chat")
 end)
 
-test("council: someone who can't read officer notes is told, and can keep their own list", function()
+test("council: a raid leader who can't read officer notes is told, and can keep their own list", function()
     local ns = open("council")
     wow.player.officer = false
     wow.player.rank = "Raider"
-    ns.OptionsChanged()
+    wow.leader = true
+    wow.raid({})
+    wow.fire("GROUP_ROSTER_UPDATE")
     assert(shows("Only officers can read officer notes"))
     button("My own list"):Click()
     assert(lit("My own list"))
@@ -123,6 +125,8 @@ end)
 test("rolls: without the guild's ranks, they're typed", function()
     local ns = start()
     wow.player.guild = nil
+    wow.leader = true
+    wow.raid({})
     wow.type("/nlc options rolls")
     assert(not chip("Trial"))
     NoctisLootCouncilOptionsTrials:SetText("Recruit, Trial")
@@ -173,9 +177,11 @@ test("milestones: officers only; tell, sound and levels once it's on", function(
     NoctisLootCouncilOptionsLevels:SetText("20, 40, 60")
     NoctisLootCouncilOptionsLevels:Run("OnEnterPressed")
     eq(table.concat(ns.Levels(), ","), "20,40,60")
-    -- Not an officer: nothing to set.
+    -- Not an officer, but leading a raid: the tab says it does nothing here.
     wow.player.officer = false
-    ns.OptionsChanged()
+    wow.leader = true
+    wow.raid({})
+    wow.fire("GROUP_ROSTER_UPDATE")
     assert(shows("For officers: this character isn't one"))
     assert(not NoctisLootCouncilOptionsLevels:IsVisible())
 end)
@@ -190,4 +196,43 @@ test("the loot master's window has a Settings button; each tab fits its settings
         assert(not opts().tabs[name]:IsEnabled(), name .. " is the open tab")
         assert(opts():GetHeight() >= 300)
     end
+end)
+
+test("a guild member who doesn't run the loot sees only their own settings: the pop-up, the size, the combat log", function()
+    local ns = start()
+    wow.player.officer = false
+    wow.player.rank = "Raider"
+    wow.type("/nlc")
+    assert(opts():IsShown())
+    for _, name in ipairs({ "council", "rolls", "windows", "recording", "milestones" }) do
+        eq(opts().tabs[name]:IsShown(), false, name .. " tab")
+    end
+    assert(shows("Loot pop-up") and shows("Window size") and shows("Combat log in raids"))
+    assert(not shows("Who votes on council items") and not shows("Second main spec") and not shows("Disenchanter")
+        and not shows("Drops noted from") and not shows("Guild level milestones"))
+    -- In a raid as a raider: the same. A tab named in the command doesn't change it.
+    wow.raid({ { "Seren", "Vale", class = "PRIEST", leader = true } })
+    wow.fire("GROUP_ROSTER_UPDATE")
+    wow.type("/nlc options council")
+    assert(not shows("Who votes on council items"))
+    -- Its settings work.
+    button("Off"):Click()
+    eq(ns.db.popupOff, true)
+    find("Button", "On in raids"):Click()
+    eq(ns.db.logging, true)
+    local offs = 0
+    for _, f in ipairs(wow.frames) do
+        if f.kind == "Button" and f:IsVisible() and inside(f) and f:GetText() == "Off" then offs = offs + 1; if offs == 2 then f:Click() end end
+    end
+    eq(ns.db.logging, nil, "Off is the default, off for raiders")
+    button("+"):Click()
+    eq(ns.db.scale, 1.1)
+    -- Made an assistant (or leader, or master looter): everything, as they may run the loot.
+    wow.player.assist = true
+    wow.fire("GROUP_ROSTER_UPDATE")
+    assert(opts().tabs.council:IsShown())
+    assert(shows("Who votes on council items"))
+    wow.player.assist = nil
+    wow.fire("GROUP_ROSTER_UPDATE")
+    assert(not opts().tabs.council:IsShown())
 end)

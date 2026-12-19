@@ -549,6 +549,61 @@ end
 ---------------------------------------------------------------------------
 -- The window
 ---------------------------------------------------------------------------
+---------------------------------------------------------------------------
+-- A raider's settings: all a guild member who doesn't run the loot has
+---------------------------------------------------------------------------
+local function BuildRaider()
+    local p = NewPage("raider")
+    p.popup = Choice(p, OnOff(), function() return ns.db.popupOff and "off" or "on" end,
+        function(v) ns.RunQuietly("popup", v) end)
+    p.size = CreateFrame("Frame", nil, p)
+    p.size:SetSize(CTRL_W, 24)
+    local function Step(by)
+        return function()
+            ns.RunQuietly("scale", tostring(floor(ns.WindowScale() * 100 + 0.5) + by))
+            Refresh()
+        end
+    end
+    local smaller = ns.Button(p.size, "-", 28, Step(-10))
+    smaller:SetPoint("LEFT", p.size, "LEFT", 0, 0)
+    local text = ns.Label(p.size, "GameFontHighlight")
+    text:SetWidth(56)
+    text:SetJustifyH("CENTER")
+    text:SetPoint("LEFT", smaller, "RIGHT", 4, 0)
+    local bigger = ns.Button(p.size, "+", 28, Step(10))
+    bigger:SetPoint("LEFT", text, "RIGHT", 4, 0)
+    local default = ns.Button(p.size, L["Default"], 70, function()
+        ns.RunQuietly("scale", "default")
+        Refresh()
+    end, "ghost")
+    default:SetPoint("LEFT", bigger, "RIGHT", 10, 0)
+    function p.size:Update()
+        text:SetText(("%d%%"):format(floor(ns.WindowScale() * 100 + 0.5)))
+        default:SetShown(ns.db.scale ~= nil)
+    end
+    -- Off is the default (auto), which is off for anyone who isn't an officer.
+    p.logging = Choice(p, { { "on", L["On in raids"] }, { "auto", L["Off"] } },
+        function() return ns.db.logging == true and "on" or "auto" end,
+        function(v) ns.RunQuietly("logging", v) end)
+    p.widgets = { p.popup, p.size, p.logging }
+    p.Fill = function(lay)
+        lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
+        lay.Next()
+        lay.Setting(L["Window size"], L["The size of this addon's windows. Default: EllesmereUI's window scale if you use it, else 100%."], p.size)
+        lay.Next()
+        lay.Setting(L["Combat log in raids"], L["Keeps the game's combat log running in raids, with advanced logging, for Warcraft Logs. Officers already do; turn it on if you upload logs yourself."], p.logging)
+    end
+end
+
+-- Whether this character sees every setting: an officer, or whoever can run the loot in their
+-- group right now (leader, assistant, master looter). Everyone else sees the raider's few.
+function ns.SeesAllSettings()
+    if ns.previewing or ns.IsGuildOfficer() then return true end
+    if not (IsInGroup and IsInGroup()) then return false end
+    return (UnitIsGroupLeader and UnitIsGroupLeader("player")) or (UnitIsGroupAssistant and UnitIsGroupAssistant("player"))
+        or ns.IsLootMaster() or false
+end
+
 local TABS = {
     { "council", L["Council"], BuildCouncil },
     { "rolls", L["Rolls"], BuildRolls },
@@ -559,15 +614,18 @@ local TABS = {
 
 Refresh = function()
     if not frame or not frame:IsShown() then return end
+    local all = ns.SeesAllSettings()
+    local open = all and tab or "raider"
     for name, b in pairs(frame.tabs) do
         if name == tab then b:Disable() else b:Enable() end
         b:Paint()
+        b:SetShown(all)
     end
-    local height = MIN_HEIGHT
+    local height = all and MIN_HEIGHT or 0
     for name, page in pairs(pages) do
         Clear(page)
-        page:SetShown(name == tab)
-        if name == tab then
+        page:SetShown(name == open)
+        if name == open then
             local lay = Layout(page)
             page.Fill(lay)
             height = max(height, lay.Height())
@@ -593,6 +651,7 @@ local function CreateWindow()
         after = b
     end
     for _, t in ipairs(TABS) do t[3]() end
+    BuildRaider()
     f.foot = ns.Label(f, "GameFontDisableSmall", ns.C.faint)
     f.foot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 14)
     f.foot:SetText(L["Everything here can be typed too: /nlc help lists the commands."])
@@ -602,7 +661,7 @@ end
 -- Opens the settings window, on a tab if given.
 function ns.ShowOptions(which)
     if not frame then CreateWindow() end
-    if which and pages[which] then tab = which end
+    if which and pages[which] and which ~= "raider" then tab = which end
     if frame:IsShown() then Refresh() else frame:Show() end
 end
 
@@ -612,6 +671,7 @@ function ns.OptionsFrame() return frame end
 -- typed in chat.
 local function Changed() Refresh() end
 ns.On("GROUP_ROSTER_UPDATE", Changed)
+ns.On("PARTY_LEADER_CHANGED", Changed)
 ns.On("GUILD_ROSTER_UPDATE", Changed)
 function ns.OptionsChanged() Refresh() end
 
