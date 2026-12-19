@@ -15,9 +15,12 @@ local function withItems()
     return ns
 end
 
-test("/nlc alone lists the commands", function()
-    start()
+test("/nlc alone opens the settings; /nlc help lists the commands", function()
+    local ns = start()
     wow.type("/nlc")
+    assert(ns.OptionsFrame():IsShown())
+    assert(printed():find("/nlc help lists the commands.", 1, true), printed())
+    wow.type("/nlc help")
     assert(printed():find("/nlc loot", 1, true), printed())
     assert(printed():find("/nlc council", 1, true))
 end)

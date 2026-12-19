@@ -1,0 +1,193 @@
+-- The settings window: every setting, set by clicking, the same as typing its command.
+
+local function opts() return NoctisLootCouncilOptions end
+
+-- Whether a frame is in this test's settings window (earlier tests' windows are still about).
+local function inside(f)
+    while f do
+        if f == opts() then return true end
+        f = f.parent
+    end
+    return false
+end
+
+-- A shown button, chip or line of text in the settings window, by its text.
+local function find(kind, text)
+    for _, f in ipairs(wow.frames) do
+        if f.kind == kind and f:IsVisible() and inside(f) then
+            local t = kind == "CheckButton" and f.label:GetText() or f:GetText()
+            if t == text then return f end
+        end
+    end
+end
+local function button(text) return find("Button", text) end
+local function chip(text) return find("CheckButton", text) end
+local function shows(text)
+    for _, f in ipairs(wow.frames) do
+        if f.kind == "FontString" and f:IsVisible() and inside(f) and tostring(f:GetText() or ""):find(text, 1, true) then return true end
+    end
+    return false
+end
+local function lit(text) return button(text) and not button(text):IsEnabled() end
+local function tab(name)
+    button(name):Click()
+end
+
+local function open(which)
+    local ns = start()
+    wow.type("/nlc options " .. (which or ""))
+    assert(opts():IsShown())
+    clearPrinted()
+    return ns
+end
+
+test("council: from the officer notes, listing who has [LC] and who's in the group", function()
+    local ns = open()
+    wow.roster = { { name = "Seren Vale", officerNote = "[LC] healer" }, { name = "Doran Pike", officerNote = "[lc]" },
+        { name = "Bran Holloway", officerNote = "" } }
+    wow.fire("GUILD_ROSTER_UPDATE")
+    assert(lit("Officer notes"))
+    assert(chip("Seren Vale") and chip("Doran Pike") and not chip("Bran Holloway"))
+    wow.raid({ { "Seren", "Vale", class = "PRIEST" } })
+    wow.fire("GROUP_ROSTER_UPDATE")
+    assert(chip("Seren Vale"):GetChecked(), "in the group: lit")
+    assert(not chip("Doran Pike"):GetChecked())
+    assert(button("Read the notes again"))
+    eq(printed(), "", "nothing said in chat")
+end)
+
+test("council: someone who can't read officer notes is told, and can keep their own list", function()
+    local ns = open("council")
+    wow.player.officer = false
+    wow.player.rank = "Raider"
+    ns.OptionsChanged()
+    assert(shows("Only officers can read officer notes"))
+    button("My own list"):Click()
+    assert(lit("My own list"))
+    assert(shows("Ticked people vote") and chip("Kadmai Moonwhisper"), "you, to pick from")
+    -- Typed, and picked from the group.
+    opts().tabs.council:Click()
+    NoctisLootCouncilOptionsCouncillor:SetText("Doran Pike")
+    NoctisLootCouncilOptionsCouncillor:Run("OnEnterPressed")
+    eq(table.concat(ns.db.councils["kadmai moonwhisper"], ","), "Doran Pike")
+    wow.raid({ { "Seren", "Vale", class = "PRIEST" }, { "Odo", "Fenwick", class = "ROGUE" } })
+    wow.fire("GROUP_ROSTER_UPDATE")
+    chip("Seren Vale"):Click()
+    eq(table.concat(ns.db.councils["kadmai moonwhisper"], ","), "Doran Pike,Seren Vale")
+    local council, from = ns.Council()
+    eq(from, "set")
+    assert(chip("Odo Fenwick") and not chip("Odo Fenwick"):GetChecked())
+    -- Unticked again; then back to the officer notes.
+    chip("Doran Pike"):Click()
+    eq(table.concat(ns.db.councils["kadmai moonwhisper"], ","), "Seren Vale")
+    button("Officer notes"):Click()
+    eq(ns.db.councils["kadmai moonwhisper"], nil)
+    assert(lit("Officer notes"))
+end)
+
+test("rolls: second main spec, trial ranks from the guild's, and the disenchanter", function()
+    local ns = open("rolls")
+    assert(lit("On (guild rule)"))
+    button("Off"):Click()
+    eq(ns.db.secondMainOff, true)
+    button("On (guild rule)"):Click()
+    eq(ns.db.secondMainOff, nil)
+    -- Trials: by default any rank with "trial" in it.
+    assert(chip("Trial"):GetChecked() and not chip("Raider"):GetChecked())
+    assert(not button("Back to the default"))
+    chip("Raider"):Click()
+    eq(table.concat(ns.db.trialRanks, ","), "Raider,Trial")
+    chip("Trial"):Click()
+    chip("Raider"):Click()
+    eq(#ns.db.trialRanks, 0, "none ticked: nobody is a trial")
+    button("Back to the default"):Click()
+    eq(ns.db.trialRanks, nil)
+    assert(chip("Trial"):GetChecked())
+    -- The disenchanter: picked from the group, or typed.
+    wow.raid({ { "Vespera", "Ashward", class = "MAGE" }, { "Bran", "Holloway", class = "WARLOCK" } })
+    wow.fire("GROUP_ROSTER_UPDATE")
+    chip("Vespera Ashward"):Click()
+    eq(ns.db.disenchanter, "Vespera Ashward")
+    assert(shows("Vespera Ashward gets items nobody wants"))
+    chip("Vespera Ashward"):Click()
+    eq(ns.db.disenchanter, nil)
+    NoctisLootCouncilOptionsDisenchanter:SetText("Odo Fenwick")
+    NoctisLootCouncilOptionsDisenchanter:Run("OnEnterPressed")
+    eq(ns.db.disenchanter, "Odo Fenwick")
+    assert(chip("Odo Fenwick"):GetChecked(), "not in the group, still listed")
+    button("Nobody"):Click()
+    eq(ns.db.disenchanter, nil)
+    eq(printed(), "")
+end)
+
+test("rolls: without the guild's ranks, they're typed", function()
+    local ns = start()
+    wow.player.guild = nil
+    wow.type("/nlc options rolls")
+    assert(not chip("Trial"))
+    NoctisLootCouncilOptionsTrials:SetText("Recruit, Trial")
+    NoctisLootCouncilOptionsTrials:Run("OnEnterPressed")
+    eq(table.concat(ns.db.trialRanks, ","), "Recruit,Trial")
+    assert(shows("Trial ranks: Recruit, Trial."))
+end)
+
+test("windows: the pop-up, the loot master's window opening by itself, and the size", function()
+    local ns = open("windows")
+    button("Off"):Click()
+    eq(ns.db.popupOff, true)
+    button("When I ask"):Click()
+    eq(ns.db.autoOpenOff, true)
+    button("By itself"):Click()
+    eq(ns.db.autoOpenOff, nil)
+    assert(shows("100%"))
+    button("+"):Click()
+    eq(ns.db.scale, 1.1)
+    eq(opts():GetScale(), 1.1)
+    button("Default"):Click()
+    eq(ns.db.scale, nil)
+end)
+
+test("recording: quality, dungeons and the combat log", function()
+    local ns = open("recording")
+    assert(lit("Rare"))
+    button("Epic"):Click()
+    eq(ns.db.minQuality, 4)
+    button("Raids and dungeons"):Click()
+    eq(ns.db.dungeons, true)
+    assert(lit("If officer"))
+    button("Off"):Click()
+    eq(ns.db.logging, false)
+    button("Always"):Click()
+    eq(ns.db.logging, true)
+    button("If officer"):Click()
+    eq(ns.db.logging, nil)
+end)
+
+test("milestones: officers only; tell, sound and levels once it's on", function()
+    local ns = open("milestones")
+    assert(not button("Tell me in chat"))
+    button("On"):Click()
+    eq(ns.db.milestones.on, true)
+    assert(shows("Tell me in chat") and shows("Sound"))
+    eq(NoctisLootCouncilOptionsLevels:GetText(), "10, 20, 30, 40, 50, 60")
+    NoctisLootCouncilOptionsLevels:SetText("20, 40, 60")
+    NoctisLootCouncilOptionsLevels:Run("OnEnterPressed")
+    eq(table.concat(ns.Levels(), ","), "20,40,60")
+    -- Not an officer: nothing to set.
+    wow.player.officer = false
+    ns.OptionsChanged()
+    assert(shows("For officers: this character isn't one"))
+    assert(not NoctisLootCouncilOptionsLevels:IsVisible())
+end)
+
+test("the loot master's window has a Settings button; each tab fits its settings", function()
+    local ns = start()
+    wow.type("/nlc show")
+    NoctisLootCouncilLoot.settings:Click()
+    assert(opts():IsShown())
+    for _, name in ipairs({ "council", "rolls", "windows", "recording", "milestones" }) do
+        opts().tabs[name]:Click()
+        assert(not opts().tabs[name]:IsEnabled(), name .. " is the open tab")
+        assert(opts():GetHeight() >= 300)
+    end
+end)

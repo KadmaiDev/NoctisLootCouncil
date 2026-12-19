@@ -2,6 +2,7 @@
 
 ## Noctis Loot Council 0.1.9
 
+- **A settings window.** `/nlc` opens it (`/nlc help` lists the commands now), as do the Settings button on the loot master's window and Options, AddOns, Noctis Loot. Every setting is there with a line on what it does: the council (officer notes or your own list, picked from your group), second main spec, trial ranks (ticked from the guild's ranks), the disenchanter, the pop-up, the loot master's window opening by itself, window size, what's noted and where, the combat log, and level milestones for officers.
 - **The council comes from officer notes.** Put `[LC]` in the officer note of each council member; everyone in the raid with it votes on council items. Whoever runs the loot gets the same council on any character, with nothing to set up, and the rotating raider seat moves with the tag. `/nlc councillors` says who it is; `/nlc councillors First Last, ...` still names one for your character instead, until `/nlc councillors none`. Only officers can read officer notes, so an officer has to run the loot for the tags to count.
 - **Second main spec can be turned off.** It's the guild's rule and stays on by default; `/nlc secondms off` on the loot master's addon makes every main-spec roll count the same, and `/nlc secondms on` puts it back.
 - **The roll pop-up tells you when you've already won.** A raider who has won a main-spec item tonight sees which one, and that they can still roll main spec: those who haven't won one yet come first. Only while the loot master has the rule on.

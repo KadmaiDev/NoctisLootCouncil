@@ -48,6 +48,22 @@ for _, step in ipairs(steps) do
         ns.db.log[#ns.db.log + 1] = { id = 279517, link = wow.link(279517, "Girdle of the Fallen Crusader", 4), who = me,
             how = "ms", at = time() - 600 }
         ns.Receive(ns.PreviewMember(ns.NameKey("Seren Vale")), "S", ns.NewSession(), wow.link(278555, "Hammer of the Vigil", 4), "roll", 30, "2")
+    elseif step == "endpreview" then
+        wow.type("/nlc preview off")
+    elseif step == "raid" then -- a real raid, and officer notes with [LC]
+        local people = { { "Seren", "Vale", class = "PRIEST" }, { "Doran", "Pike", class = "WARRIOR" },
+            { "Vespera", "Ashward", class = "MAGE" }, { "Bran", "Holloway", class = "WARLOCK" }, { "Ilsa", "Marrow", class = "DRUID" } }
+        wow.raid(people)
+        wow.roster = { { name = "Seren Vale", officerNote = "[LC]" }, { name = "Doran Pike", officerNote = "[LC] tank" },
+            { name = "Kadmai Moonwhisper", officerNote = "[LC]" }, { name = "Aldric Stone", officerNote = "[LC]" } }
+        wow.fire("GROUP_ROSTER_UPDATE")
+        wow.fire("GUILD_ROSTER_UPDATE")
+    elseif step:match("^options:") then
+        ns.ShowOptions(step:sub(9))
+    elseif step:match("^click:") then -- a shown button of the settings window, by its text
+        for _, f in ipairs(wow.frames) do
+            if f.kind == "Button" and f:IsVisible() and f:GetText() == step:sub(7) then f:Click() break end
+        end
     elseif step == "closepopup" then
         ns.PopupClose()
     elseif step:match("^hide:") then

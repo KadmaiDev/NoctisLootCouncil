@@ -1,0 +1,651 @@
+-- The settings window: every setting of the addon, with what it does, on five tabs. /nlc alone
+-- or /nlc options opens it, so does the Settings button on the loot master's window and the
+-- game's Options > AddOns > Noctis Loot. Each click runs the same command a player could type
+-- (ns.RunQuietly), so the two never disagree; the window shows the result instead of chat.
+local ADDON, ns = ...
+if ns.disabled then return end
+local L = ns.L
+
+local ipairs, pairs, type, tostring, tonumber, pcall = ipairs, pairs, type, tostring, tonumber, pcall
+local floor, max, ceil = math.floor, math.max, math.ceil
+local concat, sort = table.concat, table.sort
+
+local WIDTH, PAD = 620, 18
+local INNER = WIDTH - 2 * PAD
+local TEXT_W = 330 -- a setting's name and what it does
+local CTRL_X = PAD + TEXT_W + 24 -- its control, at the right
+local CTRL_W = WIDTH - PAD - CTRL_X
+local TOP = -ns.HEADER - 16
+local GAP = 16 -- between settings
+local MIN_HEIGHT = 300
+
+local frame, tab, pages = nil, "council", {}
+local ownList -- the council tab shows "My own list" though nobody is ticked yet
+
+local function Me() return ns.NameKey(ns.PlayerName()) end
+
+-- A button as wide as its text, plus room either side.
+local function FitWidth(b, text, room)
+    local w = b.fs:GetStringWidth()
+    if type(w) ~= "number" or w <= 0 then w = #text * 6 end
+    b:SetWidth(floor(w + room + 0.5))
+end
+
+-- How tall a wrapped line of text is (the client measures it; the tests' client can't).
+local function TextHeight(fs, width)
+    local h = fs.GetStringHeight and fs:GetStringHeight()
+    if type(h) == "number" and h > 0 then return h end
+    local w = fs:GetStringWidth() or 0
+    return max(1, ceil(w / width)) * 13
+end
+
+---------------------------------------------------------------------------
+-- Pieces
+---------------------------------------------------------------------------
+local Refresh
+
+-- A row of choices, one lit: { { value, label }, ... }; get() gives the value in force.
+local function Choice(parent, options, get, set)
+    local box = ns.Panel(parent, "plain")
+    box.buttons = {}
+    local x = 1
+    for i, o in ipairs(options) do
+        local b = ns.Button(box, o[2], 60, function()
+            set(o[1])
+            Refresh()
+        end, "tab")
+        FitWidth(b, o[2], 24)
+        b:SetHeight(22)
+        b:SetPoint("LEFT", box, "LEFT", x, 0)
+        x = x + b:GetWidth()
+        b.value = o[1]
+        box.buttons[i] = b
+    end
+    box:SetSize(x + 1, 24)
+    function box:Update()
+        local v = get()
+        for _, b in ipairs(self.buttons) do
+            if b.value == v then b:Disable() else b:Enable() end
+            b:Paint()
+        end
+    end
+    return box
+end
+
+-- Chips made as they're needed and used again: a tab's names change with the group.
+local function Pool(parent)
+    local pool = { used = 0 }
+    function pool:Get(text, checked, onClick)
+        self.used = self.used + 1
+        local c = self[self.used]
+        if not c then
+            c = ns.Chip(parent, text)
+            self[self.used] = c
+        end
+        c.label:SetText(text)
+        local w = c.label:GetStringWidth()
+        c:SetSize((type(w) == "number" and w > 0 and floor(w + 0.5) or 60) + 22, 24)
+        c:SetChecked(checked and true or false)
+        c:SetScript("OnClick", onClick)
+        c:EnableMouse(onClick ~= nil)
+        c:Show()
+        return c
+    end
+    function pool:Reset()
+        for i = 1, #self do self[i]:Hide() end
+        self.used = 0
+    end
+    return pool
+end
+
+-- Lays a tab out from the top: each setting is a name, what it does, its control at the right,
+-- and anything wider (names to tick, a box to type in) under it.
+local function Layout(page)
+    local y = TOP + 4
+    page.used = 0
+    local lay = {}
+    function lay.Setting(title, text, control)
+        page.used = page.used + 1
+        local r = page.rows[page.used]
+        if not r then
+            r = { title = ns.Label(page, "GameFontHighlight"), text = ns.Label(page, "GameFontHighlightSmall", ns.C.dim),
+                rule = ns.Rule(page, 0) }
+            r.title:SetWidth(TEXT_W)
+            r.title:SetWordWrap(false)
+            r.text:SetWidth(TEXT_W)
+            r.text:SetWordWrap(true)
+            page.rows[page.used] = r
+        end
+        r.title:SetText(title)
+        r.text:SetText(text or "")
+        r.title:ClearAllPoints()
+        r.title:SetPoint("TOPLEFT", page, "TOPLEFT", PAD, y)
+        r.text:ClearAllPoints()
+        r.text:SetPoint("TOPLEFT", r.title, "BOTTOMLEFT", 0, -4)
+        r.title:Show()
+        r.text:Show()
+        r.rule:Hide() -- placed by Next(), if another setting follows
+        r.rule:ClearAllPoints()
+        local h = 16 + 4 + (text and text ~= "" and TextHeight(r.text, TEXT_W) or 0)
+        if control then
+            control:ClearAllPoints()
+            control:SetPoint("TOPLEFT", page, "TOPLEFT", CTRL_X, y + 2)
+            control:Show()
+            if control.Update then control:Update() end
+            h = max(h, control:GetHeight())
+        end
+        y = y - h
+        return r
+    end
+    -- Something under the setting, across the window, `height` tall.
+    function lay.Under(widget, height, x)
+        y = y - 8
+        widget:ClearAllPoints()
+        widget:SetPoint("TOPLEFT", page, "TOPLEFT", PAD + (x or 0), y)
+        widget:Show()
+        y = y - (height or widget:GetHeight())
+    end
+    -- Chips under the setting, wrapping.
+    function lay.Chips(chips)
+        if #chips == 0 then return end
+        y = y - 8
+        local rows = ns.FlowChips(chips, page, PAD, y, INNER)
+        y = y - rows * 30 + 6
+    end
+    -- A line of small text under the setting.
+    function lay.Note(fs, text)
+        fs:SetText(text)
+        fs:SetWidth(INNER)
+        y = y - 12
+        fs:ClearAllPoints()
+        fs:SetPoint("TOPLEFT", page, "TOPLEFT", PAD, y)
+        fs:Show()
+        y = y - TextHeight(fs, INNER)
+    end
+    -- The end of a setting: a thin line, then the next.
+    function lay.Next()
+        local r = page.rows[page.used]
+        y = y - GAP
+        r.rule:SetPoint("TOPLEFT", page, "TOPLEFT", PAD, y)
+        r.rule:SetPoint("TOPRIGHT", page, "TOPRIGHT", -PAD, y)
+        r.rule:Show()
+        y = y - GAP
+    end
+    function lay.Height() return -y + 56 end
+    return lay
+end
+
+local function NewPage(name)
+    local page = CreateFrame("Frame", nil, frame)
+    page:SetAllPoints(frame)
+    page.rows, page.pool = {}, Pool(page)
+    page.notes = {}
+    page.note = function(i)
+        if not page.notes[i] then
+            page.notes[i] = ns.Label(page, "GameFontHighlightSmall", ns.C.dim)
+            page.notes[i]:SetWordWrap(true)
+        end
+        return page.notes[i]
+    end
+    pages[name] = page
+    return page
+end
+
+-- Hides a page's rows, chips and notes before it's laid out again.
+local function Clear(page)
+    for _, r in ipairs(page.rows) do
+        r.title:Hide()
+        r.text:Hide()
+        r.rule:Hide()
+    end
+    for _, n in pairs(page.notes) do n:Hide() end
+    page.pool:Reset()
+    for _, w in ipairs(page.widgets or {}) do w:Hide() end
+end
+
+local function OnOff()
+    return { { "on", L["On"] }, { "off", L["Off"] } }
+end
+
+---------------------------------------------------------------------------
+-- Council
+---------------------------------------------------------------------------
+local function CouncilList()
+    local key = Me()
+    local list = key and ns.db.councils and ns.db.councils[key]
+    local out = {}
+    for _, n in ipairs(type(list) == "table" and list or {}) do out[#out + 1] = n end
+    return out
+end
+
+local function SaveCouncil(list)
+    ns.RunQuietly("councillors", #list > 0 and concat(list, ", ") or "none")
+end
+
+local function BuildCouncil()
+    local p = NewPage("council")
+    p.source = Choice(p, { { "notes", L["Officer notes"] }, { "list", L["My own list"] } },
+        function()
+            local _, from = ns.Council()
+            return (from == "set" or ownList) and "list" or "notes"
+        end,
+        function(v)
+            if v == "notes" then
+                ownList = nil
+                SaveCouncil({})
+            else
+                ownList = true
+            end
+        end)
+    p.input = ns.Input(p, "NoctisLootCouncilOptionsCouncillor", 260, L["Someone not in your group: First Last"])
+    p.add = ns.Button(p, L["Add"], 70, function()
+        local name = (p.input:GetText() or ""):match("^%s*(.-)%s*$")
+        if name == "" then return end
+        local list = CouncilList()
+        for _, n in ipairs(list) do if ns.NameKey(n) == ns.NameKey(name) then name = nil break end end
+        if name then
+            list[#list + 1] = name
+            SaveCouncil(list)
+        end
+        p.input:SetText("")
+        p.input:ClearFocus()
+        Refresh()
+    end)
+    p.input:SetScript("OnEnterPressed", function() p.add:Click() end)
+    p.reread = ns.Button(p, L["Read the notes again"], 150, function()
+        ns.RunQuietly("councillors", "")
+        Refresh()
+    end, "ghost")
+    p.widgets = { p.source, p.input, p.add, p.reread }
+    p.Fill = function(lay)
+        local council, from = ns.Council()
+        local list = from == "set" or ownList
+        lay.Setting(L["Who votes on council items"], L["The guild's way: [LC] in a council member's officer note, and everyone in the raid with it votes. Or keep your own list on this character."], p.source)
+        if not list then
+            if from == "unread" then
+                lay.Note(p.note(1), L["Only officers can read officer notes. Without them, the loot master decides council items alone."])
+            else
+                local all = ns.TaggedCouncil(true) or {}
+                if #all == 0 then
+                    lay.Note(p.note(1), L["Nobody has [LC] in their officer note yet. Put it in each council member's officer note: Guild & Communities, Roster, click their name."])
+                else
+                    local chips, inGroup = {}, {}
+                    for _, n in ipairs(council) do inGroup[ns.NameKey(n)] = true end
+                    for _, n in ipairs(all) do chips[#chips + 1] = p.pool:Get(n, inGroup[ns.NameKey(n)]) end
+                    lay.Note(p.note(1), IsInGroup and IsInGroup()
+                        and L["With [LC] in their officer note. Lit: in your group, so they vote on the next council item."]
+                        or L["With [LC] in their officer note. Those in the raid vote."])
+                    lay.Chips(chips)
+                end
+            end
+            lay.Under(p.reread, 24)
+            p.input:Hide()
+            p.add:Hide()
+        else
+            local saved, chips, seen = CouncilList(), {}, {}
+            local function Toggle(name)
+                return function(c)
+                    local out, key = {}, ns.NameKey(name)
+                    for _, n in ipairs(CouncilList()) do if ns.NameKey(n) ~= key then out[#out + 1] = n end end
+                    if c:GetChecked() then out[#out + 1] = name end
+                    SaveCouncil(out)
+                    Refresh()
+                end
+            end
+            for _, n in ipairs(saved) do
+                seen[ns.NameKey(n)] = true
+                chips[#chips + 1] = p.pool:Get(n, true, Toggle(n))
+            end
+            for _, m in ipairs(ns.GroupMembers()) do
+                if not seen[m.key] then chips[#chips + 1] = p.pool:Get(m.name, false, Toggle(m.name)) end
+            end
+            lay.Note(p.note(1), #chips > 0 and L["Ticked people vote; only those in the raid at the time count. Your group is listed to pick from."]
+                or L["Join your raid to pick from it, or type names below. Nobody ticked: the officer notes are used."])
+            lay.Chips(chips)
+            lay.Under(p.input, 26)
+            p.add:ClearAllPoints()
+            p.add:SetPoint("LEFT", p.input, "RIGHT", 8, 0)
+            p.add:Show()
+            p.reread:Hide()
+        end
+        lay.Next()
+        lay.Note(p.note(2), L["A council member who bids main spec on an item doesn't vote on it. Votes need a reason, from the guild's rules."])
+    end
+end
+
+---------------------------------------------------------------------------
+-- Rolls
+---------------------------------------------------------------------------
+local function GuildRanks()
+    local out = {}
+    if not (GuildControlGetNumRanks and GuildControlGetRankName) then return out end
+    local ok, n = pcall(GuildControlGetNumRanks)
+    for i = 1, ok and ns.Typed(n, "number") or 0 do
+        local okName, name = pcall(GuildControlGetRankName, i)
+        name = okName and ns.Typed(name, "string")
+        if name and name ~= "" then out[#out + 1] = name end
+    end
+    return out
+end
+
+local function BuildRolls()
+    local p = NewPage("rolls")
+    p.second = Choice(p, { { "on", L["On (guild rule)"] }, { "off", L["Off"] } },
+        function() return ns.SecondMainRule() and "on" or "off" end,
+        function(v) ns.RunQuietly("secondms", v) end)
+    p.trialDefault = ns.Button(p, L["Back to the default"], 140, function()
+        ns.RunQuietly("trials", "default")
+        Refresh()
+    end, "ghost")
+    p.trialInput = ns.Input(p, "NoctisLootCouncilOptionsTrials", 260, L["Rank names, with commas"])
+    p.trialInput:SetScript("OnEnterPressed", function(self)
+        local text = (self:GetText() or ""):match("^%s*(.-)%s*$")
+        if text ~= "" then ns.RunQuietly("trials", text) end
+        self:SetText("")
+        self:ClearFocus()
+        Refresh()
+    end)
+    p.deInput = ns.Input(p, "NoctisLootCouncilOptionsDisenchanter", 260, L["Someone not in your group: First Last"])
+    p.deSet = ns.Button(p, L["Set"], 70, function()
+        local name = (p.deInput:GetText() or ""):match("^%s*(.-)%s*$")
+        if name ~= "" then ns.RunQuietly("disenchanter", name) end
+        p.deInput:SetText("")
+        p.deInput:ClearFocus()
+        Refresh()
+    end)
+    p.deInput:SetScript("OnEnterPressed", function() p.deSet:Click() end)
+    p.deNone = ns.Button(p, L["Nobody"], 80, function()
+        ns.RunQuietly("disenchanter", "none")
+        Refresh()
+    end, "ghost")
+    p.widgets = { p.second, p.trialDefault, p.trialInput, p.deInput, p.deSet, p.deNone }
+    p.Fill = function(lay)
+        lay.Setting(L["Second main spec"], L["Someone who has won a main-spec item tonight rolls main spec after those who haven't. They're told on the roll pop-up. Only the loot master's setting counts."], p.second)
+        lay.Next()
+        -- Trials
+        lay.Setting(L["Trial ranks"], ns.db.trialRanks and L["Trials roll after members. Ticked ranks are trials."]
+            or L["Trials roll after members. Now: any rank with \"trial\" in its name. Tick ranks to choose them yourself."])
+        local ranks = GuildRanks()
+        if #ranks > 0 then
+            local chips = {}
+            for _, rank in ipairs(ranks) do
+                chips[#chips + 1] = p.pool:Get(rank, ns.IsTrialRank(rank), function()
+                    local out = {}
+                    for _, c in ipairs(chips) do
+                        if c:GetChecked() then out[#out + 1] = c.label:GetText() end
+                    end
+                    ns.db.trialRanks = out -- none ticked: nobody is a trial
+                    Refresh()
+                end)
+            end
+            lay.Chips(chips)
+            p.trialInput:Hide()
+        else
+            lay.Note(p.note(1), ns.db.trialRanks and L["Trial ranks: %s. Your guild's ranks show here once it has loaded."]:format(#ns.db.trialRanks > 0 and concat(ns.db.trialRanks, ", ") or L["none"])
+                or L["Your guild's ranks show here once it has loaded; or type them."])
+            lay.Under(p.trialInput, 26)
+        end
+        if ns.db.trialRanks then lay.Under(p.trialDefault, 24) else p.trialDefault:Hide() end
+        lay.Next()
+        -- Disenchanter
+        local de = ns.db.disenchanter
+        lay.Setting(L["Disenchanter"], de and L["%s gets items nobody wants, to disenchant: the Disenchant button on each drop. Logged, never a win."]:format(de)
+            or L["Who gets items nobody wants, to disenchant. Logged, never a win. Pick someone from your group."])
+        local chips, deKey = {}, de and ns.NameKey(de)
+        local inGroup = false
+        for _, m in ipairs(ns.GroupMembers()) do
+            if m.key == deKey then inGroup = true end
+            chips[#chips + 1] = p.pool:Get(m.name, m.key == deKey, function(c)
+                ns.RunQuietly("disenchanter", c:GetChecked() and m.name or "none")
+                Refresh()
+            end)
+        end
+        if de and not inGroup then
+            table.insert(chips, 1, p.pool:Get(de, true, function()
+                ns.RunQuietly("disenchanter", "none")
+                Refresh()
+            end))
+        end
+        lay.Chips(chips)
+        lay.Under(p.deInput, 26)
+        p.deSet:ClearAllPoints()
+        p.deSet:SetPoint("LEFT", p.deInput, "RIGHT", 8, 0)
+        p.deSet:Show()
+        if de then
+            p.deNone:ClearAllPoints()
+            p.deNone:SetPoint("LEFT", p.deSet, "RIGHT", 8, 0)
+            p.deNone:Show()
+        else
+            p.deNone:Hide()
+        end
+    end
+end
+
+---------------------------------------------------------------------------
+-- Windows
+---------------------------------------------------------------------------
+local function BuildWindows()
+    local p = NewPage("windows")
+    p.popup = Choice(p, OnOff(), function() return ns.db.popupOff and "off" or "on" end,
+        function(v) ns.RunQuietly("popup", v) end)
+    p.auto = Choice(p, { { "on", L["By itself"] }, { "off", L["When I ask"] } },
+        function() return ns.db.autoOpenOff and "off" or "on" end,
+        function(v) ns.RunQuietly("autoopen", v) end)
+    -- Size: smaller, the size, bigger, default.
+    p.size = CreateFrame("Frame", nil, p)
+    p.size:SetSize(CTRL_W, 24)
+    local function Step(by)
+        return function()
+            local pct = floor(ns.WindowScale() * 100 + 0.5) + by
+            ns.RunQuietly("scale", tostring(pct))
+            Refresh()
+        end
+    end
+    p.smaller = ns.Button(p.size, "-", 28, Step(-10))
+    p.smaller:SetPoint("LEFT", p.size, "LEFT", 0, 0)
+    p.sizeText = ns.Label(p.size, "GameFontHighlight")
+    p.sizeText:SetWidth(56)
+    p.sizeText:SetJustifyH("CENTER")
+    p.sizeText:SetPoint("LEFT", p.smaller, "RIGHT", 4, 0)
+    p.bigger = ns.Button(p.size, "+", 28, Step(10))
+    p.bigger:SetPoint("LEFT", p.sizeText, "RIGHT", 4, 0)
+    p.sizeDefault = ns.Button(p.size, L["Default"], 70, function()
+        ns.RunQuietly("scale", "default")
+        Refresh()
+    end, "ghost")
+    p.sizeDefault:SetPoint("LEFT", p.bigger, "RIGHT", 10, 0)
+    function p.size:Update()
+        p.sizeText:SetText(("%d%%"):format(floor(ns.WindowScale() * 100 + 0.5)))
+        p.sizeDefault:SetShown(ns.db.scale ~= nil)
+    end
+    p.widgets = { p.popup, p.auto, p.size }
+    p.Fill = function(lay)
+        lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
+        lay.Next()
+        lay.Setting(L["Loot master's window"], L["Opens when you loot a boss as loot master. /nlc show opens it any time."], p.auto)
+        lay.Next()
+        lay.Setting(L["Window size"], L["The size of this addon's windows. Default: EllesmereUI's window scale if you use it, else 100%."], p.size)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Recording
+---------------------------------------------------------------------------
+local function BuildRecording()
+    local p = NewPage("recording")
+    p.quality = Choice(p, { { 2, L["Uncommon"] }, { 3, L["Rare"] }, { 4, L["Epic"] } },
+        function() return ns.MinQuality() end,
+        function(v) ns.RunQuietly("quality", tostring(v)) end)
+    p.where = Choice(p, { { "raids", L["Raids"] }, { "both", L["Raids and dungeons"] } },
+        function() return ns.db.dungeons and "both" or "raids" end,
+        function(v) ns.RunQuietly("dungeons", v == "both" and "on" or "off") end)
+    p.logging = Choice(p, { { "auto", L["If officer"] }, { "on", L["Always"] }, { "off", L["Off"] } },
+        function() return ns.db.logging == true and "on" or ns.db.logging == false and "off" or "auto" end,
+        function(v) ns.RunQuietly("logging", v) end)
+    p.widgets = { p.quality, p.where, p.logging }
+    p.Fill = function(lay)
+        lay.Setting(L["Drops noted from"], L["The lowest quality noted when it drops. The guild's loot list on Discord takes epics only."], p.quality)
+        lay.Next()
+        lay.Setting(L["Where"], L["Dungeons only for trying it out: their drops would go to Discord too."], p.where)
+        lay.Next()
+        lay.Setting(L["Combat log in raids"], ns.IsGuildOfficer() and L["Keeps the game's combat log running in raids, with advanced logging, for Warcraft Logs and the raid check. You're an officer, so If officer means on. Off: left to you."]
+            or L["Keeps the game's combat log running in raids, with advanced logging, for Warcraft Logs and the raid check. If officer: only on officers' characters. Off: left to you."], p.logging)
+    end
+end
+
+---------------------------------------------------------------------------
+-- Milestones (officers)
+---------------------------------------------------------------------------
+local function BuildMilestones()
+    local p = NewPage("milestones")
+    local function Sub(word)
+        return function(v)
+            ns.RunQuietly("milestones", word .. " " .. v)
+        end
+    end
+    p.on = Choice(p, OnOff(), function() local ms = ns.MS() return ms and ms.on and "on" or "off" end,
+        function(v) ns.RunQuietly("milestones", v) end)
+    p.tell = Choice(p, OnOff(), function() local ms = ns.MS() return ms and ms.tell and "on" or "off" end, Sub("tell"))
+    p.sound = Choice(p, OnOff(), function() local ms = ns.MS() return ms and ms.sound and "on" or "off" end, Sub("sound"))
+    p.levels = ns.Input(p, "NoctisLootCouncilOptionsLevels", CTRL_W, L["10, 20, 30, 40, 50, 60"])
+    p.levels:SetHeight(24)
+    p.levels:SetScript("OnEnterPressed", function(self)
+        local text = (self:GetText() or ""):match("^%s*(.-)%s*$")
+        ns.RunQuietly("milestones", "levels " .. (text ~= "" and text or "default"))
+        self:ClearFocus()
+        Refresh()
+    end)
+    p.levels:HookScript("OnEditFocusGained", function(self) self.typing = true end)
+    p.levels:HookScript("OnEditFocusLost", function(self)
+        self.typing = nil
+        self:SetText(concat(ns.Levels(), ", "))
+    end)
+    function p.levels:Update()
+        if not self.typing then self:SetText(concat(ns.Levels(), ", ")) end
+    end
+    p.widgets = { p.on, p.tell, p.sound, p.levels }
+    p.Fill = function(lay)
+        if not ns.IsGuildOfficer() then
+            lay.Setting(L["Guild level milestones"], L["For officers: this character isn't one, so they do nothing here."])
+            return
+        end
+        lay.Setting(L["Guild level milestones"], L["Reads the guild roster every minute and notes level-ups, for the companion app to post in Discord. Every character on this account."], p.on)
+        local ms = ns.MS()
+        if not (ms and ms.on) then
+            p.tell:Hide()
+            p.sound:Hide()
+            p.levels:Hide()
+            return
+        end
+        lay.Next()
+        lay.Setting(L["Tell me in chat"], L["A line in your own chat window when someone reaches a milestone. Only you see it."], p.tell)
+        lay.Next()
+        lay.Setting(L["Sound"], L["A sound when someone reaches one: your cue to /reload, so it reaches Discord."], p.sound)
+        lay.Next()
+        lay.Setting(L["Levels"], L["The levels posted about. Press Enter to save; empty goes back to the default."], p.levels)
+    end
+end
+
+---------------------------------------------------------------------------
+-- The window
+---------------------------------------------------------------------------
+local TABS = {
+    { "council", L["Council"], BuildCouncil },
+    { "rolls", L["Rolls"], BuildRolls },
+    { "windows", L["Windows"], BuildWindows },
+    { "recording", L["Recording"], BuildRecording },
+    { "milestones", L["Milestones"], BuildMilestones },
+}
+
+Refresh = function()
+    if not frame or not frame:IsShown() then return end
+    for name, b in pairs(frame.tabs) do
+        if name == tab then b:Disable() else b:Enable() end
+        b:Paint()
+    end
+    local height = MIN_HEIGHT
+    for name, page in pairs(pages) do
+        Clear(page)
+        page:SetShown(name == tab)
+        if name == tab then
+            local lay = Layout(page)
+            page.Fill(lay)
+            height = max(height, lay.Height())
+        end
+    end
+    frame:SetHeight(height)
+end
+
+local function CreateWindow()
+    local f = ns.Window("NoctisLootCouncilOptions", L["Noctis Loot settings"], WIDTH, MIN_HEIGHT)
+    frame = f
+    f.tabs = {}
+    local after = f.title
+    for i, t in ipairs(TABS) do
+        local b = ns.Button(f, t[2], 60, function()
+            tab = t[1]
+            Refresh()
+        end, "tab")
+        FitWidth(b, t[2], 22)
+        b:SetHeight(22)
+        b:SetPoint("LEFT", after, "RIGHT", i == 1 and 18 or 4, 0)
+        f.tabs[t[1]] = b
+        after = b
+    end
+    for _, t in ipairs(TABS) do t[3]() end
+    f.foot = ns.Label(f, "GameFontDisableSmall", ns.C.faint)
+    f.foot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 14)
+    f.foot:SetText(L["Everything here can be typed too: /nlc help lists the commands."])
+    f:HookScript("OnShow", Refresh)
+end
+
+-- Opens the settings window, on a tab if given.
+function ns.ShowOptions(which)
+    if not frame then CreateWindow() end
+    if which and pages[which] then tab = which end
+    if frame:IsShown() then Refresh() else frame:Show() end
+end
+
+function ns.OptionsFrame() return frame end
+
+-- What's shown can change underneath: the group, the guild roster's officer notes, a setting
+-- typed in chat.
+local function Changed() Refresh() end
+ns.On("GROUP_ROSTER_UPDATE", Changed)
+ns.On("GUILD_ROSTER_UPDATE", Changed)
+function ns.OptionsChanged() Refresh() end
+
+ns.Command("options", function(text)
+    text = (text or ""):lower()
+    ns.ShowOptions(text ~= "" and text or nil) -- a tab it doesn't know opens the one last open
+end, L["[council|rolls|windows|recording|milestones]: the settings window (/nlc alone opens it too)"])
+ns.Command("settings", function(text) ns.ShowOptions(text ~= "" and text:lower() or nil) end)
+
+---------------------------------------------------------------------------
+-- Options > AddOns > Noctis Loot: a page that opens this window
+---------------------------------------------------------------------------
+local function Register()
+    if not (Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory) then return end
+    local f = CreateFrame("Frame", "NoctisLootCouncilSettingsPanel")
+    f:Hide()
+    local title = ns.Label(f, "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", f, "TOPLEFT", 16, -16)
+    title:SetText(L["Noctis Loot"])
+    local text = ns.Label(f, "GameFontHighlight", ns.C.dim)
+    text:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -10)
+    text:SetWidth(520)
+    text:SetText(L["The council, rolls, windows and what's noted are set in the addon's own window."])
+    local open = ns.Button(f, L["Open the settings"], 160, function()
+        if SettingsPanel and HideUIPanel then pcall(HideUIPanel, SettingsPanel) end
+        ns.ShowOptions()
+    end, "primary")
+    open:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -14)
+    local cat = Settings.RegisterCanvasLayoutCategory(f, L["Noctis Loot"])
+    Settings.RegisterAddOnCategory(cat)
+end
+
+ns.On("PLAYER_LOGIN", function()
+    -- The settings API isn't in Forever's documentation: a failure is reported, the rest goes on.
+    local ok, err = pcall(Register)
+    if not ok and geterrorhandler then geterrorhandler()(err) end
+end)

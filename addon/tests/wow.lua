@@ -99,6 +99,10 @@ function M.load(files, addonName)
         return text:match("## " .. field .. ":%s*([^\r\n]+)")
     end }
     IsInGuild = function() return M.player.guild ~= nil end
+    -- The guild's ranks, highest first (M.ranks).
+    M.ranks = { "Guild Master", "Officer", "Officer Alt", "Raider", "Member", "Alt", "Trial" }
+    GuildControlGetNumRanks = function() return M.player.guild and #M.ranks or 0 end
+    GuildControlGetRankName = function(i) return M.player.guild and M.ranks[i] or "" end
     -- The guild roster as the client last heard it from the server: { name = "First Last",
     -- level, class = "DRUID", rank = "Raider", online = true|nil, note, officerNote }. The addon
     -- asks for a fresh one with C_GuildInfo.GuildRoster (counted in M.rosterRequests);
@@ -308,7 +312,11 @@ function M.load(files, addonName)
     function frameMethods:GetCenter() end
     function frameMethods:GetPoint() end
     function frameMethods:GetFont() end
-    function frameMethods:Click(...) if not self.disabled then self:Run("OnClick", ...) end end
+    function frameMethods:Click(...)
+        if self.disabled then return end
+        if self.kind == "CheckButton" then self.checked = not self.checked end -- as the game does, before OnClick
+        self:Run("OnClick", ...)
+    end
     function frameMethods:CreateFontString(_, layer, template)
         local o = newObject("FontString")
         o.parent, o.layer, o.template = self, layer, template

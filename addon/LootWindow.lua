@@ -359,8 +359,11 @@ local function CreateWindow()
         f.tabs[t[1]] = b
         after = b
     end
+    f.settings = ns.Button(f, L["Settings"], 64, function() ns.ShowOptions() end, "bare")
+    f.settings:SetHeight(22)
+    f.settings:SetPoint("RIGHT", f.CloseButton, "LEFT", -4, 0)
     f.decisions = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
-    f.decisions:SetPoint("RIGHT", f.CloseButton, "LEFT", -10, 0)
+    f.decisions:SetPoint("RIGHT", f.settings, "LEFT", -10, 0)
     f.addons = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
     f.addons:SetPoint("RIGHT", f.decisions, "LEFT", -16, 0)
 

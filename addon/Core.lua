@@ -361,11 +361,30 @@ local function Help()
     end
 end
 
+-- Runs a command as the settings window's clicks do: what it would say in chat isn't said
+-- (the window shows it).
+function ns.RunQuietly(name, rest)
+    local c = commands[name]
+    if not c then return end
+    local say = ns.Say
+    ns.Say = function() end
+    local ok, err = pcall(c.fn, rest or "")
+    ns.Say = say
+    if not ok and geterrorhandler then geterrorhandler()(err) end
+end
+
 SLASH_NOCTISLOOTCOUNCIL1 = "/nlc"
 SLASH_NOCTISLOOTCOUNCIL2 = "/noctisloot"
 SlashCmdList.NOCTISLOOTCOUNCIL = function(msg)
     if not ns.db then return end
     local word, rest = (msg or ""):match("^%s*(%S*)%s*(.-)%s*$")
-    local c = commands[word:lower()]
+    word = word:lower()
+    -- /nlc alone opens the settings window; /nlc help lists the commands.
+    if word == "" and ns.ShowOptions then
+        ns.ShowOptions()
+        ns.Say(L["/nlc help lists the commands."])
+        return
+    end
+    local c = commands[word]
     if c then c.fn(rest) else Help() end
 end

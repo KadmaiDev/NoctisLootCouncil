@@ -97,6 +97,12 @@ function ns.TrialState(unit)
     if guild == nil then return nil end -- no guild, or not loaded yet: can't tell which
     if guild ~= mine then return false end
     if type(rank) ~= "string" then return nil end
+    return ns.IsTrialRank(rank)
+end
+
+-- Whether a guild rank's name is one of the trial ranks (/nlc trials, or by default any with
+-- "trial" in its name).
+function ns.IsTrialRank(rank)
     rank = rank:lower()
     if not ns.db.trialRanks then return rank:find("trial", 1, true) ~= nil end
     for _, r in ipairs(ns.db.trialRanks) do
