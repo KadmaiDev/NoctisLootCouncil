@@ -249,7 +249,7 @@ test("preview: ending it puts your own data back, and a setting changed meanwhil
     assert(bar():IsShown())
     eq(ns.PreviewView(), "")
     assert(ns.db ~= db and ns.db.items[18000] == nil and ns.db.items[MACE] ~= nil)
-    eq(#ns.db.council, 3)
+    eq(#ns.db.councils["kadmai moonwhisper"], 3)
     assert(ns.GroupMember("Seren Vale") and ns.GroupMember("seren vale").class == "PRIEST")
     wow.type("/nlc scale 120")
     wow.type("/nlc preview master")
@@ -265,7 +265,7 @@ test("preview: ending it puts your own data back, and a setting changed meanwhil
     eq(#db.log, 1)
     eq(db.items[18000].handling, "council")
     eq(db.items[MACE], nil)
-    eq(#db.council, 1)
+    eq(#db.councils["kadmai moonwhisper"], 1) -- 0.1.9's list, now this character's
     -- Timers the preview left behind do nothing.
     clearPrinted()
     wow.wait(60)

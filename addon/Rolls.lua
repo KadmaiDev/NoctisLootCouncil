@@ -12,6 +12,11 @@
 -- Within a tier a member beats a trial (trials win only if no member rolled in that tier),
 -- then the highest roll wins. A tie for first is re-rolled by those tied, in their tier.
 -- Each player's first roll counts. Rolls outside a round, or of other ranges, don't.
+-- The second tier is the guild's rule and on by default; /nlc secondms off puts everyone's main
+-- spec in one tier (the loot master's choice, for this account).
+-- Tiers, trial ranks and who is still in the group are worked out again whenever the standings
+-- are, so an award or undo that arrives during the round (Share.lua), a rank the game reads late
+-- or a raider leaving counts at the end.
 local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
@@ -35,6 +40,7 @@ local CHAT_MAX = 255     -- the longest line raid chat takes
 -- The roll running now: { link, id, sid, round, tied = { [key] = true }|nil, rolls = { [key] = entry },
 -- only = { [key] = true }|nil (a roll-off: only these count, all as equals), onAward = fn|nil }
 local current
+local others     -- another loot master's item (below)
 local token = 0  -- each round's timer checks it's still the round it was started for
 local sessions = 0
 
@@ -61,6 +67,9 @@ function ns.CountsAsWin(e)
     return e.how ~= "os" and e.how ~= "de"
 end
 
+-- The guild's rule: a main-spec win tonight puts later main-spec rolls in the second tier.
+function ns.SecondMainRule() return not ns.db.secondMainOff end
+
 -- True if this player (a NameKey) won a main-spec item tonight.
 function ns.WonTonight(key)
     local since, log = Tonight(), ns.db.log
@@ -72,15 +81,22 @@ function ns.WonTonight(key)
     return false
 end
 
--- True if this unit has one of the guild's trial ranks (by default, any rank with "trial" in
--- its name). Only our own guild's ranks count.
-function ns.IsTrial(unit)
+-- Whether this unit has one of the guild's trial ranks (by default, any rank with "trial" in
+-- its name): true, false, or nil when the game can't say yet (a guild or rank not loaded, or
+-- secret). Only our own guild's ranks count; someone in no guild, or another, isn't a trial.
+function ns.TrialState(unit)
     if not unit or not GetGuildInfo then return false end
-    local guild, rank = GetGuildInfo(unit)
     local mine = GetGuildInfo("player")
-    if not Plain(guild) or not Plain(rank) or not Plain(mine) or type(rank) ~= "string" or guild ~= mine then
+    if issecretvalue(mine) then return nil end
+    if mine == nil then
+        if IsInGuild and IsInGuild() then return nil end -- ours isn't loaded yet
         return false
     end
+    local guild, rank = GetGuildInfo(unit)
+    if issecretvalue(guild) or issecretvalue(rank) then return nil end
+    if guild == nil then return nil end -- no guild, or not loaded yet: can't tell which
+    if guild ~= mine then return false end
+    if type(rank) ~= "string" then return nil end
     rank = rank:lower()
     if not ns.db.trialRanks then return rank:find("trial", 1, true) ~= nil end
     for _, r in ipairs(ns.db.trialRanks) do
@@ -89,11 +105,16 @@ function ns.IsTrial(unit)
     return false
 end
 
+-- True if this unit is known to have a trial rank.
+function ns.IsTrial(unit) return ns.TrialState(unit) == true end
+
 ---------------------------------------------------------------------------
 -- A roll
 ---------------------------------------------------------------------------
--- Ranks two rolls: tier, then member before trial, then each round's roll (none = -1).
+-- Ranks two rolls: still in the group, tier, then member before trial, then each round's roll
+-- (none = -1).
 local function Before(a, b, rounds)
+    if (a.gone or false) ~= (b.gone or false) then return not a.gone end
     if a.tier ~= b.tier then return a.tier < b.tier end
     if a.trial ~= b.trial then return not a.trial end
     for i = 1, rounds do
@@ -103,9 +124,29 @@ local function Before(a, b, rounds)
     return false
 end
 
+-- Brings a roll up to date: the raider's unit now (raid slots move), whether they're still in
+-- the group, their trial rank if it wasn't known, and the tier from the loot log as it is now.
+local function Update(r, e)
+    local m = ns.GroupMember(e.name)
+    e.gone = not m or nil
+    if m then
+        e.unit = m.unit or e.unit
+        if e.trialUnknown then
+            local t = m.trial or ns.TrialState(m.unit)
+            if t ~= nil then e.trial, e.trialUnknown = t, nil end
+        end
+    end
+    if not r.only then
+        e.tier = e.os and 3 or ((ns.SecondMainRule() and ns.WonTonight(e.key)) and 2 or 1)
+    end
+end
+
 local function Standings(r)
     local list = {}
-    for _, e in pairs(r.rolls) do list[#list + 1] = e end
+    for _, e in pairs(r.rolls) do
+        Update(r, e)
+        list[#list + 1] = e
+    end
     sort(list, function(a, b)
         if Before(a, b, r.round) then return true end
         if Before(b, a, r.round) then return false end
@@ -114,8 +155,8 @@ local function Standings(r)
     return list
 end
 
-local function Describe(e)
-    local parts = { TierName(e.tier) }
+local function Describe(e, r)
+    local parts = { r and r.only and L["roll-off"] or TierName(e.tier) }
     if e.trial then parts[#parts + 1] = L["trial"] end
     return concat(parts, ", ")
 end
@@ -148,6 +189,7 @@ end
 
 local function Done(r)
     if current == r then current = nil end
+    -- Told to the group: pop-ups close, and other loot masters' addons may start the next item.
     if r.sid then ns.Broadcast("E", r.sid) end
     Changed()
 end
@@ -171,15 +213,21 @@ local function AnnounceNames(full, head, names)
 end
 
 -- Adds an award to the loot log, with what the export and the bot want to know: the
--- winner's class, the raid and the boss.
-function ns.LogAward(award, unit)
+-- winner's class, the raid and the boss. drop is the drop it was for (the loot master's window,
+-- or the oldest of tonight's with a copy left): its boss, else the boss killed last.
+function ns.LogAward(award, unit, drop)
+    drop = drop or (ns.OpenDrop and ns.OpenDrop(award.id))
     if unit and UnitClass then
         local _, class = UnitClass(unit)
         if Plain(class) and type(class) == "string" then award.class = class end
     end
     local name, instanceType = GetInstanceInfo()
     if Plain(name) and Plain(instanceType) and instanceType ~= "none" and type(name) == "string" then award.inst = name end
-    award.boss = ns.RecentBoss()
+    if drop then
+        award.boss, award.drop = drop.boss, drop.at
+    else
+        award.boss = ns.RecentBoss()
+    end
     -- The bot tells awards apart by who, item and time, so no two share a second (two copies
     -- disenchanted at once), and none reuses an award's taken back with /nlc undo (the bot
     -- would skip it as undone). Each comes after the last, which keeps the log in time order.
@@ -207,8 +255,24 @@ end
 local function Award(r, e)
     if r.onAward then return r.onAward(e, e.r[#e.r]) end
     local ms, os = Wanted(r)
-    ns.LogAward({ id = r.id, link = r.link, who = e.name, how = HOW[e.tier], roll = e.r[#e.r], nms = ms, nos = os }, e.unit)
+    ns.LogAward({ id = r.id, link = r.link, who = e.name, how = HOW[e.tier], roll = e.r[#e.r], nms = ms, nos = os }, e.unit, r.drop)
     ns.Announce(L["%s wins %s (%s, %d)."]:format(e.name, r.link, Describe(e), e.r[#e.r]))
+end
+
+-- Those level with the leader after the first round (fresh standings, those in the group).
+local function Leaders(list)
+    local out = {}
+    for _, e in ipairs(list) do
+        if e.gone or Before(list[1], e, 1) then break end
+        out[e.key] = true
+    end
+    return out
+end
+
+local function SameSet(a, b)
+    for k in pairs(a) do if not b[k] then return false end end
+    for k in pairs(b) do if not a[k] then return false end end
+    return true
 end
 
 -- Ends the round: a winner, a tie to re-roll, or nobody.
@@ -216,11 +280,27 @@ Finish = function()
     local r = current
     if not r then return end
     local list = Standings(r)
+    -- A tie being re-rolled whose players aren't level any more (an award or undo arrived, or
+    -- one of them left): it starts again from everyone's first roll.
+    if r.tied and not SameSet(Leaders(list), r.tied) then
+        for _, e in pairs(r.rolls) do e.r = { e.r[1] } end
+        r.round, r.tied = 1, nil
+        ns.Announce(L["The standings for %s changed during the re-roll, so the first rolls decide again."]:format(r.link))
+        return Finish()
+    end
     for i, e in ipairs(list) do
         local rolls = {}
         for n, v in ipairs(e.r) do rolls[n] = tostring(v) end
         if #rolls == 0 then rolls[1] = "-" end
-        print(("  %d. %s %s · %s"):format(i, e.name, concat(rolls, " / "), Describe(e)))
+        print(("  %d. %s %s · %s%s"):format(i, e.name, concat(rolls, " / "), Describe(e, r), e.gone and " · " .. L["left the group"] or ""))
+    end
+    -- Someone who left the group can't be handed it: their roll no longer counts.
+    local gone = {}
+    while #list > 0 and list[#list].gone do
+        gone[#gone + 1] = table.remove(list).name
+    end
+    if #gone > 0 then
+        ns.Say(L["Not counted, no longer in the group: %s."]:format(concat(gone, ", ")))
     end
     if #list == 0 then
         Done(r)
@@ -234,6 +314,16 @@ Finish = function()
         tied[#tied + 1] = list[i]
     end
     if #tied == 1 then
+        -- A rank the game never gave: counted as a member, which the loot master should know
+        -- when a member rolled in the same tier.
+        if top.trialUnknown and not r.only then
+            for _, e in ipairs(list) do
+                if e ~= top and e.tier == top.tier and not e.trial and not e.trialUnknown then
+                    ns.Say(L["Couldn't read %s's guild rank, so they rolled as a member; if they're a trial, %s would win instead."]:format(top.name, e.name))
+                    break
+                end
+            end
+        end
         Done(r)
         Award(r, top)
         return
@@ -252,6 +342,7 @@ Finish = function()
     end
     AnnounceNames(L["Tie for %s: %s. Roll again, %d seconds."]:format(r.link, concat(names, ", "), DURATION),
         L["Tie for %s. Roll again if you're named below, %d seconds:"]:format(r.link, DURATION), names)
+    if r.sid then ns.Broadcast("P", r.sid, "tie", DURATION) end -- still going, for other loot masters' addons
     Schedule(r)
 end
 
@@ -267,7 +358,7 @@ local function OnRoll(m, roll, low, high)
     end
     local e = r.rolls[m.key]
     if r.tied then
-        if not r.tied[m.key] or e.r[r.round] then return end
+        if not r.tied[m.key] or not e or e.r[r.round] then return end
         e.r[r.round] = roll
         for key in pairs(r.tied) do
             if not r.rolls[key].r[r.round] then return end
@@ -280,8 +371,12 @@ local function OnRoll(m, roll, low, high)
         r.rolls[m.key] = { name = m.name, key = m.key, unit = m.unit, class = m.class, tier = 1, trial = false, r = { roll } }
         return
     end
-    local tier = high == OS and 3 or (ns.WonTonight(m.key) and 2 or 1)
-    r.rolls[m.key] = { name = m.name, key = m.key, unit = m.unit, class = m.class, tier = tier, trial = m.trial or ns.IsTrial(m.unit), r = { roll } }
+    local trial = m.trial
+    if trial == nil then trial = ns.TrialState(m.unit) end
+    e = { name = m.name, key = m.key, unit = m.unit, class = m.class, os = high == OS, trial = trial or false,
+        trialUnknown = trial == nil or nil, r = { roll } }
+    r.rolls[m.key] = e
+    Update(r, e)
 end
 
 -- A roll line from chat, "%s rolls %d (%d-%d)" in the client's own words, as the group
@@ -310,7 +405,7 @@ function ns.CurrentRoll() return current end
 
 -- Forgets the running roll without a word (the preview ending).
 function ns.DropRoll()
-    current, token = nil, token + 1
+    current, token, others = nil, token + 1, nil
     Changed()
 end
 
@@ -322,7 +417,8 @@ function ns.RollStandings()
     local out = {}
     for i, e in ipairs(Standings(r)) do
         local why
-        if i == 1 then why = L["leading"]
+        if e.gone then why = L["left the group"]
+        elseif i == 1 then why = L["leading"]
         elseif e.trial then why = L["trial: after members"]
         elseif e.tier == 2 then why = L["won a main-spec item tonight"]
         elseif e.tier == 3 then why = L["/roll 99"] end
@@ -334,12 +430,12 @@ end
 
 -- Starts a roll. opts: only = { key = true }, names = { names } and onAward = fn(entry, roll)
 -- for a council roll-off; onNobody = fn; onCancel = fn, if it's called off or a tie is never
--- re-rolled. Returns false if a roll is already running.
+-- re-rolled; drop = the drop it's for. Returns false if a roll is already running.
 function ns.StartRoll(id, link, opts)
     if current then return false end
     opts = opts or {}
     current = { id = id, link = link, round = 1, rolls = {}, sid = ns.NewSession(), only = opts.only,
-        onAward = opts.onAward, onNobody = opts.onNobody, onCancel = opts.onCancel }
+        onAward = opts.onAward, onNobody = opts.onNobody, onCancel = opts.onCancel, drop = opts.drop }
     if opts.only then
         AnnounceNames(L["Roll-off for %s between %s: /roll. %d seconds."]:format(link, concat(opts.names, ", "), DURATION),
             L["Roll-off for %s: /roll if you're named below, %d seconds:"]:format(link, DURATION), opts.names)
@@ -362,24 +458,79 @@ local function ItemFrom(text)
     if item then return id, item.link end
 end
 
+---------------------------------------------------------------------------
+-- Another loot master's item
+---------------------------------------------------------------------------
+-- What another leader or assistant has running, from their messages, so two never take the same
+-- rolls for different items: { sid, key, name, link, untilAt }. Ends with their E, by a time
+-- limit (a lost E), or with them leaving the group.
+local HOLD_ROLL = 180          -- a roll with a tie or two
+local HOLD_BIDS = 60           -- after a council's bids should have closed
+local HOLD_VOTE = 60           -- after a vote should have ended
+local HOLD_ROLLOFF = 180
+
+local function Hold(m, sid, seconds, link)
+    if ns.previewing or m.unit == "player" or m.key == ns.NameKey(ns.PlayerName()) or not ns.MayRunLoot(m.unit) then return end
+    sid = tonumber(sid)
+    if not sid then return end
+    if others and others.key == m.key and others.sid == sid then
+        others.untilAt = time() + seconds
+    elseif link then
+        others = { sid = sid, key = m.key, name = m.name, link = link, untilAt = time() + seconds }
+    end
+end
+
+ns.OnMessage("S", function(m, sid, a, kind, seconds, _, _, link)
+    seconds = tonumber(seconds) or 30
+    if kind == "roll" then
+        Hold(m, sid, seconds + HOLD_ROLL, a)
+    elseif kind == "council" then
+        local item = tonumber(a) and ns.db.items[tonumber(a)]
+        Hold(m, sid, seconds + HOLD_BIDS, (link and link ~= "" and link) or (item and item.link) or ("item:" .. tostring(a)))
+    end
+end)
+
+ns.OnMessage("P", function(m, sid, phase, seconds)
+    seconds = tonumber(seconds)
+    if phase == "vote" then Hold(m, sid, (seconds or 300) + HOLD_VOTE)
+    elseif phase == "rolloff" or phase == "tie" then Hold(m, sid, (seconds or 30) + HOLD_ROLLOFF) end
+end)
+
+ns.OnMessage("E", function(m, sid)
+    if others and others.key == m.key and others.sid == tonumber(sid) then others = nil end
+end)
+
+-- What another loot master is running now, if anything.
+function ns.OtherLoot()
+    if others and (time() > others.untilAt or not ns.GroupMember(others.name)) then others = nil end
+    return others
+end
+
 -- Starts the item's lane: the council for a council item (unless `how` is "roll"), else a
 -- roll. Returns false if something is already running: a roll, or a council (whose bids are
--- rolls too, so a second item's rolls would be taken as bids on it).
-function ns.StartItem(id, link, how)
+-- rolls too, so a second item's rolls would be taken as bids on it), ours or another loot
+-- master's. drop is the drop it's for, when the loot master's window knows.
+function ns.StartItem(id, link, how, drop)
     if current then
         ns.Say(L["Already rolling for %s. /nlc stop ends it now, /nlc cancel calls it off."]:format(current.link))
         return false
     end
     local s = ns.CouncilSession and ns.CouncilSession()
-    if s and s.mine and s.phase ~= "done" then
-        ns.Say(L["The council is still on %s. /nlc stop moves it on, /nlc cancel calls it off."]:format(s.link))
+    if s and s.phase ~= "done" and (s.mine or not (ns.CouncilStale and ns.CouncilStale(s))) then
+        ns.Say(s.mine and L["The council is still on %s. /nlc stop moves it on, /nlc cancel calls it off."]:format(s.link)
+            or L["%s's council is still on %s: wait for it to end."]:format(s.lm, s.link))
+        return false
+    end
+    local o = ns.OtherLoot()
+    if o then
+        ns.Say(L["%s is running %s: wait for it to end, so the rolls aren't taken for both."]:format(o.name, o.link))
         return false
     end
     local item = id and ns.db.items[id]
     if how ~= "roll" and (how == "council" or (item and item.handling == "council")) and ns.StartCouncil then
-        return ns.StartCouncil(id, link)
+        return ns.StartCouncil(id, link, drop)
     end
-    return ns.StartRoll(id, link)
+    return ns.StartRoll(id, link, { drop = drop })
 end
 
 ns.Command("start", function(text)
@@ -407,7 +558,7 @@ ns.Command("cancel", function()
     end
     local r = current
     Done(r)
-    ns.Announce(L["Roll for %s called off."]:format(r.link))
+    ns.Announce(r.only and L["Roll-off for %s called off."]:format(r.link) or L["Roll for %s called off."]:format(r.link))
     if r.onCancel then r.onCancel() end
 end, L["call off the roll or the council"])
 
@@ -419,7 +570,8 @@ ns.Command("wins", function()
         end
     end
     if #lines == 0 then ns.Say(L["No main-spec wins tonight."]) return end
-    ns.Say(L["main-spec wins tonight (they roll second main spec):"])
+    ns.Say(ns.SecondMainRule() and L["main-spec wins tonight (they roll second main spec):"]
+        or L["main-spec wins tonight (second main spec is off: /nlc secondms on):"])
     for _, line in ipairs(lines) do print(line) end
 end, L["tonight's main-spec wins"])
 
@@ -449,9 +601,17 @@ ns.Command("undo", function()
     if ns.RollChanged then ns.RollChanged() end
 end, L["remove your last award (it no longer counts as a win)"])
 
+ns.Command("secondms", function(text)
+    text = text:lower()
+    if text == "off" then ns.db.secondMainOff = true elseif text == "on" then ns.db.secondMainOff = nil end
+    ns.Say(ns.SecondMainRule()
+        and L["Second main spec is on (the guild's rule): a main-spec win tonight puts your next main-spec rolls after those who haven't won one."]
+        or L["Second main spec is off: every main-spec roll counts the same, wins tonight or not. /nlc secondms on puts the rule back."])
+end, L["on|off: whether a main-spec win tonight puts later main-spec rolls second (on: the guild's rule)"])
+
 -- An item nobody wants goes to the guild's disenchanter: logged (how = "de") so the log shows
 -- where it went, and never counted as a win. The loot master still hands it over.
-function ns.Disenchant(id, link)
+function ns.Disenchant(id, link, drop)
     local name = ns.db.disenchanter
     if not name then
         ns.Say(L["No disenchanter set: /nlc disenchanter First Last."])
@@ -467,7 +627,7 @@ function ns.Disenchant(id, link)
         ns.Say(L["%s isn't in the group: set another disenchanter with /nlc disenchanter."]:format(name))
         return
     end
-    ns.LogAward({ id = id, link = link, who = m.name, how = "de" }, m.unit)
+    ns.LogAward({ id = id, link = link, who = m.name, how = "de" }, m.unit, drop)
     ns.Announce(L["%s goes to %s to disenchant."]:format(link, m.name))
     if ns.RollChanged then ns.RollChanged() end
     return true

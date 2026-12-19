@@ -298,3 +298,50 @@ test("in a raid the window says how many have the addon, and asks them once", fu
     eq(asked, 1)
 end)
 
+
+test("a raid's master looter who isn't the leader gets the window by itself; someone else's doesn't", function()
+    start()
+    wow.raid({ VESPERA })
+    wow.masterLooter = { raid = 1 } -- raid1 is us
+    wow.kill(663, "Lucifron")
+    wow.open({ { SASH, 4, wow.npc(12118) } })
+    assert(window() and window():IsShown())
+    start()
+    wow.raid({ VESPERA })
+    wow.masterLooter = { raid = 2 }
+    wow.kill(663, "Lucifron")
+    wow.open({ { SASH, 4, wow.npc(12118) } })
+    eq(window(), nil)
+end)
+
+test("an award goes to the drop it was started from: the older one's boss, and that row is done", function()
+    local ns = start()
+    wow.leader = true
+    wow.raid({ VESPERA, BRAN })
+    wow.kill(663, "Lucifron")
+    wow.open({ { CHOKER, 4, wow.npc(12118) } })
+    wow.close()
+    wow.wait(120)
+    wow.kill(664, "Gehennas")
+    wow.open({ { CHOKER, 4, wow.npc(12259) } })
+    wow.close()
+    eq(#ns.tonight, 2)
+    local first, second = ns.tonight[1], ns.tonight[2]
+    eq(first.boss, "Lucifron")
+    eq(second.boss, "Gehennas")
+    wow.wait(5)
+    ns.StartItem(first.id, first.link, "roll", first)
+    wow.roll("Vespera Ashward", 50)
+    wow.wait(30)
+    local e = ns.db.log[1]
+    eq(e.boss, "Lucifron")
+    eq(e.drop, first.at)
+    assert(ns.DropState(first):find("^Done"), ns.DropState(first))
+    assert(not ns.DropState(second):find("^Done"), ns.DropState(second))
+    -- Started from the newer row instead, the newer boss.
+    ns.StartItem(second.id, second.link, "roll", second)
+    wow.roll("Bran Holloway", 50)
+    wow.wait(30)
+    eq(ns.db.log[2].boss, "Gehennas")
+    assert(ns.DropState(second):find("^Done"), ns.DropState(second))
+end)

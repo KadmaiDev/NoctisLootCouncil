@@ -3,13 +3,14 @@
 -- roll windows. It encodes what we believe the client does; Forever's raids can't be checked
 -- until launch, so every assumption here is one to confirm in game.
 local M = {}
+M.errors = {} -- errors handlers raised, cleared by whoever reads them
 
 local KNOWN_EVENTS = {
     ADDON_LOADED = true, PLAYER_LOGIN = true, ENCOUNTER_END = true, BOSS_KILL = true,
     LOOT_READY = true, LOOT_OPENED = true, CHAT_MSG_LOOT = true, START_LOOT_ROLL = true,
     ENCOUNTER_LOOT_RECEIVED = true, CHAT_MSG_SYSTEM = true, GET_ITEM_INFO_RECEIVED = true,
     CHAT_MSG_ADDON = true, PLAYER_ENTERING_WORLD = true, TRAIT_CONFIG_UPDATED = true,
-    GUILD_ROSTER_UPDATE = true, PLAYER_GUILD_UPDATE = true, GROUP_ROSTER_UPDATE = true, PARTY_LEADER_CHANGED = true, ENCOUNTER_START = true,
+    GUILD_ROSTER_UPDATE = true, PLAYER_GUILD_UPDATE = true, GROUP_ROSTER_UPDATE = true, PARTY_LEADER_CHANGED = true, ENCOUNTER_START = true, LOOT_CLOSED = true,
 }
 
 -- A secret value: issecretvalue says so, and using it the ways the game forbids throws.
@@ -59,7 +60,9 @@ function M.load(files, addonName)
 
     wipe = function(t) for k in pairs(t) do t[k] = nil end return t end
     print = function(msg) M.printed[#M.printed + 1] = msg end
-    geterrorhandler = function() return function(err) error(err, 0) end end
+    -- An error in an event or message handler is caught by the addon's xpcall, as in the game,
+    -- but kept here, so the test that caused it fails (tests/run.lua, the realm's client).
+    geterrorhandler = function() return function(err) M.errors[#M.errors + 1] = debug.traceback(tostring(err), 2) end end
     issecretvalue = function(x) return x == nil and false or rawequal(x, M.SECRET) end
     GetTime = function() return M.now end
     time = function() return M.clock + math.floor(M.now) end
@@ -468,7 +471,10 @@ function M.open(slots)
     M.fire("LOOT_OPENED", false, false)
 end
 
-function M.close() M.loot = {} end
+function M.close()
+    M.loot = {}
+    M.fire("LOOT_CLOSED")
+end
 
 -- Someone receives an item, as the chat line everyone in the group sees.
 function M.receives(who, link)

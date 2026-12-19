@@ -28,9 +28,16 @@ local tick = 0
 -- group's leader. Forever's Master Loot API is to be checked on launch night.
 function ns.IsLootMaster()
     if C_PartyInfo and C_PartyInfo.GetLootMethod then
-        local ok, method, partyIndex = pcall(C_PartyInfo.GetLootMethod)
+        -- Forever: method, masterLootPartyID (0 = us), masterLooterRaidID (raidN in a raid).
+        local ok, method, partyIndex, raidIndex = pcall(C_PartyInfo.GetLootMethod)
         local master = Enum and Enum.LootMethod and Enum.LootMethod.Masterlooter
-        if ok and ns.Plain(method) and master and method == master then return partyIndex == 0 end
+        if ok and ns.Plain(method) and master and method == master then
+            if ns.Plain(raidIndex) and type(raidIndex) == "number" and IsInRaid and IsInRaid() then
+                local me = ns.NameKey(ns.PlayerName())
+                return me ~= nil and ns.NameKey(ns.PlayerName("raid" .. raidIndex)) == me
+            end
+            return ns.Plain(partyIndex) and partyIndex == 0 or false
+        end
     end
     return UnitIsGroupLeader and UnitIsGroupLeader("player") and true or false
 end
@@ -38,17 +45,31 @@ end
 ---------------------------------------------------------------------------
 -- What each drop is doing
 ---------------------------------------------------------------------------
--- Tonight's awards matched to tonight's drops copy by copy: each award goes to the oldest drop
--- of that item, looted before it, with a copy left. So a drop of two copies stays open after
--- the first is handed out. drop -> { award, ... }
+-- Tonight's awards matched to tonight's drops copy by copy: an award made from a drop's row
+-- goes to that drop (award.drop is its time); any other to the oldest drop of that item,
+-- looted before it, with a copy left. So a drop of two copies stays open after the first is
+-- handed out. drop -> { award, ... }
 local function Handed()
     local out, list, log = {}, ns.tonight, ns.db.log
     for _, drop in ipairs(list) do out[drop] = {} end
     if #list == 0 then return out end
     local first, start = list[1].at, #log + 1
     while start > 1 and log[start - 1].at >= first do start = start - 1 end
+    local loose = {}
     for i = start, #log do
-        local e = log[i]
+        local e, placed = log[i], false
+        if e.drop then
+            for _, drop in ipairs(list) do
+                local got = out[drop]
+                if drop.id == e.id and drop.at == e.drop and #got < drop.n then
+                    got[#got + 1], placed = e, true
+                    break
+                end
+            end
+        end
+        if not placed then loose[#loose + 1] = e end
+    end
+    for _, e in ipairs(loose) do
         for _, drop in ipairs(list) do
             local got = out[drop]
             if drop.id == e.id and drop.at <= e.at and #got < drop.n then
@@ -58,6 +79,16 @@ local function Handed()
         end
     end
     return out
+end
+
+-- The oldest of tonight's drops of this item with a copy left: what an award from a command
+-- (not a drop's row) is taken to be for.
+function ns.OpenDrop(id)
+    if not id then return nil end
+    local handed = Handed()
+    for _, drop in ipairs(ns.tonight) do
+        if drop.id == id and #handed[drop] < drop.n then return drop end
+    end
 end
 
 local HOW = { ms = L["main spec"], ms2 = L["second main spec"], os = L["off spec"], council = L["council"],
@@ -119,7 +150,7 @@ local function Pick(name)
     local drop = picking and picking.drop
     picking = nil
     ns.db.disenchanter = name
-    if name and drop then ns.Disenchant(drop.id, drop.link) end
+    if name and drop then ns.Disenchant(drop.id, drop.link, drop) end
     Refresh()
 end
 
@@ -373,19 +404,19 @@ local function CreateWindow()
         row.de = ns.Button(row, L["Disenchant"], 76, function()
             local drop, who = row.drop, ns.db.disenchanter
             if not drop then return end
-            if who and ns.GroupMember(who) then return ns.Disenchant(drop.id, drop.link) end
+            if who and ns.GroupMember(who) then return ns.Disenchant(drop.id, drop.link, drop) end
             picking = { drop = drop }
             Refresh()
         end, "ghost")
         row.de:SetHeight(22)
         row.de:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -6)
         row.other = ns.Button(row, L["Council instead"], 100, function()
-            if row.drop then ns.StartItem(row.drop.id, row.drop.link, row.kind == "council" and "roll" or "council") end
+            if row.drop then ns.StartItem(row.drop.id, row.drop.link, row.kind == "council" and "roll" or "council", row.drop) end
         end)
         row.other:SetHeight(22)
         row.other:SetPoint("RIGHT", row.de, "LEFT", -4, 0)
         row.start = ns.Button(row, L["Roll"], 64, function()
-            if row.drop then ns.StartItem(row.drop.id, row.drop.link, row.kind == "council" and "council" or "roll") end
+            if row.drop then ns.StartItem(row.drop.id, row.drop.link, row.kind == "council" and "council" or "roll", row.drop) end
         end, "primary")
         row.start:SetHeight(22)
         row.start:SetPoint("RIGHT", row.other, "LEFT", -4, 0)
@@ -432,9 +463,9 @@ local function CreateWindow()
     f.toCouncil = ns.Button(pane, L["Make it council"], 120, function()
         local r = ns.CurrentRoll()
         if not r then return end
-        local id, link = r.id, r.link
+        local id, link, drop = r.id, r.link, r.drop
         SlashCmdList.NOCTISLOOTCOUNCIL("cancel")
-        ns.StartItem(id, link, "council")
+        ns.StartItem(id, link, "council", drop)
     end)
     f.toCouncil:SetPoint("LEFT", f.endNow, "RIGHT", 6, 0)
     f.callOff = ns.Button(pane, L["Call off"], 80, function() SlashCmdList.NOCTISLOOTCOUNCIL("cancel") end, "ghost")

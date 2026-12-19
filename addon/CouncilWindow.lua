@@ -59,18 +59,14 @@ function ns.EarlierLoot(key)
     return (n == 1 and L["1 item, %s"] or L["%d items, last %s"]):format(n == 1 and ago or n, ago)
 end
 
--- The candidates with the most votes (all main-spec candidates if nobody has voted).
+-- The candidates with the most votes (all candidates if nobody has voted).
 local function MostVoted(s)
     local counts = ns.Tally(s)
     local best, keys = 0, {}
     for key, c in pairs(counts) do
         if c > best then best, keys = c, { key } elseif c == best then keys[#keys + 1] = key end
     end
-    if best == 0 then
-        for _, b in ipairs(ns.Candidates(s)) do
-            if b.resp == "ms" then keys[#keys + 1] = b.key end
-        end
-    end
+    if best == 0 then keys = ns.CouncilPool(s) end
     table.sort(keys)
     return keys
 end
@@ -81,6 +77,7 @@ local function PhaseText(s)
     elseif s.phase == "rolloff" then
         return L["Roll-off running."]
     end
+    if s.phase == "vote" and not s.ends then return L["The loot master decides: award it, or roll off."] end
     local left = s.ends and s.ends - time() or 0
     if left < 0 then left = 0 end
     local clock = ("%d:%02d"):format(floor(left / 60), left % 60)
@@ -116,7 +113,7 @@ local function Refresh()
     local lm = s.mine and s.phase == "vote"
     local list, offSpec = {}, {}
     for _, b in ipairs(ns.Candidates(s)) do
-        if b.resp == "ms" then list[#list + 1] = b else offSpec[#offSpec + 1] = b end
+        if ns.IsCandidate(s, b.key) then list[#list + 1] = b else offSpec[#offSpec + 1] = b end
     end
     if pageSid ~= s.sid then page, pageSid = 1, s.sid end
     local pages = math.max(1, ceil(#list / ROWS))
@@ -130,7 +127,10 @@ local function Refresh()
         row.bid = b
         row:SetShown(b ~= nil)
         if b then
-            row.name:SetText(ns.ClassName(b.unit, b.name, b.class) .. (b.trial and " · " .. L["trial"] or ""))
+            -- By name, not the unit the bid came from: raid slots move, and people leave.
+            local now = ns.GroupMember(b.name)
+            row.name:SetText(ns.ClassName(now and now.unit, b.name, b.class) .. (b.trial and " · " .. L["trial"] or "")
+                .. (not now and " · " .. L["left the group"] or ""))
             -- What they wear in the item's slot (two for rings, trinkets and one-handers), each
             -- with the game's tooltip under the mouse.
             local gear = b.gear or {}
@@ -147,7 +147,7 @@ local function Refresh()
             row.earlier:SetText(ns.EarlierLoot(b.key))
             row.votes:SetText(tostring(counts[b.key] or 0))
             local mine = s.votes[me] == b.key
-            row.vote:SetText(mine and L["Voted"] or L["Vote"])
+            row.vote:SetText(mine and (ns.VoteConfirmed(s) and L["Voted"] or L["Sent"]) or L["Vote"])
             row.vote:SetStyle(mine and "primary" or nil)
             row.vote:SetShown(voting)
             row.award:SetShown(lm)

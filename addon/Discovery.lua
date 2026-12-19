@@ -34,7 +34,7 @@ local SLOT_ITEM = Enum and Enum.LootSlotType and Enum.LootSlotType.Item or 1
 
 local kill       -- the last boss kill this session: { id, at = GetTime(), key, claimed }
 local kills = {} -- per kill (or trash corpse): { [itemID] = { window, chat, roll, counted } }; session only
-local told = {}  -- [kill key .. ":" .. itemID] = true once the loot master was told about it
+local told = {}  -- [kill key .. ":" .. itemID] = its row in ns.tonight, once the loot master was told about it
 
 function ns.MinQuality() return ns.db.minQuality or DEFAULT_QUALITY end
 
@@ -156,12 +156,23 @@ end
 ns.tonight = {}
 
 -- Tells the loot master about a drop, once per kill: how it's handled if that's decided
--- (perhaps before it ever dropped for us), else that it's new to our raids.
+-- (perhaps before it ever dropped for us), else that it's new to our raids. A later read of
+-- the same loot showing more copies (one slot's link wasn't readable at first) adds them to
+-- the row, without telling again.
 local function Tell(killKey, itemID, item, new, src, n)
     local key = killKey .. ":" .. itemID
-    if told[key] then return end
-    told[key] = true
-    ns.tonight[#ns.tonight + 1] = { id = itemID, link = item.link, boss = BossName(src), n = n or 1, at = time(), new = new or nil }
+    n = n or 1
+    local drop = told[key]
+    if drop then
+        if type(drop) == "table" and n > drop.n then
+            drop.n = n
+            if ns.DropsChanged then ns.DropsChanged() end
+        end
+        return
+    end
+    drop = { id = itemID, link = item.link, boss = BossName(src), n = n, at = time(), new = new or nil }
+    told[key] = drop
+    ns.tonight[#ns.tonight + 1] = drop
     if ns.DropsChanged then ns.DropsChanged() end
     if item.handling then
         local how = item.handling == "council" and L["council item"] or L["roll item"]
@@ -236,6 +247,18 @@ local function Source(guid)
     return "e" .. boss, guid -- a boss opened long after its kill: the corpse is the kill
 end
 
+-- A loot window whose source the game doesn't give: one key while it's open (LOOT_READY and
+-- LOOT_OPENED may come on different frames), a new one for the next window (LOOT_CLOSED, or
+-- should that not come, a read more than WINDOW_SAME seconds after the last).
+local WINDOW_SAME = 10
+local windowKey, windowAt
+local function WindowKey()
+    if not windowKey or GetTime() - windowAt > WINDOW_SAME then windowKey = "window@" .. GetTime() end
+    windowAt = GetTime()
+    return windowKey
+end
+ns.On("LOOT_CLOSED", function() windowKey = nil end)
+
 local function ReadLootWindow()
     if not ns.db then return end
     local inst = Here()
@@ -263,7 +286,7 @@ local function ReadLootWindow()
     end
     for guid, list in pairs(found) do
         local src, killKey = Source(guid ~= "?" and guid or nil)
-        killKey = killKey or ("window@" .. GetTime())
+        killKey = killKey or WindowKey()
         for itemID, seen in pairs(list) do
             local item, new = Record(itemID, seen.link, seen.q, inst, src, killKey, "window", seen.n)
             Tell(killKey, itemID, item, new, src, seen.n)

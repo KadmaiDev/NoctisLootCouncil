@@ -263,3 +263,149 @@ test("a damaged log and trial list are repaired at load", function()
     eq(ns.db.trialRanks[2], "Recruit")
     eq(ns.db.night, nil)
 end)
+
+---------------------------------------------------------------------------
+-- 0.1.9: the review's points, and the second main spec switch
+---------------------------------------------------------------------------
+local SEREN = { "Seren", "Vale", rank = "Officer", assist = true, class = "PRIEST" }
+
+-- A shared loot log message from a raid member's addon, as Share.lua sends it (one part).
+local function shared(who, kind, ...)
+    wow.fire("CHAT_MSG_ADDON", "NoctisLS", "7:1:1:" .. wow.ns.Encode(kind, ...), "RAID", who, "", 0, 0, "", 0)
+end
+local function sharedWin(who, at)
+    shared("Seren Vale", "LA", "Noctis", 16866, HELM, who, "", at, "ms", 90, "", "", "", "", "", "", "Seren Vale")
+end
+
+test("second main spec is the guild's rule by default; /nlc secondms off ranks every main-spec roll alike", function()
+    local ns = raid(VESPERA, TARNIA)
+    eq(ns.SecondMainRule(), true)
+    wow.type("/nlc start " .. HELM)
+    wow.roll("Tarnia Moonwhisper", 90)
+    wow.wait(30)
+    wow.type("/nlc secondms off")
+    eq(ns.db.secondMainOff, true)
+    assert(printed():find("Second main spec is off", 1, true), printed())
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Tarnia Moonwhisper", 95)
+    wow.roll("Vespera Ashward", 3)
+    wow.wait(30)
+    eq(lastSaid(), "Tarnia Moonwhisper wins " .. CHOKER .. " (main spec, 95).")
+    eq(ns.db.log[2].how, "ms")
+    wow.type("/nlc wins")
+    assert(printed():find("second main spec is off", 1, true), printed())
+    wow.type("/nlc secondms on")
+    eq(ns.db.secondMainOff, nil)
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Tarnia Moonwhisper", 95)
+    wow.roll("Vespera Ashward", 3)
+    wow.wait(30)
+    eq(lastSaid(), "Vespera Ashward wins " .. CHOKER .. " (main spec, 3).")
+end)
+
+test("a win shared during the roll counts at the end: the earlier roller drops to second main spec", function()
+    local ns = raid(VESPERA, TARNIA, SEREN)
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Vespera Ashward", 95)
+    sharedWin("Vespera Ashward", time() - 60) -- another loot master's award, arriving late
+    eq(#ns.db.log, 1)
+    wow.roll("Tarnia Moonwhisper", 10)
+    wow.wait(30)
+    eq(lastSaid(), "Tarnia Moonwhisper wins " .. CHOKER .. " (main spec, 10).")
+end)
+
+test("a win taken back during the roll counts at the end: back to main spec", function()
+    local ns = raid(VESPERA, TARNIA, SEREN)
+    local at = time() - 60
+    sharedWin("Tarnia Moonwhisper", at)
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Tarnia Moonwhisper", 90)
+    wow.roll("Vespera Ashward", 20)
+    eq(ns.RollStandings()[1].name, "Vespera Ashward")
+    shared("Seren Vale", "LU", "Noctis", 16866, "Tarnia Moonwhisper", at)
+    eq(#ns.db.log, 0)
+    wow.wait(30)
+    eq(lastSaid(), "Tarnia Moonwhisper wins " .. CHOKER .. " (main spec, 90).")
+end)
+
+test("a tie whose players aren't level any more is decided again from the first rolls", function()
+    local ns = raid(VESPERA, TARNIA, SEREN)
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Vespera Ashward", 50)
+    wow.roll("Tarnia Moonwhisper", 50)
+    wow.wait(30)
+    assert(lastSaid():find("Tie for", 1, true), lastSaid())
+    sharedWin("Vespera Ashward", time() - 60)
+    wow.roll("Vespera Ashward", 90) -- would have won the re-roll
+    wow.wait(30)
+    assert(wow.said():find("The standings for " .. CHOKER .. " changed during the re-roll", 1, true), wow.said())
+    eq(lastSaid(), "Tarnia Moonwhisper wins " .. CHOKER .. " (main spec, 50).")
+end)
+
+test("someone who left the group isn't awarded it; a moved raid slot doesn't change the winner's class", function()
+    local V = { "Vespera", "Ashward", rank = "Raider", class = "WARLOCK" }
+    local T = { "Tarnia", "Moonwhisper", rank = "Core", class = "DRUID" }
+    local B = { "Bran", "Holloway", rank = "Social", class = "MAGE" }
+    local ns = raid(V, T, B)
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Vespera Ashward", 95)
+    wow.roll("Tarnia Moonwhisper", 60)
+    wow.roll("Bran Holloway", 10)
+    table.remove(wow.group, 2) -- Vespera leaves; Tarnia is raid2 now, Bran raid3
+    wow.group[2], wow.group[3] = wow.group[3], wow.group[2] -- and the raid is reordered
+    eq(ns.RollStandings()[3].why, "left the group")
+    wow.wait(30)
+    eq(lastSaid(), "Tarnia Moonwhisper wins " .. CHOKER .. " (main spec, 60).")
+    eq(ns.db.log[1].class, "DRUID")
+    assert(printed():find("Not counted, no longer in the group: Vespera Ashward.", 1, true), printed())
+end)
+
+test("a trial whose rank couldn't be read yet is read again at the end, and flagged if never", function()
+    local O = { "Odo", "Fenwick", rank = "Trial" }
+    local ns = raid(VESPERA, O)
+    O.guild = nil -- not loaded yet
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Odo Fenwick", 100)
+    wow.roll("Vespera Ashward", 1)
+    O.guild = "Noctis" -- loaded now
+    wow.wait(30)
+    eq(lastSaid(), "Vespera Ashward wins " .. CHOKER .. " (main spec, 1).")
+    -- Never read: counted as a member, and the loot master is told who it would have gone to.
+    O.guild = nil
+    wow.wait(1)
+    wow.type("/nlc newnight") -- Vespera's win no longer counts: the two roll in one tier
+    wow.type("/nlc start " .. HELM)
+    wow.roll("Odo Fenwick", 100)
+    wow.roll("Vespera Ashward", 1)
+    clearPrinted()
+    wow.wait(30)
+    eq(lastSaid(), "Odo Fenwick wins " .. HELM .. " (main spec, 100).")
+    assert(printed():find("Couldn't read Odo Fenwick's guild rank, so they rolled as a member; if they're a trial, Vespera Ashward would win instead.", 1, true), printed())
+end)
+
+test("another loot master's item holds off ours until it ends, they leave, or it's long overdue", function()
+    local ns = raid(VESPERA, SEREN)
+    wow.message("Seren Vale", "RAID", "S", 4242, HELM, "roll", 30)
+    clearPrinted()
+    wow.type("/nlc start " .. CHOKER)
+    eq(ns.CurrentRoll(), nil)
+    assert(printed():find("Seren Vale is running " .. HELM, 1, true), printed())
+    wow.message("Seren Vale", "RAID", "E", 4242, "")
+    wow.type("/nlc start " .. CHOKER)
+    assert(ns.CurrentRoll())
+    wow.type("/nlc cancel")
+    -- With the pop-up off, it still holds; a lost end message holds only so long.
+    wow.type("/nlc popup off")
+    wow.message("Seren Vale", "RAID", "S", 4243, HELM, "roll", 30)
+    wow.type("/nlc start " .. CHOKER)
+    eq(ns.CurrentRoll(), nil)
+    wow.wait(30 + 180 + 1)
+    wow.type("/nlc start " .. CHOKER)
+    assert(ns.CurrentRoll())
+    wow.type("/nlc cancel")
+    -- Gone from the group: free at once.
+    wow.message("Seren Vale", "RAID", "S", 4244, HELM, "roll", 30)
+    table.remove(wow.group, 3)
+    wow.type("/nlc start " .. CHOKER)
+    assert(ns.CurrentRoll())
+end)

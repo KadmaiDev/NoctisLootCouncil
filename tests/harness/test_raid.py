@@ -127,3 +127,13 @@ def test_a_split_vote_goes_to_a_roll_off_between_the_tied(realm):
     r.wait(31)
     assert f"Vespera Ashward wins {SASH} (council: roll-off after a split vote, 70)." in r.said()
     assert r.lm.query("ns.db.log")[0]["who"] == "Vespera Ashward"
+
+
+def test_an_error_in_a_players_handler_fails_the_command(realm):
+    from harness.realm.realm import GameError
+
+    r = realm
+    r.login()
+    r.ilsa.query("ns.On('CHAT_MSG_SYSTEM', function() error('boom') end)")
+    with pytest.raises(GameError, match="a handler raised.*boom"):
+        r.ilsa.call("fire", "CHAT_MSG_SYSTEM", "anything")

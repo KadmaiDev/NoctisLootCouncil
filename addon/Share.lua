@@ -42,9 +42,15 @@ local function MyGuild()
     return Plain(guild) and type(guild) == "string" and guild ~= "" and guild or nil
 end
 
--- Sharing is for our own guild's raiders, and never from the preview.
-local function Ours(guild)
-    return not ns.previewing and ns.db and guild ~= nil and guild == MyGuild()
+-- Sharing is for our own guild's raiders, and never from the preview: the message names our
+-- guild, and the game says its sender is in it (a leader or assistant from another guild could
+-- write our guild's name in a message).
+local function Ours(guild, m)
+    if ns.previewing or not ns.db or guild == nil or guild ~= MyGuild() then return false end
+    if not m or m.unit == "player" then return true end
+    if not m.unit or not GetGuildInfo then return false end
+    local theirs = GetGuildInfo(m.unit)
+    return Plain(theirs) and theirs == guild
 end
 
 local function Key(id, who, at) return id .. "|" .. (ns.NameKey(who) or "") .. "|" .. at end
@@ -91,7 +97,7 @@ end
 local function Text(s) return s ~= nil and s ~= "" and #s <= TEXT_MAX and s or nil end
 
 ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note, inst, boss, nms, nos, tags, by)
-    if not Ours(guild) or not ns.MayRunLoot(m.unit) then return end
+    if not Ours(guild, m) or not ns.MayRunLoot(m.unit) then return end
     id, at, who = tonumber(id), tonumber(at), Text(who)
     if not id or not who or not HOW[how] or not InTime(at, OLDEST) then return end
     local key = Key(id, who, at)
@@ -110,7 +116,7 @@ ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note,
 end)
 
 ns.OnMessage("LU", function(m, guild, id, who, at)
-    if not Ours(guild) or not ns.MayRunLoot(m.unit) then return end
+    if not Ours(guild, m) or not ns.MayRunLoot(m.unit) then return end
     id, at, who = tonumber(id), tonumber(at), Text(who)
     if not id or not who or not InTime(at, OLDEST) then return end
     local key = Key(id, who, at)
@@ -159,7 +165,7 @@ end
 
 ns.OnMessage("LD", function(m, guild, at, ...)
     at = tonumber(at)
-    if not Ours(guild) or not at or at > time() + AHEAD or m.unit == "player" or not MayDecide(m.unit) then return end
+    if not Ours(guild, m) or not at or at > time() + AHEAD or m.unit == "player" or not MayDecide(m.unit) then return end
     heard["LD" .. at] = time()
     ns.DropLater("LD" .. at)
     if not WantsDecisions() then return end
@@ -270,7 +276,7 @@ end
 
 ns.OnMessage("LH", function(m, guild, wants, has, known, version)
     Heard(m, version)
-    if not Ours(guild) or m.unit == "player" or not (C_Timer and C_Timer.After) then return end
+    if not Ours(guild, m) or m.unit == "player" or not (C_Timer and C_Timer.After) then return end
     local theirs = {} -- by item and time: names aren't sent
     for id, at in (known or ""):gmatch("(%d+):(%d+)") do theirs[id .. ":" .. at] = true end
     local since, mine = time() - TONIGHT, {}

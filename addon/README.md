@@ -39,7 +39,9 @@ Who wins, by the guild's rules:
 2. Within those, **members beat trials**: a trial wins only if no member rolled the same kind of roll. Socials count as members.
 3. Then the **highest roll**. A tie for first is rolled again by those tied.
 
-Only each player's first roll counts. Main-spec wins count as "tonight's" for 12 hours, or until `/nlc newnight`.
+Only each player's first roll counts. Main-spec wins count as "tonight's" for 12 hours, or until `/nlc newnight`. Second main spec is the guild's rule and on by default; `/nlc secondms off` turns it off on the loot master's addon (every main-spec roll then counts the same), `/nlc secondms on` puts it back.
+
+Tiers are worked out when the time is up, from the loot log as it is then: a win shared by another loot master's addon, or one taken back, during the roll counts. Someone who has left the group by then isn't awarded it. If the game never says whether someone is a trial, they roll as a member, and the loot master is told if that decided it. While another leader or assistant has an item running, the addon won't start one, so the same rolls are never taken for two items.
 
 **Nobody wants it?** Each drop in the loot master's window has a **Disenchant** button. The button over the drops says who disenchants and changes it: pick anyone in your group (pressing Disenchant with nobody set asks too, and `/nlc disenchanter First Last` does the same). Raid chat is told who it goes to, and the loot log (and Discord's #loot-log) shows it as disenchanted. It never counts as a win. The loot master still hands the item over.
 
@@ -50,6 +52,7 @@ Only each player's first roll counts. Main-spec wins count as "tonight's" for 12
 | `/nlc cancel` | call it off |
 | `/nlc wins` | tonight's main-spec wins |
 | `/nlc newnight` | start a new raid night |
+| `/nlc secondms on\|off` | the second main spec rule (on: the guild's rule) |
 | `/nlc undo` | remove your last award (from Discord's #loot-log too, after the next upload) |
 | `/nlc disenchanter [First Last\|none]` | who items nobody wants go to (the Disenchant button) |
 | `/nlc trials [rank, rank]` | the guild ranks that are trials (default: any rank with "trial" in its name) |
@@ -59,13 +62,13 @@ Only each player's first roll counts. Main-spec wins count as "tonight's" for 12
 
 Council items go to the loot council instead of a roll.
 
-1. **Bids, 30 seconds.** The pop-up asks Main spec / Off spec / Pass, with optional tags (BIS, Big upgrade, Sidegrade, Situational) and a short note. The bid goes to the loot master and the council only, with what you wear in that slot. Raiders without the addon bid by rolling.
-2. **The council votes**, up to 5 minutes, one vote each, ticking at least one reason from the rules: class fit, biggest upgrade, less loot so far, reliability, effort. A council member who bid on the item sits it out.
+1. **Bids, 30 seconds.** The pop-up asks Main spec / Off spec / Pass, with optional tags (BIS, Big upgrade, Sidegrade, Situational) and a short note. The bid goes to the loot master and the council only, with what you wear in that slot; the winner's tags and note go with the award (raid chat's addon messages, the loot log and Discord's #loot-log). Raiders without the addon bid by rolling. The loot master's addon confirms each bid it takes: one it doesn't confirm within 5 seconds becomes a roll while bids are open. The pop-up closes when bids do.
+2. **The council votes**, up to 5 minutes, one vote each, ticking at least one reason from the rules: class fit, biggest upgrade, less loot so far, reliability, effort. A council member who bid on the item sits it out. Votes are for main-spec bidders only (off-spec bidders are candidates only when nobody bid main spec). A vote shows as sent until the loot master's addon confirms it; if it doesn't within 5 seconds, you're told, so you can whisper your vote instead.
 3. **The most votes wins**, and the loot log says why: the votes and the reasons at least half of the winner's voters gave ("council vote, 3 of 4: biggest upgrade, less loot so far"), with the winner's bid tags and note. A split vote goes to a roll-off between the tied. One main-spec bid wins without a vote; only off-spec bids roll off; no bids, and the loot master disenchants it (the Disenchant button) or banks it. The loot master can also award it with a reason.
 
 The council window shows each candidate's gear, earlier loot, tags, note and votes.
 
-**Who is on the council:** everyone in the raid with `[LC]` in their officer note (in any case, anywhere in the note: "Main: Kadmai [LC]" works). Officers set it once in the guild roster, and whoever runs the loot gets the same council, on any character, because the loot master's addon reads the notes when each council item starts. To rotate the raider seat, move the tag. Only officers can read officer notes, so this works when an officer runs the loot. `/nlc councillors First Last, ...` names a council for one character instead, until `/nlc councillors none`; with neither, the loot master decides alone.
+**Who is on the council:** everyone in the raid with `[LC]` in their officer note (in any case, anywhere in the note: "Main: Kadmai [LC]" works). Officers set it once in the guild roster, and whoever runs the loot gets the same council, on any character, because the loot master's addon reads the notes when each council item starts. To rotate the raider seat, move the tag. Only officers can read officer notes, so this works when an officer runs the loot. `/nlc councillors First Last, ...` names a council for one character instead (each character has its own), until `/nlc councillors none`; with neither, the loot master decides alone. Only those in the group sit on the council for an item; the loot master is told who is missing.
 
 | Command | |
 |---|---|

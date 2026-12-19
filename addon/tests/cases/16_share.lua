@@ -382,3 +382,21 @@ test("outside a guild the hello says only the version; leaving the raid forgets 
     eq(select(1, ns.AddonCount()), 1)
 end)
 
+
+test("a leader or assistant from another guild can't write our guild's name on a message and be believed", function()
+    local ns = start()
+    wow.raid({ VESPERA, copy(SEREN, { guild = "Other Guild" }) })
+    local now = time()
+    award(ns, "Seren Vale", now) -- says "Noctis"
+    eq(#ns.db.log, 0)
+    ns.db.log[1] = { id = 18000, who = "Vespera Ashward", at = now - 60, how = "ms" }
+    hear(ns, "Seren Vale", "LU", "Noctis", 18000, "Vespera Ashward", now - 60)
+    eq(#ns.db.log, 1)
+    hear(ns, "Seren Vale", "LD", "Noctis", now, "18000cWarlock priority")
+    eq(ns.db.items[18000], nil)
+    -- One whose guild the game hasn't loaded yet isn't believed either.
+    ns = start()
+    wow.raid({ VESPERA, copy(SEREN, { guild = false }) })
+    award(ns, "Seren Vale", now)
+    eq(#ns.db.log, 0)
+end)

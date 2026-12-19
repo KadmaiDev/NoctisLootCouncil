@@ -318,7 +318,9 @@ for line in io.lines() do
     if not cmd then
         ok, result = false, "unknown command " .. tostring(name)
     else
+        wow.errors = {}
         ok, result = xpcall(function() return cmd(unpack(fields)) end, debug.traceback)
+        if ok and #wow.errors > 0 then ok, result = false, "a handler raised: " .. wow.errors[1] end
     end
     if ok then
         io.stdout:write("ok\t", json(result), "\n")

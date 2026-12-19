@@ -108,7 +108,9 @@ function ns.Receive(m, kind, ...)
 end
 
 -- To each of these names ("First Last"), privately, and never raid-wide. Returns the names
--- it couldn't reach, or nil if it reached them all.
+-- it couldn't reach, or nil if it reached them all. The first name is the one that counts (the
+-- loot master, for a bid or vote): if it can't be reached, it isn't delivered to ourselves
+-- either, so our own window never shows a bid or vote the loot master doesn't have.
 function ns.SendTo(names, kind, ...)
     local text = ns.Encode(kind, ...)
     local me = ns.NameKey(ns.PlayerName())
@@ -127,7 +129,8 @@ function ns.SendTo(names, kind, ...)
         end
         if key then done[key] = true end
     end
-    if toMe then Deliver(Myself(), ns.Decode(text)) end
+    local first = ns.NameKey(names[1])
+    if toMe and not (missed and ns.NameKey(missed[1]) == first) then Deliver(Myself(), ns.Decode(text)) end
     return missed
 end
 

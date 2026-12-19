@@ -34,7 +34,9 @@ CASES = { "01_files.lua", "02_discovery.lua", "03_commands.lua", "04_rolls.lua",
 for _, file in ipairs(CASES) do assert(loadfile("tests/cases/" .. file))() end
 
 for _, t in ipairs(tests) do
+    wow.errors = {}
     local ok, err = pcall(t.fn)
+    if ok and #wow.errors > 0 then ok, err = false, "a handler raised: " .. wow.errors[1] end
     if ok then
         passed = passed + 1
         io.write("  ok    ", t.name, "\n")

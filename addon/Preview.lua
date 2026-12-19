@@ -94,7 +94,7 @@ end
 -- The sandbox
 ---------------------------------------------------------------------------
 -- Saved fields the preview has its own copy of; any other reads and writes the real data.
-local OWN = { items = true, log = true, drops = true, undone = true, got = true, council = true, night = true,
+local OWN = { items = true, log = true, drops = true, undone = true, got = true, councils = true, night = true,
     decisionsAt = true, disenchanter = true, trialRanks = true, popupOff = true,
     encounters = true, bossSources = true, instances = true }
 
@@ -137,7 +137,7 @@ local function Sample()
         Drop(BREAST, "Ancient of Decay", 900), Drop(SHAWL, "Ancient of Decay", 900),
         Drop(MACE, "Chillhowl", 300), Drop(SHIELD, "Amethrax", 60, 1, true), Drop(BELT, nil, 30),
     }
-    local own = { items = items, log = log, drops = {}, undone = {}, got = {}, council = { Me(), "Seren Vale", "Doran Pike" },
+    local own = { items = items, log = log, drops = {}, undone = {}, got = {}, councils = { [ns.NameKey(Me())] = { Me(), "Seren Vale", "Doran Pike" } },
         disenchanter = "Odo Fenwick", decisionsAt = now - 3 * 3600, encounters = {}, bossSources = {}, instances = {} }
     return own, tonight
 end

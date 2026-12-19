@@ -92,7 +92,7 @@ test("council item: tags and a note, and Main spec sends the bid to the loot mas
     wow.message("Seren Vale", "RAID", "S", 201, 18000, "council", 30, "Seren Vale", "Seren Vale,Doran Pike", SASH)
     assert(popup():IsShown())
     assert(popup().note:IsShown())
-    eq(popup().info:GetText(), "Goes to the loot master and council only.", "no upgrade % for the raider to lean on")
+    eq(popup().info:GetText(), "For the council; shown with the award if you win.", "no upgrade % for the raider to lean on")
     popup().chips[1]:SetChecked(true) -- BIS
     popup().chips[3]:SetChecked(true) -- Sidegrade
     popup().note:SetText("first upgrade in weeks")
@@ -191,4 +191,38 @@ test("an appointed master looter who neither leads nor assists runs the loot too
     wow.message("Doran Pike", "RAID", "S", 201, 18000, "council", 30, "Doran Pike", "Doran Pike", SASH)
     assert(popup():IsShown())
     eq(popup().what:GetText(), "Council item")
+end)
+
+test("the pop-up closes when the loot master's addon closes bids, for a vote or a roll-off", function()
+    raider()
+    for _, phase in ipairs({ "vote", "rolloff" }) do
+        wow.message("Seren Vale", "RAID", "S", 210, 18000, "council", 30, "Seren Vale", "Seren Vale,Doran Pike", SASH, "k")
+        assert(popup():IsShown())
+        wow.wait(3)
+        wow.message("Seren Vale", "RAID", "P", 210, phase, phase == "vote" and 300 or 30)
+        assert(not popup():IsShown(), phase)
+    end
+end)
+
+test("a council bid the loot master's addon doesn't confirm becomes a roll while bids are open", function()
+    raider()
+    wow.message("Seren Vale", "RAID", "S", 211, 18000, "council", 30, "Seren Vale", "Seren Vale,Doran Pike", SASH, "k")
+    popup().ms:Click()
+    wow.wait(4)
+    eq(wow.rolled, nil)
+    wow.wait(1)
+    eq(wow.rolled and wow.rolled[2], 100)
+    assert(printed():find("didn't confirm your bid, so it's a roll instead", 1, true), printed())
+    -- Confirmed: no roll.
+    wow.rolled = nil
+    wow.message("Seren Vale", "RAID", "S", 212, 18000, "council", 30, "Seren Vale", "Seren Vale,Doran Pike", SASH, "k")
+    popup().os:Click()
+    wow.message("Seren Vale", "WHISPER", "K", 212, "B", "os")
+    wow.wait(10)
+    eq(wow.rolled, nil)
+    -- A loot master's addon from before 0.1.9 confirms nothing, and nothing is asked of it.
+    wow.message("Seren Vale", "RAID", "S", 213, 18000, "council", 30, "Seren Vale", "Seren Vale,Doran Pike", SASH)
+    popup().ms:Click()
+    wow.wait(10)
+    eq(wow.rolled, nil)
 end)

@@ -156,3 +156,15 @@ test("an undecided item added unseen still gets the first-time message when it f
     wow.open({ { SASH, 4, wow.npc(12118) } })
     assert(printed():find("First time seen: " .. SASH .. " from Lucifron", 1, true), printed())
 end)
+
+test("an error in an event or message handler is kept, so the test that caused it fails", function()
+    local ns = start()
+    ns.On("CHAT_MSG_SYSTEM", function() error("boom") end)
+    ns.OnMessage("ZZ", function() error("bang") end)
+    wow.fire("CHAT_MSG_SYSTEM", "anything")
+    ns.Receive(nil, "ZZ")
+    eq(#wow.errors, 2)
+    assert(wow.errors[1]:find("boom", 1, true), wow.errors[1])
+    assert(wow.errors[2]:find("bang", 1, true), wow.errors[2])
+    wow.errors = {} -- read: this test passes
+end)

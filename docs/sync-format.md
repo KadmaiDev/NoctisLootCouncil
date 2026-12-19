@@ -57,12 +57,13 @@ An award (`log` entry):
 | `at` | number | unix time |
 | `how` | string | `ms` main spec roll, `ms2` second main spec, `os` off spec, `council` council award, `de` given to the disenchanter because nobody wanted it (`who` is the disenchanter; never a win) |
 | `roll` | number / nil | the winning roll |
-| `note` | string / nil | council awards: how it was decided, then `; bid: ` and the winner's bid tags and note if any. How: `council vote, 3 of 4` with `: ` and the reasons the winner's voters ticked (`class fit`, `biggest upgrade`, `less loot so far`, `reliability`, `effort`), `roll-off after a split vote, 87`, `the only main-spec bid`, or the loot master's own reason |
+| `note` | string / nil | council awards: how it was decided, then `; bid: ` and the winner's bid tags and note if any. How: `council vote, 3 of 4` with `: ` and the reasons the winner's voters ticked (`class fit`, `biggest upgrade`, `less loot so far`, `reliability`, `effort`), `roll-off after a split vote, 87`, `the only main-spec bid` (or since 0.1.9 `the only off-spec bid`, `the only candidate`), or the loot master's own reason |
 | `tags` | string / nil | council awards: the winner's bid tags, e.g. "BIS, Big upgrade" |
 | `inst` | string / nil | raid name, e.g. "Molten Core" |
-| `boss` | string / nil | boss name, if the award followed a kill |
+| `boss` | string / nil | boss name: the boss of the drop it was given from (addon 0.1.9 on), else of the last kill if recent |
 | `nms`, `nos` | number / nil | how many wanted it main spec / off spec |
 | `by` | string / nil | whose addon made the award, if not this one's (the companion doesn't send it) |
+| `drop` | number / nil | the time of the drop in the loot master's window it was given from (addon 0.1.9 on; the companion doesn't send it) |
 
 Since addon 0.1.8 the addons in a raid share their awards and `undone` entries (`addon/Share.lua`), so
 `log` holds the whole guild's awards of the night on every PC that was there, each with the winner, item

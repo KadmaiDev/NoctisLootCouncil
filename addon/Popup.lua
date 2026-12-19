@@ -4,8 +4,10 @@
 --    counts, exactly as if it were typed.
 --  * A council item: no roll yet. Optional tags and a note, then Main spec or Off spec sends
 --    the bid (with what you wear in that slot) to the loot master and the council only; Pass takes a bid back.
--- It closes when you choose, when the loot master ends it, or when time is up. /nlc popup off
--- turns it off for this account.
+-- It closes when you choose, when the loot master's addon moves on (bids closed, a roll-off, the
+-- end), or when time is up. /nlc popup off turns it off for this account.
+-- A council bid the loot master's addon doesn't confirm within a few seconds (0.1.9 on) becomes a
+-- roll while bids are still open, as if bidding without the addon.
 local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
@@ -22,8 +24,9 @@ local FOOT = 50 -- under the buttons: the small print and the bar
 local HEIGHT = -Y_BODY + 30 + FOOT
 
 local frame
-local open -- { sid, id, link, kind, lm, council = { names }, ends }
+local open -- { sid, id, link, kind, lm, council = { names }, ends, acks }
 local tick = 0
+local pending -- { sid, resp, ends }: our council bid until the loot master's addon confirms it
 
 -- An item's link. One the client hasn't loaded is asked for, once, and is its ID until it has.
 local asked = {}
@@ -90,6 +93,23 @@ local function Choose(resp)
             Roll(resp == "ms" and 100 or 99)
         elseif missed then
             ns.Say(L["Couldn't send your pass to %s."]:format(concat(missed, ", ")))
+        elseif o.acks and C_Timer and C_Timer.After then
+            -- Sent: the loot master's addon says when it has it. If it doesn't, a roll while
+            -- there's still time (a pass needs nothing).
+            local p = { sid = o.sid, resp = resp, ends = o.ends, lm = o.lm }
+            pending = p
+            C_Timer.After(ns.CONFIRM or 5, function()
+                if pending ~= p then return end
+                pending = nil
+                if resp == "pass" then
+                    ns.Say(L["The loot master's addon didn't confirm your pass. Whisper them if you'd bid before."])
+                elseif time() < p.ends then
+                    ns.Say(L["The loot master's addon didn't confirm your bid, so it's a roll instead (no tags or note)."])
+                    Roll(resp == "ms" and 100 or 99)
+                else
+                    ns.Say(L["The loot master's addon didn't confirm your bid, and bids have closed: whisper the loot master."])
+                end
+            end)
         end
     end
     Close()
@@ -213,7 +233,7 @@ local function Show(o)
     ShowWorn(o.link)
     local known = ns.db.items[o.id or ns.ItemID(o.link) or 0]
     f.banner.text:SetText(L["Council item"] .. (council and known and known.note and " · " .. known.note or ""))
-    f.info:SetText(council and L["Goes to the loot master and council only."] or L["Or type /roll (main spec) or /roll 99 (off spec)."])
+    f.info:SetText(council and L["For the council; shown with the award if you win."] or L["Or type /roll (main spec) or /roll 99 (off spec)."])
     f.banner:SetShown(council)
     f.how:SetShown(council)
     f.chipsLabel:SetShown(council)
@@ -227,7 +247,7 @@ local function Show(o)
     Countdown()
 end
 
-ns.OnMessage("S", function(m, sid, a, b, c, d, e, f)
+ns.OnMessage("S", function(m, sid, a, b, c, d, e, f, g)
     if ns.db.popupOff or not ns.MayRunLoot(m.unit) then return end
     -- A roll:    sid, link, "roll", seconds
     -- A council: sid, itemID, "council", seconds, loot master, council names, link (may be missing)
@@ -239,7 +259,8 @@ ns.OnMessage("S", function(m, sid, a, b, c, d, e, f)
     elseif b == "council" then
         local names = {}
         for n in (e or ""):gmatch("[^,]+") do names[#names + 1] = n end
-        o = { sid = tonumber(sid), id = tonumber(a), kind = "council", total = tonumber(c) or 30, lm = d, council = names }
+        o = { sid = tonumber(sid), id = tonumber(a), kind = "council", total = tonumber(c) or 30, lm = d, council = names,
+            acks = g == "k" or nil }
         o.link = ItemLink(o.id, f)
     end
     if o and o.sid then
@@ -250,8 +271,16 @@ ns.OnMessage("S", function(m, sid, a, b, c, d, e, f)
     end
 end)
 
-ns.OnMessage("E", function(m, sid)
+-- The loot master's addon has moved on: bids closed (P), or it's over (E).
+local function MovedOn(m, sid)
     if open and tonumber(sid) == open.sid and m.key == open.from then Close() end
+end
+ns.OnMessage("E", MovedOn)
+ns.OnMessage("P", MovedOn)
+
+-- The loot master's addon has our council bid.
+ns.OnMessage("K", function(m, sid, kind)
+    if pending and kind == "B" and tonumber(sid) == pending.sid and m.key == ns.NameKey(pending.lm or "") then pending = nil end
 end)
 
 -- An item the client hadn't loaded, once it has: what you wear, and a council item's own link.
