@@ -751,3 +751,15 @@ test("council members learn whose bids are the candidates: after an off-spec rol
     eq(p[#p][3], "vote")
     eq(p[#p][5], "os")
 end)
+
+test("a vote message older than the newest taken from that councillor is ignored", function()
+    local ns = voting()
+    local s = ns.CouncilSession()
+    wow.message("Doran Pike", "WHISPER", "V", s.sid, "vespera ashward", "fit", 2)
+    wow.message("Doran Pike", "WHISPER", "V", s.sid, "ilsa marrow", "fit", 1) -- late
+    eq(s.votes["doran pike"], "vespera ashward")
+    wow.message("Doran Pike", "WHISPER", "V", s.sid, "ilsa marrow", "fit", 3)
+    eq(s.votes["doran pike"], "ilsa marrow")
+    wow.message("Doran Pike", "WHISPER", "V", s.sid, "vespera ashward", "fit") -- an older addon's
+    eq(s.votes["doran pike"], "vespera ashward")
+end)

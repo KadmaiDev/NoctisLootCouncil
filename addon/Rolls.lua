@@ -487,24 +487,6 @@ local function Hold(m, sid, seconds, link)
     end
 end
 
--- Two loot masters who started an item at the same moment, before either heard of the other's:
--- both addons keep the one started first (the lower session number, then the name), and the
--- other is called off, so no roll counts for both.
-local function Collide(m, sid, link)
-    local mine = ns.NameKey(ns.PlayerName())
-    local function TheirsFirst(ours) return sid < ours or (sid == ours and m.key < (mine or "")) end
-    local r = current
-    if r and r.sid and TheirsFirst(r.sid) then
-        Done(r)
-        ns.Announce(L["%s started %s at the same moment, so the roll for %s is called off: start it again once theirs is done."]:format(m.name, link, r.link))
-        if r.onCancel then r.onCancel() end
-    end
-    local s = ns.CouncilSession and ns.CouncilSession()
-    if s and s.mine and s.phase == "bids" and TheirsFirst(s.sid) and ns.YieldCouncil then
-        ns.YieldCouncil(L["%s started %s at the same moment, so the council for %s is called off: start it again once theirs is done."]:format(m.name, link, s.link))
-    end
-end
-
 ns.OnMessage("S", function(m, sid, a, kind, seconds, _, _, link)
     seconds = tonumber(seconds) or 30
     local item = tonumber(a) and ns.db.items[tonumber(a)]
@@ -514,10 +496,7 @@ ns.OnMessage("S", function(m, sid, a, kind, seconds, _, _, link)
     elseif kind == "council" then
         link = (link and link ~= "" and link) or (item and item.link) or ("item:" .. tostring(a))
         Hold(m, sid, seconds + HOLD_BIDS, link)
-    else
-        return
     end
-    if others and others.key == m.key and others.sid == tonumber(sid) then Collide(m, others.sid, link) end
 end)
 
 ns.OnMessage("P", function(m, sid, phase, seconds)

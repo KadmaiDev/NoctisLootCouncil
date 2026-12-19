@@ -250,16 +250,17 @@ local function Source(guid)
     return "e" .. boss, guid -- a boss opened long after its kill: the corpse is the kill
 end
 
--- The open loot window: { key, at, provisional = { [itemID] = { drops = { db.drops entries }, row } } }.
--- A slot whose source the game doesn't give is kept under one key while the window is open
--- (LOOT_READY and LOOT_OPENED may come on different frames); if a later look gives its source,
--- what was noted is moved to it, so it's still one drop. A new window: LOOT_CLOSED, or should
+-- The open loot window: { key, at, provisional = { [itemID] = { drops = { db.drops entries }, row } },
+-- known = { [itemID] = { src, killKey } } }. A slot whose source the game doesn't give is kept
+-- under one key while the window is open (LOOT_READY and LOOT_OPENED may come on different
+-- frames); if a later look gives its source, what was noted is moved to it, and a later look
+-- that loses it again uses the one given before, so it's still one drop. A new window: LOOT_CLOSED, or should
 -- that not come, a read more than WINDOW_SAME seconds after the last.
 local WINDOW_SAME = 10
 local window
 local function Window()
     if not window or GetTime() - window.at > WINDOW_SAME then
-        window = { key = "window@" .. GetTime(), provisional = {} }
+        window = { key = "window@" .. GetTime(), provisional = {}, known = {} }
     end
     window.at = GetTime()
     return window
@@ -315,7 +316,13 @@ local function ReadLootWindow()
         local src, killKey = Source(guid ~= "?" and guid or nil)
         killKey = killKey or w.key
         for itemID, seen in pairs(list) do
-            if killKey ~= w.key and w.provisional[itemID] then Resolve(w, itemID, src, killKey) end
+            local src, killKey = src, killKey
+            if killKey == w.key and w.known[itemID] then
+                src, killKey = w.known[itemID].src, w.known[itemID].killKey
+            elseif killKey ~= w.key then
+                if w.provisional[itemID] then Resolve(w, itemID, src, killKey) end
+                w.known[itemID] = { src = src, killKey = killKey }
+            end
             local item, new, added = Record(itemID, seen.link, seen.q, inst, src, killKey, "window", seen.n)
             Tell(killKey, itemID, item, new, src, seen.n)
             if killKey == w.key then

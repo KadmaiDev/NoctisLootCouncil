@@ -324,3 +324,19 @@ test("a slot whose source reads only on the second look is one drop, the boss's"
     eq(ns.db.drops[1].src, "e663")
     eq(ns.db.items[17109].from.e663, 1)
 end)
+
+test("a slot whose source reads on the first look but not the second is still one drop, the boss's", function()
+    local ns = start()
+    local CH = wow.link(17109, "Choker of Enlightenment", 4)
+    wow.kill(663, "Lucifron")
+    wow.loot = { { CH, 4, wow.npc(12118) } }
+    wow.fire("LOOT_READY", false)
+    wow.wait(0.5)
+    wow.loot[1][3] = wow.SECRET
+    wow.fire("LOOT_OPENED", false, false)
+    eq(#ns.tonight, 1)
+    eq(ns.tonight[1].boss, "Lucifron")
+    eq(ns.db.items[17109].seen, 1)
+    eq(#ns.db.drops, 1)
+    eq(ns.db.items[17109].from.e663, 1)
+end)

@@ -428,29 +428,6 @@ test("a three-way tie narrowed to two in the re-roll goes on between those two",
     assert(not wow.said():find("changed during the re-roll", 1, true), wow.said())
 end)
 
-test("two loot masters who start at the same moment: the one started first goes on, the other is called off", function()
-    local ns = raid(VESPERA, SEREN)
-    wow.type("/nlc start " .. CHOKER)
-    local mine = ns.CurrentRoll().sid
-    wow.message("Seren Vale", "RAID", "S", mine - 1, HELM, "roll", 30) -- hers was first
-    eq(ns.CurrentRoll(), nil)
-    assert(lastSaid():find("Seren Vale started " .. HELM .. " at the same moment, so the roll for " .. CHOKER .. " is called off", 1, true), lastSaid())
-    wow.message("Seren Vale", "RAID", "E", mine - 1, "")
-    wow.type("/nlc start " .. CHOKER)
-    mine = ns.CurrentRoll().sid
-    wow.message("Seren Vale", "RAID", "S", mine + 1, HELM, "roll", 30) -- ours was first: hers yields
-    assert(ns.CurrentRoll() and ns.CurrentRoll().sid == mine)
-    -- A council taking bids yields the same way.
-    wow.type("/nlc cancel")
-    wow.message("Seren Vale", "RAID", "E", mine + 1, "")
-    wow.type("/nlc council " .. HELM)
-    wow.type("/nlc start " .. HELM)
-    local s = ns.CouncilSession()
-    wow.message("Seren Vale", "RAID", "S", s.sid - 1, CHOKER, "roll", 30)
-    eq(s.phase, "done")
-    assert(lastSaid():find("so the council for " .. HELM .. " is called off", 1, true), lastSaid())
-end)
-
 test("with our own guild unreadable, a winner of unknown rank is flagged without naming anyone", function()
     local was = IsInGuild
     local O = { "Odo", "Fenwick", rank = "Trial" }

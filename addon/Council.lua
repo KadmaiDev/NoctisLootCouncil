@@ -235,6 +235,11 @@ end
 ns.OnMessage("V", function(m, sid, cand, why, seq)
     local s = session
     if not s or tonumber(sid) ~= s.sid or s.phase ~= "vote" or not ns.CanVote(s, m.key) then return end
+    -- Whispers may arrive out of order: one older than the newest taken from them is ignored
+    -- (addons before 0.1.9 number none).
+    seq = tonumber(seq)
+    s.seqs = s.seqs or {}
+    if seq and s.seqs[m.key] and seq <= s.seqs[m.key] then return end
     -- Only for a candidate (an off-spec bidder isn't one while there are main-spec bids).
     if cand ~= "" and not ns.IsCandidate(s, cand) then
         if s.mine then ns.Say(L["%s voted for someone who isn't a candidate, so it doesn't count."]:format(m.name)) end
@@ -248,6 +253,7 @@ ns.OnMessage("V", function(m, sid, cand, why, seq)
     end
     s.votes[m.key] = cand ~= "" and cand or nil
     s.why[m.key] = reasons
+    if seq then s.seqs[m.key] = seq end
     Confirm(s, m, "V", cand, seq)
     Changed()
     if s.mine then
@@ -653,15 +659,6 @@ function ns.StopCouncil()
     local s = session
     if not s or not s.mine or s.phase == "done" or s.phase == "rolloff" then return false end
     if s.phase == "bids" then CloseBids() else Tally(true) end
-    return true
-end
-
--- Calls off our council while it's taking bids: another loot master started first (Rolls.lua).
-function ns.YieldCouncil(why)
-    local s = session
-    if not s or not s.mine or s.phase ~= "bids" then return false end
-    ns.Announce(why)
-    End(s)
     return true
 end
 
