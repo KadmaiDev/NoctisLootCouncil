@@ -409,3 +409,60 @@ test("another loot master's item holds off ours until it ends, they leave, or it
     wow.type("/nlc start " .. CHOKER)
     assert(ns.CurrentRoll())
 end)
+
+test("a three-way tie narrowed to two in the re-roll goes on between those two", function()
+    local ns = raid(VESPERA, TARNIA, BRAN)
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Vespera Ashward", 80)
+    wow.roll("Tarnia Moonwhisper", 80)
+    wow.roll("Bran Holloway", 80)
+    wow.wait(30)
+    wow.roll("Vespera Ashward", 70)
+    wow.roll("Tarnia Moonwhisper", 70)
+    wow.roll("Bran Holloway", 10) -- everyone re-rolled: settles now
+    assert(lastSaid():find("Tie for " .. CHOKER .. ": Tarnia Moonwhisper, Vespera Ashward", 1, true)
+        or lastSaid():find("Tie for " .. CHOKER .. ": Vespera Ashward, Tarnia Moonwhisper", 1, true), lastSaid())
+    wow.roll("Vespera Ashward", 90)
+    wow.roll("Tarnia Moonwhisper", 20)
+    eq(lastSaid(), "Vespera Ashward wins " .. CHOKER .. " (main spec, 90).")
+    assert(not wow.said():find("changed during the re-roll", 1, true), wow.said())
+end)
+
+test("two loot masters who start at the same moment: the one started first goes on, the other is called off", function()
+    local ns = raid(VESPERA, SEREN)
+    wow.type("/nlc start " .. CHOKER)
+    local mine = ns.CurrentRoll().sid
+    wow.message("Seren Vale", "RAID", "S", mine - 1, HELM, "roll", 30) -- hers was first
+    eq(ns.CurrentRoll(), nil)
+    assert(lastSaid():find("Seren Vale started " .. HELM .. " at the same moment, so the roll for " .. CHOKER .. " is called off", 1, true), lastSaid())
+    wow.message("Seren Vale", "RAID", "E", mine - 1, "")
+    wow.type("/nlc start " .. CHOKER)
+    mine = ns.CurrentRoll().sid
+    wow.message("Seren Vale", "RAID", "S", mine + 1, HELM, "roll", 30) -- ours was first: hers yields
+    assert(ns.CurrentRoll() and ns.CurrentRoll().sid == mine)
+    -- A council taking bids yields the same way.
+    wow.type("/nlc cancel")
+    wow.message("Seren Vale", "RAID", "E", mine + 1, "")
+    wow.type("/nlc council " .. HELM)
+    wow.type("/nlc start " .. HELM)
+    local s = ns.CouncilSession()
+    wow.message("Seren Vale", "RAID", "S", s.sid - 1, CHOKER, "roll", 30)
+    eq(s.phase, "done")
+    assert(lastSaid():find("so the council for " .. HELM .. " is called off", 1, true), lastSaid())
+end)
+
+test("with our own guild unreadable, a winner of unknown rank is flagged without naming anyone", function()
+    local was = IsInGuild
+    local O = { "Odo", "Fenwick", rank = "Trial" }
+    local ns = raid(VESPERA, O)
+    IsInGuild = function() return true end
+    local guild = wow.player.guild
+    wow.player.guild = nil -- ours not loaded
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Odo Fenwick", 100)
+    wow.roll("Vespera Ashward", 1)
+    wow.wait(30)
+    IsInGuild, wow.player.guild = was, guild
+    eq(lastSaid(), "Odo Fenwick wins " .. CHOKER .. " (main spec, 100).")
+    assert(printed():find("Couldn't read the guild ranks, so Odo Fenwick rolled as a member; if they're a trial, someone else may have won instead.", 1, true), printed())
+end)

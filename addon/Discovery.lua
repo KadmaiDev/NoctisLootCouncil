@@ -110,7 +110,8 @@ ns.On("PLAYER_LOGIN", function()
 end)
 
 -- Adds a sighting to the list. kind is "window" (n = copies in the window at once), "chat",
--- "roll" or "encounter" (one copy each). Returns the item and whether it was new.
+-- "roll" or "encounter" (one copy each). Returns the item, whether it was new, and the entry
+-- added to db.drops if it added one.
 local function Record(itemID, link, q, inst, src, killKey, kind, n)
     local db = ns.db
     local item = db.items[itemID]
@@ -124,6 +125,7 @@ local function Record(itemID, link, q, inst, src, killKey, kind, n)
     if not item.slot then Kind(item, itemID) end
     item.last = time()
     item.inst = inst or item.inst
+    local added
     if killKey then
         local k = kills[killKey] or {}
         kills[killKey] = k
@@ -135,14 +137,15 @@ local function Record(itemID, link, q, inst, src, killKey, kind, n)
             local add = most - c.counted
             c.counted = most
             item.seen = item.seen + add
-            db.drops[#db.drops + 1] = { id = itemID, at = time(), src = src, inst = inst, n = add }
+            added = { id = itemID, at = time(), src = src, inst = inst, n = add }
+            db.drops[#db.drops + 1] = added
             if src then
                 item.from = item.from or {}
                 item.from[src] = (item.from[src] or 0) + add
             end
         end
     end
-    return item, new
+    return item, new, added
 end
 
 local function BossName(src)
@@ -247,17 +250,40 @@ local function Source(guid)
     return "e" .. boss, guid -- a boss opened long after its kill: the corpse is the kill
 end
 
--- A loot window whose source the game doesn't give: one key while it's open (LOOT_READY and
--- LOOT_OPENED may come on different frames), a new one for the next window (LOOT_CLOSED, or
--- should that not come, a read more than WINDOW_SAME seconds after the last).
+-- The open loot window: { key, at, provisional = { [itemID] = { drops = { db.drops entries }, row } } }.
+-- A slot whose source the game doesn't give is kept under one key while the window is open
+-- (LOOT_READY and LOOT_OPENED may come on different frames); if a later look gives its source,
+-- what was noted is moved to it, so it's still one drop. A new window: LOOT_CLOSED, or should
+-- that not come, a read more than WINDOW_SAME seconds after the last.
 local WINDOW_SAME = 10
-local windowKey, windowAt
-local function WindowKey()
-    if not windowKey or GetTime() - windowAt > WINDOW_SAME then windowKey = "window@" .. GetTime() end
-    windowAt = GetTime()
-    return windowKey
+local window
+local function Window()
+    if not window or GetTime() - window.at > WINDOW_SAME then
+        window = { key = "window@" .. GetTime(), provisional = {} }
+    end
+    window.at = GetTime()
+    return window
 end
-ns.On("LOOT_CLOSED", function() windowKey = nil end)
+ns.On("LOOT_CLOSED", function() window = nil end)
+
+-- An item noted without a source in this window, whose source is known now: its drops, its
+-- boss's count and its row move to that source and kill.
+local function Resolve(w, itemID, src, killKey)
+    local p = w.provisional[itemID]
+    w.provisional[itemID] = nil
+    local item = ns.db.items[itemID]
+    for _, d in ipairs(p.drops) do
+        if src and not d.src then
+            d.src = src
+            item.from = item.from or {}
+            item.from[src] = (item.from[src] or 0) + d.n
+        end
+    end
+    if p.row and src then p.row.boss = BossName(src) end
+    kills[killKey] = kills[killKey] or {}
+    kills[killKey][itemID] = kills[killKey][itemID] or (kills[w.key] or {})[itemID]
+    told[killKey .. ":" .. itemID] = told[killKey .. ":" .. itemID] or p.row
+end
 
 local function ReadLootWindow()
     if not ns.db then return end
@@ -284,12 +310,20 @@ local function ReadLootWindow()
             end
         end
     end
+    local w = Window()
     for guid, list in pairs(found) do
         local src, killKey = Source(guid ~= "?" and guid or nil)
-        killKey = killKey or WindowKey()
+        killKey = killKey or w.key
         for itemID, seen in pairs(list) do
-            local item, new = Record(itemID, seen.link, seen.q, inst, src, killKey, "window", seen.n)
+            if killKey ~= w.key and w.provisional[itemID] then Resolve(w, itemID, src, killKey) end
+            local item, new, added = Record(itemID, seen.link, seen.q, inst, src, killKey, "window", seen.n)
             Tell(killKey, itemID, item, new, src, seen.n)
+            if killKey == w.key then
+                local p = w.provisional[itemID] or { drops = {} }
+                w.provisional[itemID] = p
+                if added then p.drops[#p.drops + 1] = added end
+                p.row = told[killKey .. ":" .. itemID]
+            end
         end
     end
 end

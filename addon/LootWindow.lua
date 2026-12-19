@@ -46,9 +46,10 @@ end
 -- What each drop is doing
 ---------------------------------------------------------------------------
 -- Tonight's awards matched to tonight's drops copy by copy: an award made from a drop's row
--- goes to that drop (award.drop is its time); any other to the oldest drop of that item,
--- looted before it, with a copy left. So a drop of two copies stays open after the first is
--- handed out. drop -> { award, ... }
+-- goes to that drop (award.drop is its time); any other (a command, or another loot master's,
+-- shared) to the oldest drop of that item, looted before it, with a copy left, from the boss
+-- it names if one has. So a drop of two copies stays open after the first is handed out.
+-- drop -> { award, ... }
 local function Handed()
     local out, list, log = {}, ns.tonight, ns.db.log
     for _, drop in ipairs(list) do out[drop] = {} end
@@ -70,12 +71,16 @@ local function Handed()
         if not placed then loose[#loose + 1] = e end
     end
     for _, e in ipairs(loose) do
+        local best
         for _, drop in ipairs(list) do
-            local got = out[drop]
-            if drop.id == e.id and drop.at <= e.at and #got < drop.n then
-                got[#got + 1] = e
-                break
+            if drop.id == e.id and drop.at <= e.at and #out[drop] < drop.n then
+                if e.boss and drop.boss == e.boss then best = drop break end
+                best = best or drop
             end
+        end
+        if best then
+            local got = out[best]
+            got[#got + 1] = e
         end
     end
     return out

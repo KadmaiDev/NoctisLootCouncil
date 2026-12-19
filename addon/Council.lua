@@ -59,13 +59,22 @@ for i, r in ipairs(ns.VOTE_REASONS) do REASON[r.key] = i end
 --   key] = true } (this player's ticks), phase = "bids"|"vote"|"rolloff"|"done", mine = true on
 --   the loot master's addon, ends = time() the phase ends, winner, pool = "ms"|"os" (whose bids
 --   are the candidates: main spec, or off spec when nobody bid main spec), drop (the drop it's
---   for), acks = true if the loot master's addon confirms (0.1.9 on), confirmed = the vote it
---   confirmed for us, expires = when a council member's copy gives up waiting }
+--   for), acks = true if the loot master's addon confirms (0.1.9 on), sent = the number of our
+--   last vote message, confirmed = the number of the last one it confirmed, expires = when a
+--   council member's copy gives up waiting }
 -- bid = { name, key, unit, resp = "ms"|"os", tags, note, gear = { itemIDs }, roll }
 local session
 local token = 0
 
-function ns.CouncilSession() return session end
+local Retire, Expires
+
+-- The session, if any. A council member's copy that has gone quiet (its loot master left, or
+-- its next step is long overdue) is ended first, so nothing waits on it: the windows, /nlc
+-- start, Disenchant.
+function ns.CouncilSession()
+    if session and ns.CouncilStale and ns.CouncilStale(session) then Retire(session) end
+    return session
+end
 
 -- Forgets the session without a word (the preview ending).
 function ns.DropCouncil()
@@ -164,8 +173,9 @@ local function AddBid(m, resp, tags, note, gear, roll)
 end
 
 -- The loot master's addon says it has taken a bid or vote: K sid, "B"|"V", what it took.
-local function Confirm(s, m, kind, value)
-    if s.mine then ns.SendTo({ m.name }, "K", s.sid, kind, value or "") end
+-- A vote carries its own number, sent back with its K, so each change is confirmed by its own.
+local function Confirm(s, m, kind, value, seq)
+    if s.mine then ns.SendTo({ m.name }, "K", s.sid, kind, value or "", seq or "") end
 end
 
 ns.OnMessage("B", function(m, sid, resp, tags, note, _, gear) -- _: 0.1.0's upgrade %, ignored
@@ -183,7 +193,7 @@ end)
 -- the group, or its next step is long overdue (a lost message, or they went offline)?
 function ns.CouncilStale(s)
     if not s or s.mine or s.phase == "done" then return false end
-    return time() > (s.expires or 0) or not ns.GroupMember(s.lm)
+    return time() > (s.expires or 0) or (not ns.previewing and not ns.GroupMember(s.lm))
 end
 
 -- Raiders without the addon bid by rolling; a roll from someone who bid with the pop-up is
@@ -222,7 +232,7 @@ local function Reasons(text)
     return keys
 end
 
-ns.OnMessage("V", function(m, sid, cand, why)
+ns.OnMessage("V", function(m, sid, cand, why, seq)
     local s = session
     if not s or tonumber(sid) ~= s.sid or s.phase ~= "vote" or not ns.CanVote(s, m.key) then return end
     -- Only for a candidate (an off-spec bidder isn't one while there are main-spec bids).
@@ -238,7 +248,7 @@ ns.OnMessage("V", function(m, sid, cand, why)
     end
     s.votes[m.key] = cand ~= "" and cand or nil
     s.why[m.key] = reasons
-    Confirm(s, m, "V", cand)
+    Confirm(s, m, "V", cand, seq)
     Changed()
     if s.mine then
         local _, n = ns.Tally(s)
@@ -258,17 +268,20 @@ end
 -- Votes are never sent raid-wide: if a whisper fails, the council member is told. One that
 -- didn't reach the loot master isn't shown as cast (Comms.lua's SendTo doesn't deliver it to
 -- ourselves either), so the same click tries again.
-local function VoteSent(s, missed, cand)
+-- Sends our vote (cand nil takes it back), numbered.
+local function SendVote(s, cand, why)
+    s.sent = (s.sent or 0) + 1
+    local seq = s.sent
+    local missed = ns.SendTo(Recipients(s), "V", s.sid, cand or "", cand and concat(why, ",") or "", seq)
     if missed then
         ns.Say(L["Couldn't send your vote privately to %s. Whisper the loot master your vote and why; they can award it with /nlc award."]:format(concat(missed, ", ")))
         if ns.NameKey(missed[1]) == ns.NameKey(s.lm) then return false end
     end
-    -- The loot master's addon says when it has it; if it doesn't in a few seconds, the vote
-    -- may not count, and the council member is told while there's time to whisper.
+    -- The loot master's addon says when it has this one; if it doesn't in a few seconds, the
+    -- vote may not count, and the council member is told while there's time to whisper.
     if s.acks and not s.mine and C_Timer and C_Timer.After then
-        local want = cand or ""
         C_Timer.After(CONFIRM, function()
-            if session == s and s.phase == "vote" and s.confirmed ~= want and (s.votes[Me()] or "") == want then
+            if session == s and s.phase == "vote" and s.sent == seq and s.confirmed ~= seq then
                 ns.Say(L["The loot master's addon hasn't confirmed your vote. Whisper them your vote and why, in case it didn't get there."])
                 Changed()
             end
@@ -277,10 +290,10 @@ local function VoteSent(s, missed, cand)
     return true
 end
 
--- Has the loot master's addon taken our vote as it is now? (Before 0.1.9 it never says.)
+-- Has the loot master's addon taken our last vote message? (Before 0.1.9 it never says.)
 function ns.VoteConfirmed(s)
-    if not s.acks or s.mine then return true end
-    return s.confirmed == (s.votes[Me()] or "")
+    if not s.acks or s.mine or not s.sent then return true end
+    return s.confirmed == s.sent
 end
 
 -- This council member's vote (nil takes it back). A vote needs at least one reason ticked.
@@ -292,7 +305,7 @@ function ns.Vote(candKey)
         ns.Say(L["Tick at least one reason first: it's posted in the loot log."])
         return false
     end
-    return VoteSent(s, ns.SendTo(Recipients(s), "V", s.sid, candKey or "", candKey and concat(why, ",") or ""), candKey)
+    return SendVote(s, candKey, why)
 end
 
 -- Ticks or unticks a reason; a vote already cast is sent again with the new reasons.
@@ -303,7 +316,7 @@ function ns.SetVoteReason(key, on)
     s.myWhy[key] = on or nil
     local cand = s.phase == "vote" and s.votes[Me()]
     if cand and #MyWhy(s) > 0 then
-        VoteSent(s, ns.SendTo(Recipients(s), "V", s.sid, cand, concat(MyWhy(s), ",")), cand)
+        SendVote(s, cand, MyWhy(s))
     end
     Changed()
 end
@@ -372,7 +385,7 @@ end
 -- award), roll off again, or call it off. Council members' windows follow.
 local function BackToVote(s)
     Phase(s, "vote")
-    ns.Broadcast("P", s.sid, "vote", "")
+    ns.Broadcast("P", s.sid, "vote", "", s.pool or "ms")
 end
 
 function ns.CouncilAward(candKey, reason, roll)
@@ -431,7 +444,7 @@ local function RollOff(s, keys, reasonFmt, single)
             ns.Say(L["The roll-off for %s is off. Award it from the council window (or /nlc award), roll off again, or /nlc cancel."]:format(s.link))
         end })
     if ok then
-        ns.Broadcast("P", s.sid, "rolloff", 30) -- pop-ups close; council members stop voting
+        ns.Broadcast("P", s.sid, "rolloff", 30, s.pool or "ms") -- pop-ups close; council members stop voting
     else
         ns.Say(L["A roll is running; finish it, then award %s from the council window."]:format(s.link))
         BackToVote(s)
@@ -497,7 +510,7 @@ local function CloseBids()
     s.pool = "ms"
     Phase(s, "vote", VOTE)
     ns.Announce(L["Bids closed for %s: %d main spec. The council has %d minutes."]:format(s.link, #ms, VOTE / 60))
-    ns.Broadcast("P", s.sid, "vote", VOTE) -- nothing private: the vote has started
+    ns.Broadcast("P", s.sid, "vote", VOTE, "ms") -- nothing private: the vote has started
     After(VOTE, function() Tally(true) end)
 end
 
@@ -643,6 +656,15 @@ function ns.StopCouncil()
     return true
 end
 
+-- Calls off our council while it's taking bids: another loot master started first (Rolls.lua).
+function ns.YieldCouncil(why)
+    local s = session
+    if not s or not s.mine or s.phase ~= "bids" then return false end
+    ns.Announce(why)
+    End(s)
+    return true
+end
+
 function ns.CancelCouncil()
     local s = session
     if not s or not s.mine or s.phase == "done" or s.phase == "rolloff" then return false end
@@ -666,6 +688,20 @@ end
 ---------------------------------------------------------------------------
 -- A council member's side: the session from the loot master's messages
 ---------------------------------------------------------------------------
+-- A council member's copy waits this long for the next step, then ends by itself.
+Expires = function(s, seconds)
+    s.expires = time() + seconds
+    if C_Timer and C_Timer.After then
+        C_Timer.After(seconds + 1, function() ns.CouncilSession() end)
+    end
+end
+
+Retire = function(s)
+    s.phase, s.ends = "done", nil
+    token = token + 1
+    ns.Say(L["Nothing more from %s about %s, so the council on it is over here."]:format(s.lm, s.link))
+    Changed()
+end
 ns.OnMessage("S", function(m, sid, id, kind, seconds, lm, council, link, acks)
     if kind ~= "council" then return end
     -- Only from the loot master it names, who must be able to run the loot.
@@ -687,31 +723,34 @@ ns.OnMessage("S", function(m, sid, id, kind, seconds, lm, council, link, acks)
     session = { sid = sid, id = id, link = link and link ~= "" and link or (item and item.link) or ("item:" .. tostring(id)),
         lm = lm, council = names, voters = voters, bids = {}, votes = {}, why = {}, acks = acks == "k" or nil }
     seconds = tonumber(seconds) or BIDS
+    Expires(session, seconds + LATE) -- first: showing the window asks whether it has gone quiet
     Phase(session, "bids", seconds)
-    session.expires = time() + seconds + LATE
     if ns.ShowCouncilWindow then ns.ShowCouncilWindow() end
 end)
 
 -- The loot master's addon moves on: to the vote (with its time, or none: the loot master
--- decides), or a roll-off (no votes while it runs).
-ns.OnMessage("P", function(m, sid, phase, seconds)
+-- decides), or a roll-off (no votes while it runs); with who the candidates are (main or off
+-- spec bidders).
+ns.OnMessage("P", function(m, sid, phase, seconds, pool)
     local s = session
     if not s or s.mine or tonumber(sid) ~= s.sid or m.key ~= ns.NameKey(s.lm) then return end
     seconds = tonumber(seconds)
+    if pool == "ms" or pool == "os" then s.pool = pool end
     if phase == "vote" then
+        Expires(s, (seconds or VOTE) + LATE)
         Phase(s, "vote", seconds)
-        s.expires = time() + (seconds or VOTE) + LATE
     elseif phase == "rolloff" then
+        Expires(s, ROLLOFF_HOLD)
         Phase(s, "rolloff")
-        s.expires = time() + ROLLOFF_HOLD
     end
 end)
 
--- The loot master's addon has taken our vote.
-ns.OnMessage("K", function(m, sid, kind, value)
+-- The loot master's addon has taken our vote message with this number.
+ns.OnMessage("K", function(m, sid, kind, value, seq)
     local s = session
     if not s or tonumber(sid) ~= s.sid or kind ~= "V" or m.key ~= ns.NameKey(s.lm) then return end
-    s.confirmed = value or ""
+    seq = tonumber(seq)
+    if seq and seq > (s.confirmed or 0) then s.confirmed = seq end
     Changed()
 end)
 

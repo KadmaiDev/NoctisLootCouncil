@@ -553,7 +553,7 @@ test("a vote shows as sent until the loot master's addon confirms it; unconfirme
     ns.Vote("ilsa marrow")
     local s = ns.CouncilSession()
     eq(ns.VoteConfirmed(s), false)
-    wow.message("Seren Vale", "WHISPER", "K", 301, "V", "ilsa marrow")
+    wow.message("Seren Vale", "WHISPER", "K", 301, "V", "ilsa marrow", 1)
     eq(ns.VoteConfirmed(s), true)
     wow.wait(6)
     eq(printed(), "")
@@ -587,7 +587,8 @@ test("a council member's copy ends when its loot master leaves, or when its next
     wow.message("Doran Pike", "RAID", "S", 402, 18000, "council", 30, "Doran Pike", "Doran Pike,Kadmai Moonwhisper", SASH, "k")
     eq(ns.CouncilSession().sid, 401, "not yet")
     wow.wait(60)
-    eq(ns.CouncilStale(ns.CouncilSession()), true)
+    eq(ns.CouncilSession().phase, "done", "ended by itself")
+    assert(printed():find("Nothing more from Seren Vale about " .. SASH, 1, true), printed())
     wow.message("Doran Pike", "RAID", "S", 402, 18000, "council", 30, "Doran Pike", "Doran Pike,Kadmai Moonwhisper", SASH, "k")
     eq(ns.CouncilSession().sid, 402)
     DORAN.assist = nil
@@ -679,4 +680,74 @@ test("/nlc councillors is this character's own, and only those in the group sit 
     wow.player[1], wow.player[2] = "Kadmai", "Aetherveil"
     local list, from = wow.ns.Council()
     assert(from ~= "set", from)
+end)
+
+test("each vote change is confirmed by its own: a lost or late confirmation of another doesn't count", function()
+    local ns = member(true)
+    local s = ns.CouncilSession()
+    ns.Vote("ilsa marrow")                                              -- 1
+    wow.message("Seren Vale", "WHISPER", "K", 301, "V", "ilsa marrow", 1)
+    eq(ns.VoteConfirmed(s), true)
+    ns.Vote("vespera ashward")                                          -- 2: taken, its K lost
+    ns.Vote("ilsa marrow")                                              -- 3: lost
+    eq(ns.VoteConfirmed(s), false, "the K for 1 doesn't confirm 3")
+    wow.message("Seren Vale", "WHISPER", "K", 301, "V", "vespera ashward", 2) -- late
+    eq(ns.VoteConfirmed(s), false, "nor does the late K for 2")
+    clearPrinted()
+    wow.wait(6)
+    assert(printed():find("hasn't confirmed your vote", 1, true), printed())
+    -- A reason ticked sends it again, with a number of its own.
+    ns.SetVoteReason("fit", true)                                       -- 4
+    wow.message("Seren Vale", "WHISPER", "K", 301, "V", "ilsa marrow", 3)
+    eq(ns.VoteConfirmed(s), false)
+    wow.message("Seren Vale", "WHISPER", "K", 301, "V", "ilsa marrow", 4)
+    eq(ns.VoteConfirmed(s), true)
+    local v = wow.messages("V")
+    eq(v[#v][5], "4")
+end)
+
+test("the loot master's addon echoes each vote's number", function()
+    local ns = voting()
+    wow.message("Doran Pike", "WHISPER", "V", ns.CouncilSession().sid, "ilsa marrow", "fit", 7)
+    local k = wow.messages("K")
+    eq(k[#k][5], "7")
+end)
+
+test("a council member's copy whose end never came ends by itself: nothing waits on it", function()
+    local ns = start()
+    wow.raid({ SEREN, DORAN, ILSA })
+    wow.message("Seren Vale", "RAID", "S", 501, 18000, "council", 30, "Seren Vale", "Seren Vale,Kadmai Moonwhisper", SASH, "k")
+    wow.message("Seren Vale", "RAID", "P", 501, "vote", 300, "ms")
+    local s = ns.CouncilSession()
+    wow.wait(300 + 60 + 2) -- the end was lost; Seren is still in the group
+    eq(s.phase, "done")
+    assert(printed():find("Nothing more from Seren Vale about " .. SASH, 1, true), printed())
+end)
+
+test("council members learn whose bids are the candidates: after an off-spec roll-off is called off, off spec", function()
+    local ns = member(true)
+    local s = ns.CouncilSession()
+    -- (member() had two main-spec bids; this item had off-spec ones only.)
+    s.bids = {}
+    wow.message("Ilsa Marrow", "WHISPER", "B", 301, "os", "", "", "", "")
+    wow.message("Vespera Ashward", "WHISPER", "B", 301, "os", "", "", "", "")
+    eq(#ns.CouncilPool(s), 0, "no bids taken after bids closed")
+    s.phase = "bids"
+    wow.message("Ilsa Marrow", "WHISPER", "B", 301, "os", "", "", "", "")
+    wow.message("Vespera Ashward", "WHISPER", "B", 301, "os", "", "", "", "")
+    wow.message("Seren Vale", "RAID", "P", 301, "rolloff", 30, "os")
+    wow.message("Seren Vale", "RAID", "P", 301, "vote", "", "os")
+    eq(table.concat(ns.CouncilPool(s), ","), "ilsa marrow,vespera ashward")
+    eq(ns.Vote("ilsa marrow"), true)
+    eq(s.votes["kadmai moonwhisper"], "ilsa marrow")
+    -- The loot master's side sends the pool with it.
+    ns = lootMaster()
+    wow.type("/nlc start " .. SASH)
+    bid("Bran Holloway", "os")
+    wow.roll("Odo Fenwick", 20, 99)
+    wow.wait(30)
+    wow.type("/nlc cancel")
+    local p = wow.messages("P")
+    eq(p[#p][3], "vote")
+    eq(p[#p][5], "os")
 end)

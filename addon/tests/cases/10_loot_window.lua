@@ -345,3 +345,26 @@ test("an award goes to the drop it was started from: the older one's boss, and t
     eq(ns.db.log[2].boss, "Gehennas")
     assert(ns.DropState(second):find("^Done"), ns.DropState(second))
 end)
+
+test("another loot master's award is matched to the drop of the boss it names", function()
+    local ns = start()
+    wow.leader = true
+    local SEREN = { "Seren", "Vale", rank = "Officer", class = "PRIEST", assist = true }
+    wow.raid({ VESPERA, BRAN, SEREN })
+    wow.kill(663, "Lucifron")
+    wow.open({ { CHOKER, 4, wow.npc(12118) } })
+    wow.close()
+    wow.wait(120)
+    wow.kill(664, "Gehennas")
+    wow.open({ { CHOKER, 4, wow.npc(12259) } })
+    wow.close()
+    local first, second = ns.tonight[1], ns.tonight[2]
+    wow.wait(5)
+    -- Seren gave out the newer copy first; its award comes shared, with its boss and no row.
+    wow.fire("CHAT_MSG_ADDON", "NoctisLS", "1:1:1:" .. ns.Encode("LA", "Noctis", 17109, CHOKER, "Bran Holloway", "MAGE",
+        time(), "ms", 60, "", "Molten Core", "Gehennas", 1, 0, "", "Seren Vale"), "RAID", "Seren Vale", "", 0, 0, "", 0)
+    eq(#ns.db.log, 1)
+    assert(ns.DropState(second):find("^Done"), ns.DropState(second))
+    assert(not ns.DropState(first):find("^Done"), ns.DropState(first))
+    eq(ns.OpenDrop(17109), first)
+end)

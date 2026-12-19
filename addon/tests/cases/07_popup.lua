@@ -226,3 +226,37 @@ test("a council bid the loot master's addon doesn't confirm becomes a roll while
     wow.wait(10)
     eq(wow.rolled, nil)
 end)
+
+-- 07_popup
+test("an unconfirmed bid whose bids closed, or whose item gave way to another, never rolls", function()
+    raider()
+    wow.message("Seren Vale", "RAID", "S", 220, 18000, "council", 30, "Seren Vale", "Seren Vale,Doran Pike", SASH, "k")
+    popup().ms:Click()
+    wow.wait(2)
+    wow.message("Seren Vale", "RAID", "P", 220, "vote", 300, "ms") -- closed early, our K lost
+    assert(printed():find("didn't confirm your bid before bids closed", 1, true), printed())
+    wow.message("Seren Vale", "RAID", "S", 221, HELM, "roll", 30) -- the next item
+    wow.wait(10)
+    eq(wow.rolled, nil)
+    -- An item called off and another started before the five seconds: the same.
+    wow.message("Seren Vale", "RAID", "S", 222, 18000, "council", 30, "Seren Vale", "Seren Vale,Doran Pike", SASH, "k")
+    popup().ms:Click()
+    wow.wait(1)
+    wow.message("Seren Vale", "RAID", "S", 223, HELM, "roll", 30)
+    wow.wait(10)
+    eq(wow.rolled, nil)
+end)
+
+test("the loot master's own council bid is confirmed as it's sent: no roll", function()
+    local ns = start()
+    wow.leader = true
+    wow.raid({ SEREN, DORAN })
+    wow.type("/nlc councillors Seren Vale, Kadmai Moonwhisper")
+    wow.type("/nlc council " .. SASH)
+    wow.type("/nlc start " .. SASH)
+    assert(popup():IsShown())
+    popup().ms:Click()
+    eq(ns.CouncilSession().bids["kadmai moonwhisper"].resp, "ms")
+    wow.wait(6)
+    eq(wow.rolled, nil)
+end)

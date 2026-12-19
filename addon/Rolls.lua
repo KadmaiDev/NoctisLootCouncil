@@ -259,11 +259,12 @@ local function Award(r, e)
     ns.Announce(L["%s wins %s (%s, %d)."]:format(e.name, r.link, Describe(e), e.r[#e.r]))
 end
 
--- Those level with the leader after the first round (fresh standings, those in the group).
-local function Leaders(list)
+-- Those level with the leader over the rounds before this one (fresh standings, those in the
+-- group): who should be re-rolling now.
+local function Leaders(list, rounds)
     local out = {}
     for _, e in ipairs(list) do
-        if e.gone or Before(list[1], e, 1) then break end
+        if e.gone or Before(list[1], e, rounds) then break end
         out[e.key] = true
     end
     return out
@@ -282,7 +283,7 @@ Finish = function()
     local list = Standings(r)
     -- A tie being re-rolled whose players aren't level any more (an award or undo arrived, or
     -- one of them left): it starts again from everyone's first roll.
-    if r.tied and not SameSet(Leaders(list), r.tied) then
+    if r.tied and not SameSet(Leaders(list, r.round - 1), r.tied) then
         for _, e in pairs(r.rolls) do e.r = { e.r[1] } end
         r.round, r.tied = 1, nil
         ns.Announce(L["The standings for %s changed during the re-roll, so the first rolls decide again."]:format(r.link))
@@ -316,12 +317,18 @@ Finish = function()
     if #tied == 1 then
         -- A rank the game never gave: counted as a member, which the loot master should know
         -- when a member rolled in the same tier.
+        -- when someone who may be a member rolled in the same tier (named if the game says so).
         if top.trialUnknown and not r.only then
+            local sure, maybe
             for _, e in ipairs(list) do
-                if e ~= top and e.tier == top.tier and not e.trial and not e.trialUnknown then
-                    ns.Say(L["Couldn't read %s's guild rank, so they rolled as a member; if they're a trial, %s would win instead."]:format(top.name, e.name))
-                    break
+                if e ~= top and e.tier == top.tier and not e.trial then
+                    if e.trialUnknown then maybe = maybe or e else sure = sure or e end
                 end
+            end
+            if sure then
+                ns.Say(L["Couldn't read %s's guild rank, so they rolled as a member; if they're a trial, %s would win instead."]:format(top.name, sure.name))
+            elseif maybe then
+                ns.Say(L["Couldn't read the guild ranks, so %s rolled as a member; if they're a trial, someone else may have won instead."]:format(top.name))
             end
         end
         Done(r)
@@ -480,14 +487,37 @@ local function Hold(m, sid, seconds, link)
     end
 end
 
+-- Two loot masters who started an item at the same moment, before either heard of the other's:
+-- both addons keep the one started first (the lower session number, then the name), and the
+-- other is called off, so no roll counts for both.
+local function Collide(m, sid, link)
+    local mine = ns.NameKey(ns.PlayerName())
+    local function TheirsFirst(ours) return sid < ours or (sid == ours and m.key < (mine or "")) end
+    local r = current
+    if r and r.sid and TheirsFirst(r.sid) then
+        Done(r)
+        ns.Announce(L["%s started %s at the same moment, so the roll for %s is called off: start it again once theirs is done."]:format(m.name, link, r.link))
+        if r.onCancel then r.onCancel() end
+    end
+    local s = ns.CouncilSession and ns.CouncilSession()
+    if s and s.mine and s.phase == "bids" and TheirsFirst(s.sid) and ns.YieldCouncil then
+        ns.YieldCouncil(L["%s started %s at the same moment, so the council for %s is called off: start it again once theirs is done."]:format(m.name, link, s.link))
+    end
+end
+
 ns.OnMessage("S", function(m, sid, a, kind, seconds, _, _, link)
     seconds = tonumber(seconds) or 30
+    local item = tonumber(a) and ns.db.items[tonumber(a)]
     if kind == "roll" then
-        Hold(m, sid, seconds + HOLD_ROLL, a)
+        link = a
+        Hold(m, sid, seconds + HOLD_ROLL, link)
     elseif kind == "council" then
-        local item = tonumber(a) and ns.db.items[tonumber(a)]
-        Hold(m, sid, seconds + HOLD_BIDS, (link and link ~= "" and link) or (item and item.link) or ("item:" .. tostring(a)))
+        link = (link and link ~= "" and link) or (item and item.link) or ("item:" .. tostring(a))
+        Hold(m, sid, seconds + HOLD_BIDS, link)
+    else
+        return
     end
+    if others and others.key == m.key and others.sid == tonumber(sid) then Collide(m, others.sid, link) end
 end)
 
 ns.OnMessage("P", function(m, sid, phase, seconds)

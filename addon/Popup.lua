@@ -74,6 +74,16 @@ local function Tags()
     return concat(list, ",")
 end
 
+-- Our unconfirmed council bid is no longer worth a roll: its bids closed, another item started,
+-- or we left. Said if it was a bid (not a pass), so the raider can whisper the loot master.
+local function DropPending()
+    local p = pending
+    pending = nil
+    if p and p.resp ~= "pass" and not p.quiet then
+        ns.Say(L["The loot master's addon didn't confirm your bid before bids closed: whisper the loot master."])
+    end
+end
+
 local function Choose(resp)
     local o = open
     if not o then return end
@@ -83,9 +93,14 @@ local function Choose(resp)
         local note = (frame.note:GetText() or ""):sub(1, ns.NOTE_MAX)
         local names = { o.lm }
         for _, n in ipairs(o.council) do names[#names + 1] = n end
+        -- Waiting for the loot master's addon to confirm it, from before it's sent: our own (as
+        -- the loot master) is confirmed while it's being sent.
+        local p = o.acks and C_Timer and C_Timer.After and { sid = o.sid, resp = resp, ends = o.ends, lm = o.lm } or nil
+        pending = p
         -- The empty field is where 0.1.0 sent an upgrade %, kept so its council windows still read the rest.
         local missed = ns.SendTo(names, "B", o.sid, resp, resp == "pass" and "" or Tags(), resp == "pass" and "" or note,
             "", ns.WornIDs(o.link))
+        if missed and pending == p then pending = nil end
         -- Not everyone got it privately: a roll is a bid everyone's addon reads, without the
         -- tags and note (kept private), as if bidding without the addon.
         if missed and resp ~= "pass" then
@@ -93,11 +108,9 @@ local function Choose(resp)
             Roll(resp == "ms" and 100 or 99)
         elseif missed then
             ns.Say(L["Couldn't send your pass to %s."]:format(concat(missed, ", ")))
-        elseif o.acks and C_Timer and C_Timer.After then
+        elseif p and pending == p then
             -- Sent: the loot master's addon says when it has it. If it doesn't, a roll while
-            -- there's still time (a pass needs nothing).
-            local p = { sid = o.sid, resp = resp, ends = o.ends, lm = o.lm }
-            pending = p
+            -- bids are still open (a pass needs nothing).
             C_Timer.After(ns.CONFIRM or 5, function()
                 if pending ~= p then return end
                 pending = nil
@@ -248,7 +261,9 @@ local function Show(o)
 end
 
 ns.OnMessage("S", function(m, sid, a, b, c, d, e, f, g)
-    if ns.db.popupOff or not ns.MayRunLoot(m.unit) then return end
+    if not ns.MayRunLoot(m.unit) then return end
+    if pending and tonumber(sid) ~= pending.sid then DropPending() end -- another item now
+    if ns.db.popupOff then return end
     -- A roll:    sid, link, "roll", seconds
     -- A council: sid, itemID, "council", seconds, loot master, council names, link (may be missing)
     -- A council's bids go to the loot master it names, so that must be who sent it.
@@ -273,6 +288,7 @@ end)
 
 -- The loot master's addon has moved on: bids closed (P), or it's over (E).
 local function MovedOn(m, sid)
+    if pending and tonumber(sid) == pending.sid and m.key == ns.NameKey(pending.lm or "") then DropPending() end
     if open and tonumber(sid) == open.sid and m.key == open.from then Close() end
 end
 ns.OnMessage("E", MovedOn)
@@ -301,7 +317,20 @@ ns.On("GET_ITEM_INFO_RECEIVED", function(id)
 end)
 
 function ns.PopupOpen() return open end
-function ns.PopupClose() Close() end
+-- Closes it and forgets an unconfirmed bid (the preview starting or ending).
+function ns.PopupClose()
+    if pending then pending.quiet = true end
+    DropPending()
+    Close()
+end
+
+-- Out of the group: nothing to roll for.
+ns.On("GROUP_ROSTER_UPDATE", function()
+    if pending and not (IsInGroup and IsInGroup()) then
+        pending.quiet = true
+        DropPending()
+    end
+end)
 function ns.PopupChoose(resp) Choose(resp) end
 
 ns.Command("popup", function(text)
