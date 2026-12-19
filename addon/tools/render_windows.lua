@@ -43,6 +43,11 @@ for _, step in ipairs(steps) do
         ns.StartItem(279486, ns.db.items[279486].link, "council")
     elseif step == "pick" then -- the loot master's window: who disenchants
         NoctisLootCouncilLoot.disenchanter:Click()
+    elseif step == "won" then -- the raider's pop-up again, having won a main-spec item tonight
+        local me = ns.PlayerName()
+        ns.db.log[#ns.db.log + 1] = { id = 279517, link = wow.link(279517, "Girdle of the Fallen Crusader", 4), who = me,
+            how = "ms", at = time() - 600 }
+        ns.Receive(ns.PreviewMember(ns.NameKey("Seren Vale")), "S", ns.NewSession(), wow.link(278555, "Hammer of the Vigil", 4), "roll", 30, "2")
     elseif step == "closepopup" then
         ns.PopupClose()
     elseif step:match("^hide:") then

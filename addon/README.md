@@ -39,7 +39,7 @@ Who wins, by the guild's rules:
 2. Within those, **members beat trials**: a trial wins only if no member rolled the same kind of roll. Socials count as members.
 3. Then the **highest roll**. A tie for first is rolled again by those tied.
 
-Only each player's first roll counts. Main-spec wins count as "tonight's" for 12 hours, or until `/nlc newnight`. Second main spec is the guild's rule and on by default; `/nlc secondms off` turns it off on the loot master's addon (every main-spec roll then counts the same), `/nlc secondms on` puts it back.
+Only each player's first roll counts. Main-spec wins count as "tonight's" for 12 hours, or until `/nlc newnight`. Second main spec is the guild's rule and on by default; `/nlc secondms off` turns it off on the loot master's addon (every main-spec roll then counts the same), `/nlc secondms on` puts it back. While it's on, a raider who has won a main-spec item tonight sees it on the roll pop-up, with a reminder that they can still roll main spec, after those who haven't won one (from the awards their addon has: everyone's since 0.1.8, when the loot master has the addon too).
 
 Tiers are worked out when the time is up, from the loot log as it is then: a win shared by another loot master's addon, or one taken back, during the roll counts. Someone who has left the group by then isn't awarded it. If the game never says whether someone is a trial, they roll as a member, and the loot master is told if that decided it. While another leader or assistant has an item running, the addon won't start one, so the same rolls are never taken for two items.
 

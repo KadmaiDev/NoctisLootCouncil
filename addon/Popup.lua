@@ -22,6 +22,7 @@ local INNER = WIDTH - 2 * PAD
 local Y_ITEM, Y_WEAR, Y_BODY = -ns.HEADER - 14, -ns.HEADER - 66, -ns.HEADER - 92
 local FOOT = 50 -- under the buttons: the small print and the bar
 local HEIGHT = -Y_BODY + 30 + FOOT
+local WON_HEIGHT = 56 -- the note for someone who's won tonight, above the buttons
 
 local frame
 local open -- { sid, id, link, kind, lm, council = { names }, ends, acks }
@@ -186,6 +187,14 @@ local function CreateWindow()
         cell:SetScript("OnLeave", ns.HideTip)
         f.worn[i] = cell
     end
+    -- A roll for a raider who's won a main-spec item tonight: they can still roll, after others.
+    f.won = ns.Panel(f, "running")
+    f.won:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, Y_BODY)
+    f.won:SetSize(INNER, WON_HEIGHT)
+    f.won.text = ns.Label(f.won, "GameFontHighlightSmall")
+    f.won.text:SetPoint("TOPLEFT", f.won, "TOPLEFT", 10, -8)
+    f.won.text:SetWidth(INNER - 20)
+    f.won.text:SetJustifyH("LEFT")
     -- A council item: its banner, what to do, the tags and a note.
     f.banner = ns.Panel(f, "warn")
     f.banner:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, Y_BODY)
@@ -238,7 +247,15 @@ local function Show(o)
     open = o
     local f = frame
     local council = o.kind == "council"
-    f:SetHeight(council and f.councilHeight or HEIGHT)
+    -- Won a main-spec item tonight (from the awards this addon has: its own and, since 0.1.8,
+    -- those shared in the raid), with the loot master's rule on.
+    local _, won = ns.WonTonight(ns.NameKey(ns.PlayerName()))
+    won = not council and o.second and won
+    if won then
+        f.won.text:SetText(L["You've won %s tonight. You can still roll main spec: those who haven't won one yet come first."]:format(ns.ItemText(won.link or "")))
+    end
+    f.won:SetShown(won and true or false)
+    f:SetHeight(council and f.councilHeight or HEIGHT + (won and WON_HEIGHT + 12 or 0))
     f.what:SetText(council and L["Council item"] or L["Roll"])
     f.item:SetText(ns.ItemText(o.link))
     f.icon:SetItem(o.link:find("|Hitem:") and o.link or o.id)
@@ -264,13 +281,13 @@ ns.OnMessage("S", function(m, sid, a, b, c, d, e, f, g)
     if not ns.MayRunLoot(m.unit) then return end
     if pending and tonumber(sid) ~= pending.sid then DropPending() end -- another item now
     if ns.db.popupOff then return end
-    -- A roll:    sid, link, "roll", seconds
+    -- A roll:    sid, link, "roll", seconds, "2" when the second main spec rule is on (0.1.9)
     -- A council: sid, itemID, "council", seconds, loot master, council names, link (may be missing)
     -- A council's bids go to the loot master it names, so that must be who sent it.
     if b == "council" and ns.NameKey(d) ~= m.key then return end
     local o
     if b == "roll" then
-        o = { sid = tonumber(sid), link = a, kind = "roll", total = tonumber(c) or 30, council = {} }
+        o = { sid = tonumber(sid), link = a, kind = "roll", total = tonumber(c) or 30, council = {}, second = d == "2" }
     elseif b == "council" then
         local names = {}
         for n in (e or ""):gmatch("[^,]+") do names[#names + 1] = n end

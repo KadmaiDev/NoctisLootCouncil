@@ -260,3 +260,44 @@ test("the loot master's own council bid is confirmed as it's sent: no roll", fun
     wow.wait(6)
     eq(wow.rolled, nil)
 end)
+
+test("a raider who's won a main-spec item tonight is told they can still roll main spec, after others", function()
+    local ns = raider()
+    local NOTE = "You've won " .. ns.ItemText(wow.link(17109, "Choker of Enlightenment", 4))
+        .. " tonight. You can still roll main spec: those who haven't won one yet come first."
+    -- Nothing won yet: no note.
+    wow.message("Seren Vale", "RAID", "S", 230, HELM, "roll", 30, "2")
+    eq(popup().won:IsShown(), false)
+    local height = popup():GetHeight()
+    -- A win shared by the loot master's addon (or our own log): the next roll says so.
+    ns.db.log[#ns.db.log + 1] = { id = 17109, link = wow.link(17109, "Choker of Enlightenment", 4), who = ns.PlayerName(), how = "ms", at = time() - 60 }
+    wow.message("Seren Vale", "RAID", "S", 231, HELM, "roll", 30, "2")
+    eq(popup().won:IsShown(), true)
+    eq(popup().won.text:GetText(), NOTE)
+    assert(popup():GetHeight() > height)
+    assert(popup().ms:IsShown(), "Main spec is still there")
+    -- The rule off on the loot master's side, or an older loot master's addon: no note.
+    wow.message("Seren Vale", "RAID", "S", 232, HELM, "roll", 30, "")
+    eq(popup().won:IsShown(), false)
+    eq(popup():GetHeight(), height)
+    wow.message("Seren Vale", "RAID", "S", 233, HELM, "roll", 30)
+    eq(popup().won:IsShown(), false)
+    -- An off-spec or disenchant award isn't a main-spec win.
+    ns.db.log[#ns.db.log].how = "os"
+    wow.message("Seren Vale", "RAID", "S", 234, HELM, "roll", 30, "2")
+    eq(popup().won:IsShown(), false)
+end)
+
+test("the loot master's roll says whether the second main spec rule is on", function()
+    local ns = start()
+    wow.leader = true
+    wow.raid({ { "Vespera", "Ashward", class = "MAGE" } })
+    wow.type("/nlc start " .. HELM)
+    local s = wow.messages("S")
+    eq(s[#s][6], "2")
+    wow.type("/nlc cancel")
+    wow.type("/nlc secondms off")
+    wow.type("/nlc start " .. HELM)
+    s = wow.messages("S")
+    eq(s[#s][6], "")
+end)

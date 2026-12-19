@@ -76,7 +76,7 @@ function ns.WonTonight(key)
     for i = #log, 1, -1 do
         local e = log[i]
         if e.at < since then return false end
-        if ns.CountsAsWin(e) and ns.NameKey(e.who) == key then return true end
+        if ns.CountsAsWin(e) and ns.NameKey(e.who) == key then return true, e end
     end
     return false
 end
@@ -448,7 +448,8 @@ function ns.StartRoll(id, link, opts)
             L["Roll-off for %s: /roll if you're named below, %d seconds:"]:format(link, DURATION), opts.names)
     else
         ns.Announce(L["Roll for %s: /roll for main spec, /roll 99 for off spec. %d seconds."]:format(link, DURATION))
-        ns.Broadcast("S", current.sid, link, "roll", DURATION)
+        -- The 5th field says the second main spec rule is on, so raiders who've won tonight are told.
+        ns.Broadcast("S", current.sid, link, "roll", DURATION, ns.SecondMainRule() and "2" or "")
     end
     Schedule(current)
     return true
