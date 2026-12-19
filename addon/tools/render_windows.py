@@ -3,6 +3,7 @@
 An approximation of the game's layout (anchors, sizes, flat colours, text in a system font), for
 checking a window's layout without the game. Skins and the game's own art aren't drawn."""
 import json
+import os
 import re
 import sys
 
@@ -156,6 +157,16 @@ def main(src, dst):
 
     img = Image.new("RGBA", SCREEN, (38, 42, 48, 255))
 
+    # The addon's own pictures (Interface\\AddOns\\<folder>\\media\\x.tga) from addon/media; other
+    # textures are drawn as a box.
+    def own_picture(path, box):
+        m = re.search(r"[\\/]media[\\/]([\w.-]+)$", str(path))
+        file = m and os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "media", m.group(1))
+        if not file or not os.path.exists(file):
+            return None
+        w, h = max(1, int(round(box[2]))), max(1, int(round(box[3])))
+        return Image.open(file).convert("RGBA").resize((w, h), Image.LANCZOS)
+
     def fill(box, colour):
         l, t, w, h = box
         if w <= 0 or h <= 0:
@@ -207,7 +218,11 @@ def main(src, dst):
                 fill(rect(k), c)
             elif k.get("texture") is not None:
                 box = rect(k)
-                fill(box, [0.2, 0.18, 0.26, 1])
+                pic = own_picture(k["texture"], box)
+                if pic:
+                    img.alpha_composite(pic, (int(round(box[0])), int(round(box[1]))))
+                else:
+                    fill(box, [0.2, 0.18, 0.26, 1])
         for k in regions:
             if k["kind"] == "FontString" and k.get("shown"):
                 draw_text(k)

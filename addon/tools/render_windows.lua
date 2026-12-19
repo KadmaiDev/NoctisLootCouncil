@@ -55,7 +55,8 @@ for _, step in ipairs(steps) do
             { "Vespera", "Ashward", class = "MAGE" }, { "Bran", "Holloway", class = "WARLOCK" }, { "Ilsa", "Marrow", class = "DRUID" } }
         wow.raid(people)
         wow.roster = { { name = "Seren Vale", officerNote = "[LC]" }, { name = "Doran Pike", officerNote = "[LC] tank" },
-            { name = "Kadmai Moonwhisper", officerNote = "[LC]" }, { name = "Aldric Stone", officerNote = "[LC]" } }
+            { name = "Kadmai Moonwhisper", officerNote = "[LC]" }, { name = "Aldric Stone", officerNote = "[LC]" },
+            { name = "Vespera Ashward", officerNote = "Raid leader" }, { name = "Bran Holloway", officerNote = "" } }
         wow.fire("GROUP_ROSTER_UPDATE")
         wow.fire("GUILD_ROSTER_UPDATE")
     elseif step == "raider" then -- not an officer, not running the loot

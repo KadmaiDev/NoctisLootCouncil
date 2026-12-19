@@ -553,6 +553,126 @@ function ns.TaggedCouncil(all)
     return out
 end
 
+---------------------------------------------------------------------------
+-- Putting the tag in an officer note, from the settings window or /nlc tag
+---------------------------------------------------------------------------
+local NOTE_MAX = 31  -- characters in an officer note (Classic's guild roster)
+local NOTE_CHECK = 4 -- seconds before looking whether the note really changed
+local tagPending, tagStatus = {}, nil -- key -> true/false while the server answers; the last word
+
+local function HasTag(note) return note:upper():find(ns.COUNCIL_TAG:upper(), 1, true) ~= nil end
+
+-- The note without the tag (in any case), the spaces tidied.
+local function WithoutTag(note)
+    local out = note:gsub("%[[Ll][Cc]%]", "")
+    out = out:gsub("%s%s+", " ")
+    return (out:match("^%s*(.-)%s*$"))
+end
+
+-- A guild member by name, as the roster has them: { name, note (officer note), guid }. The full
+-- name, else the only member with that first name.
+local function RosterEntry(name)
+    if not (GetNumGuildMembers and GetGuildRosterInfo) then return nil end
+    local key = ns.NameKey(name)
+    if not key then return nil end
+    local found, count
+    for i = 1, ns.Typed(GetNumGuildMembers(), "number") or 0 do
+        local n, _, _, _, _, _, _, note, _, _, _, _, _, _, _, _, guid = GetGuildRosterInfo(i)
+        n = ns.CleanName(n)
+        local k = n and ns.NameKey(n)
+        if k then
+            local e = { name = n, note = ns.Typed(note, "string") or "", guid = ns.Typed(guid, "string") }
+            if k == key then return e end
+            if k:match("^(%S+)") == key then found, count = e, (count or 0) + 1 end
+        end
+    end
+    return count == 1 and found or nil
+end
+
+-- Whether this character may change officer notes (the rank's permission).
+function ns.CanTagCouncil()
+    if ns.previewing or not ns.IsGuildOfficer() then return false end
+    local gi = C_GuildInfo
+    if not (gi and gi.SetNote and gi.CanEditOfficerNote) then return false end
+    local ok, yes = pcall(gi.CanEditOfficerNote)
+    return ok and ns.Typed(yes, "boolean") or false
+end
+
+-- Whether a guild member is being added (true) or taken off (false) right now; nil if neither.
+function ns.CouncilTagPending(name)
+    local key = ns.NameKey(name)
+    return key and tagPending[key]
+end
+
+-- What happened to the last note changed, for the settings window.
+function ns.CouncilTagStatus() return tagStatus end
+function ns.ClearCouncilTagStatus() tagStatus = nil end
+
+local function Told(ok, text)
+    tagStatus = text
+    return ok, text
+end
+
+-- Puts [LC] in a guild member's officer note (on = true), or takes it out. Returns whether it was
+-- sent and what to tell the player. The game can refuse without a word, so the note is read
+-- again a few seconds later and the player told if it didn't change.
+function ns.TagCouncil(name, on)
+    local tag = ns.COUNCIL_TAG
+    if not ns.CanTagCouncil() then
+        return Told(false, L["Your rank can't change officer notes. Ask an officer who can, or keep your own list."])
+    end
+    local e = RosterEntry(name)
+    if not e then
+        return Told(false, L["%s isn't in the guild roster: check the spelling (First Last)."]:format(name))
+    end
+    if HasTag(e.note) == on then
+        return Told(true, (on and L["%s already has %s in their officer note."] or L["%s doesn't have %s in their officer note."]):format(e.name, tag))
+    end
+    local note
+    if on then
+        note = e.note == "" and tag or (e.note .. " " .. tag)
+        if #note > NOTE_MAX then
+            return Told(false, L["%s's officer note is full: shorten it in the guild roster, then add %s."]:format(e.name, tag))
+        end
+    else
+        note = WithoutTag(e.note)
+    end
+    local ok = e.guid and pcall(C_GuildInfo.SetNote, e.guid, note, false)
+    if not ok then
+        return Told(false, L["The game wouldn't change %s's officer note here: add %s in the guild roster (Guild & Communities, Roster, click their name)."]:format(e.name, tag))
+    end
+    local key = ns.NameKey(e.name)
+    tagPending[key] = on
+    AskRoster()
+    After(NOTE_CHECK, function()
+        if tagPending[key] ~= on then return end -- changed again meanwhile
+        tagPending[key] = nil
+        local now = RosterEntry(e.name)
+        if not now or HasTag(now.note) ~= on then
+            tagStatus = L["%s's officer note didn't change: the game may have stopped it. Add %s in the guild roster (Guild & Communities, Roster, click their name)."]:format(e.name, tag)
+            ns.Say(tagStatus)
+        end
+        if ns.OptionsChanged then ns.OptionsChanged() end
+    end)
+    return Told(true, (on and L["%s is on the council: %s added to their officer note."] or L["%s is off the council: %s taken out of their officer note."]):format(e.name, tag))
+end
+
+-- Whether a name is in the guild roster (for the settings window's list to pick from).
+function ns.InGuildRoster(name) return RosterEntry(name) ~= nil end
+
+ns.Command("tag", function(text)
+    text = (text or ""):match("^%s*(.-)%s*$")
+    if text == "" then ns.Say(L["/nlc tag First Last puts %s in their officer note; /nlc untag First Last takes it out."]:format(ns.COUNCIL_TAG)) return end
+    local _, said = ns.TagCouncil(text, true)
+    ns.Say(said)
+end, L["First Last: put [LC] in their officer note, so they're on the council"])
+ns.Command("untag", function(text)
+    text = (text or ""):match("^%s*(.-)%s*$")
+    if text == "" then ns.Say(L["/nlc untag First Last takes %s out of their officer note."]:format(ns.COUNCIL_TAG)) return end
+    local _, said = ns.TagCouncil(text, false)
+    ns.Say(said)
+end, L["First Last: take [LC] out of their officer note"])
+
 -- This character's /nlc councillors list, if it has one (each character its own: an alt in
 -- another guild, or not an officer, mustn't use the main's).
 local function SetCouncil()
