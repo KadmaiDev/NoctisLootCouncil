@@ -58,6 +58,9 @@ for _, step in ipairs(steps) do
             { name = "Kadmai Moonwhisper", officerNote = "[LC]" }, { name = "Aldric Stone", officerNote = "[LC]" } }
         wow.fire("GROUP_ROSTER_UPDATE")
         wow.fire("GUILD_ROSTER_UPDATE")
+    elseif step:match("^deprompt") then -- the loot master asked who disenchants, last time's set
+        ns.db.disenchanter = step:match("^deprompt:(.+)$") or "Vespera Ashward"
+        ns.AskDisenchanter()
     elseif step:match("^options:") then
         ns.ShowOptions(step:sub(9))
     elseif step:match("^click:") then -- a shown button of the settings window, by its text

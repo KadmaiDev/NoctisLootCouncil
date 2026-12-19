@@ -155,6 +155,7 @@ local function Pick(name)
     local drop = picking and picking.drop
     picking = nil
     ns.db.disenchanter = name
+    if ns.DisenchanterAnswered then ns.DisenchanterAnswered() end -- not asked again tonight
     if name and drop then ns.Disenchant(drop.id, drop.link, drop) end
     Refresh()
 end

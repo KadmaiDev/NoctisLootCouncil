@@ -655,6 +655,7 @@ ns.Command("disenchanter", function(text)
     elseif text ~= "" then
         ns.db.disenchanter = text:match("^%s*(.-)%s*$")
     end
+    if text ~= "" and ns.DisenchanterAnswered then ns.DisenchanterAnswered() end -- not asked again tonight
     if ns.db.disenchanter then
         ns.Say(L["Disenchanter: %s. The loot master's window has a Disenchant button on each drop."]:format(ns.db.disenchanter))
     else

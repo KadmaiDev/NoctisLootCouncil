@@ -32,6 +32,7 @@ Share.lua
 Export.lua
 LootWindow.lua
 Options.lua
+DisenchantPrompt.lua
 Milestones.lua
 MilestonesChat.lua
 Logging.lua
