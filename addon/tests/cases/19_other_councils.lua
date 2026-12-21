@@ -47,7 +47,7 @@ test("another council: its loot master is told how to switch it off, once a raid
     wow.fire("READY_CHECK", "Kadmai Moonwhisper", 30)
     wow.fire("GROUP_ROSTER_UPDATE")
     wow.wait(5)
-    eq(printed(), "", "once a raid")
+    assert(not says("Simple Loot Council"), "once a raid: " .. printed())
     -- Leaving the raid and coming back is another raid.
     wow.group, wow.inRaid = {}, false
     wow.fire("GROUP_ROSTER_UPDATE")

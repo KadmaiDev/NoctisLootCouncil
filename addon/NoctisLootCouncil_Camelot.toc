@@ -37,4 +37,5 @@ Milestones.lua
 MilestonesChat.lua
 Logging.lua
 OtherCouncils.lua
+Invite.lua
 Preview.lua

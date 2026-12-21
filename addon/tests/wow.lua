@@ -11,7 +11,7 @@ local KNOWN_EVENTS = {
     ENCOUNTER_LOOT_RECEIVED = true, CHAT_MSG_SYSTEM = true, GET_ITEM_INFO_RECEIVED = true,
     CHAT_MSG_ADDON = true, PLAYER_ENTERING_WORLD = true, TRAIT_CONFIG_UPDATED = true,
     GUILD_ROSTER_UPDATE = true, PLAYER_GUILD_UPDATE = true, GROUP_ROSTER_UPDATE = true, PARTY_LEADER_CHANGED = true, ENCOUNTER_START = true, LOOT_CLOSED = true,
-    PARTY_LOOT_METHOD_CHANGED = true, PLAYER_REGEN_ENABLED = true,
+    PARTY_LOOT_METHOD_CHANGED = true, PLAYER_REGEN_ENABLED = true, READY_CHECK = true, CHAT_MSG_WHISPER = true,
 }
 
 -- A secret value: issecretvalue says so, and using it the ways the game forbids throws.
@@ -203,6 +203,13 @@ function M.load(files, addonName)
         if not ml then return Enum.LootMethod.Freeforall end
         return Enum.LootMethod.Masterlooter, ml.party, ml.raid
     end }
+    -- Invites the addon sent (names as given), and the party made a raid (M.converted).
+    M.invited, M.converted = {}, 0
+    function C_PartyInfo.InviteUnit(name) M.invited[#M.invited + 1] = name end
+    function C_PartyInfo.ConvertToRaid()
+        M.converted = M.converted + 1
+        M.inRaid = true
+    end
     ITEM_QUALITY3_DESC, ITEM_QUALITY4_DESC = "Rare", "Epic"
     LOOT_ITEM = "%s receives loot: %s."
     LOOT_ITEM_MULTIPLE = "%s receives loot: %sx%d."
@@ -442,6 +449,11 @@ end
 -- Someone's roll, as the system line everyone in the group sees.
 function M.roll(who, roll, max, min)
     M.fire("CHAT_MSG_SYSTEM", RANDOM_ROLL_RESULT:format(who, roll, min or 1, max or 100), "", "", "", "", "", 0, 0, "", 0, 1, nil, 0)
+end
+
+-- A whisper to the player, as CHAT_MSG_WHISPER brings it (text, sender, ..., guid).
+function M.whisper(from, text)
+    M.fire("CHAT_MSG_WHISPER", text, from, "", "", from, "", 0, 0, "", 0, 1, "Player-4170-00000001")
 end
 
 -- An addon message from another player's copy of the addon (fields as the addon encodes them).

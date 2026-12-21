@@ -86,6 +86,9 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   popupOff = true|nil,                -- no Main spec / Off spec / Pass pop-up (Popup.lua)
 --   autoOpenOff = true|nil,             -- the loot master's window doesn't open by itself (LootWindow.lua)
 --   disenchanter = "First Last"|nil,    -- who items nobody wants go to (Rolls.lua)
+--   autoInvite = { [character's name key] = true }|nil, -- /nlc autoinvite on, each character's own (Invite.lua)
+--   inviteWords = { "inv", "invite", ... }|nil, -- what a whisper must hold to be invited (nil = those two)
+--   inviteGuildOnly = true|nil,         -- auto-invite guild members only
 --   milestones = nil | {                -- only once an officer has typed /nlc milestones on (Milestones.lua)
 --     on = true|nil, tell = true|nil, levels = { 10, 20, ... }|nil,
 --     guilds = { ["Guild|Realm"] = {     -- each guild a character on this account is in, apart
@@ -102,7 +105,8 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     trialRanks = "table", drops = "table", me = "string", decisionsAt = "number", scale = "number",
     council = "table", popupOff = "boolean", autoOpenOff = "boolean", undone = "table", disenchanter = "string",
     milestones = "table", logging = "boolean", loggingOurs = "boolean", got = "table", secondMainOff = "boolean",
-    councils = "table", dePrompted = "number" }
+    councils = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
+    inviteGuildOnly = "boolean" }
 ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "number", seen = "number",
     from = "table", inst = "number", handling = "string", note = "string",
     slot = "string", sub = "string" }
@@ -228,6 +232,14 @@ function ns.Repair(db)
                 db.councils[key] = Compact(list, function(r) return type(r) == "string" end)
             end
         end
+    end
+    if db.autoInvite then
+        for key, on in pairs(db.autoInvite) do
+            if type(key) ~= "string" or on ~= true then db.autoInvite[key] = nil end
+        end
+    end
+    if db.inviteWords then
+        db.inviteWords = Compact(db.inviteWords, function(w) return type(w) == "string" and w ~= "" end)
     end
     if db.milestones then RepairMilestones(db.milestones) end
     return db

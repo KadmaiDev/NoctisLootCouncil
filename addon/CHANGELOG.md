@@ -2,6 +2,7 @@
 
 ## Noctis Loot Council 1.0.1
 
+- **Auto-invite.** `/nlc autoinvite on` and whoever whispers you "inv" or "invite" (on its own or in a sentence, "can I get an inv pls") gets a group invite. On for that character only, with a reminder at each login while it's on; `/nlc autoinvite off` stops it. `/nlc autoinvite words inv, invite, raid inv` changes the words (whole words only, so "inventory" doesn't count), `/nlc autoinvite guild` limits it to guild members (`anyone` puts it back). A full party becomes a raid first. Only while you lead the group, or assist in a raid; nothing is whispered back.
 - **Another loot council switched on in the raid is pointed out.** If EllesmereUI's Simple Loot Council is switched on in a Noctis raid, raiders would be asked twice about every drop, so your own chat says what to do, once a raid: the raid leader who switched it on is told `/slc off` turns it off; a raid leader who only has it installed is told to say no when it asks whether to use it for the raid; raiders are told to say no when it asks whether they'll take part (or, if they said yes, that it's passing their loot rolls). Raiders who just have it installed hear nothing, and neither does anyone in another guild's raid.
 
 ## Noctis Loot Council 1.0.0
