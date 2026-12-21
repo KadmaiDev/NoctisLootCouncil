@@ -208,3 +208,52 @@ test("advert: the Invites tab has the line and a button that posts it", function
     eq(guildLines()[1], "Raid invites: whisper me inv")
     assert(ns.AutoInviteOn())
 end)
+
+test("advert box: what's typed is kept on leaving it, changing tab or closing; Escape undoes", function()
+    local ns = start()
+    wow.type("/nlc options invites")
+    local box = NoctisLootCouncilOptionsInviteAdvert
+    local function tab(text)
+        for _, b in ipairs(wow.frames) do
+            if b.kind == "Button" and b.text == text and b:IsVisible() then return b end
+        end
+    end
+    -- Typed, no Enter, then another tab and back: the owner's report.
+    box:SetFocus()
+    box:SetText("Onyxia tonight, whisper me inv")
+    tab("Rolls"):Click()
+    eq(ns.db.inviteAdvert, "Onyxia tonight, whisper me inv", "saved on changing tab")
+    tab("Invites"):Click()
+    eq(box:GetText(), "Onyxia tonight, whisper me inv", "still there on coming back")
+
+    -- Escape puts back what was saved.
+    box:SetFocus()
+    box:SetText("something else")
+    box:Run("OnEscapePressed")
+    eq(ns.db.inviteAdvert, "Onyxia tonight, whisper me inv")
+    eq(box:GetText(), "Onyxia tonight, whisper me inv")
+
+    -- Closing the window keeps it too.
+    box:SetFocus()
+    box:SetText("Hyjal at 8, whisper me inv")
+    NoctisLootCouncilOptions:Hide()
+    eq(ns.db.inviteAdvert, "Hyjal at 8, whisper me inv", "saved on closing")
+
+    -- Post sends what's in the box, typed or not.
+    wow.type("/nlc options invites")
+    box:SetFocus()
+    box:SetText("Barrow Deeps now, whisper me inv")
+    tab("Post in guild chat"):Click()
+    eq(guildLines()[1], "Barrow Deeps now, whisper me inv")
+    eq(ns.db.inviteAdvert, "Barrow Deeps now, whisper me inv")
+
+    -- Words: leaving the box saves; untouched, nothing changes.
+    local words = NoctisLootCouncilOptionsInviteWords
+    words:SetFocus()
+    words:SetText("inv, raid inv")
+    words:ClearFocus()
+    eq(table.concat(ns.InviteWords(), ", "), "inv, raid inv")
+    words:SetFocus()
+    words:ClearFocus()
+    eq(table.concat(ns.InviteWords(), ", "), "inv, raid inv", "no change")
+end)

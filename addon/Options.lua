@@ -503,6 +503,44 @@ end
 ---------------------------------------------------------------------------
 -- Milestones (officers)
 ---------------------------------------------------------------------------
+-- A box that keeps what's typed into it: saved on Enter and whenever it loses the keyboard (a
+-- click elsewhere, another tab, the window closing), so leaving it doesn't throw the change
+-- away. Escape puts back what was saved. save gets the trimmed text, or "default" for empty.
+local saving = {}
+local function SavingBox(box, current, save)
+    saving[#saving + 1] = box
+    box:SetScript("OnEnterPressed", function(self)
+        self.typing = true -- Enter always saves
+        self:Commit()
+    end)
+    box:SetScript("OnEscapePressed", function(self)
+        self.typing = nil
+        self:ClearFocus()
+    end)
+    box:HookScript("OnEditFocusGained", function(self) self.typing = true end)
+    box:HookScript("OnEditFocusLost", function(self) self:Commit() end)
+    function box:Commit()
+        if self.typing then
+            self.typing = nil
+            local text = (self:GetText() or ""):match("^%s*(.-)%s*$")
+            if text ~= current() then save(text ~= "" and text or "default") end
+        end
+        self:ClearFocus()
+        self:SetText(current())
+    end
+    function box:Update()
+        if not self.typing then self:SetText(current()) end
+    end
+end
+
+-- Saves any box still being typed in (the window closing, the page about to be hidden).
+local function CommitTyping(except)
+    for _, box in ipairs(saving) do
+        if box.typing and box:GetParent() ~= except then box:Commit() end
+    end
+end
+
+---------------------------------------------------------------------------
 local function BuildMilestones()
     local p = NewPage("milestones")
     local function Sub(word)
@@ -516,20 +554,8 @@ local function BuildMilestones()
     p.sound = Choice(p, OnOff(), function() local ms = ns.MS() return ms and ms.sound and "on" or "off" end, Sub("sound"))
     p.levels = ns.Input(p, "NoctisLootCouncilOptionsLevels", CTRL_W, L["10, 20, 30, 40, 50, 60"])
     p.levels:SetHeight(24)
-    p.levels:SetScript("OnEnterPressed", function(self)
-        local text = (self:GetText() or ""):match("^%s*(.-)%s*$")
-        ns.RunQuietly("milestones", "levels " .. (text ~= "" and text or "default"))
-        self:ClearFocus()
-        Refresh()
-    end)
-    p.levels:HookScript("OnEditFocusGained", function(self) self.typing = true end)
-    p.levels:HookScript("OnEditFocusLost", function(self)
-        self.typing = nil
-        self:SetText(concat(ns.Levels(), ", "))
-    end)
-    function p.levels:Update()
-        if not self.typing then self:SetText(concat(ns.Levels(), ", ")) end
-    end
+    SavingBox(p.levels, function() return concat(ns.Levels(), ", ") end,
+        function(text) ns.RunQuietly("milestones", "levels " .. text) end)
     p.widgets = { p.on, p.tell, p.sound, p.levels }
     p.Fill = function(lay)
         if not ns.IsGuildOfficer() then
@@ -549,7 +575,7 @@ local function BuildMilestones()
         lay.Next()
         lay.Setting(L["Sound"], L["A sound when someone reaches one: your cue to /reload, so it reaches Discord."], p.sound)
         lay.Next()
-        lay.Setting(L["Levels"], L["The levels posted about. Press Enter to save; empty goes back to the default."], p.levels)
+        lay.Setting(L["Levels"], L["The levels posted about. Saved when you press Enter or click away (Escape undoes); empty goes back to the default."], p.levels)
     end
 end
 
@@ -567,28 +593,15 @@ local function InviteWidgets(p, boxName)
         function(v) ns.RunQuietly("autoinvite", v) end)
     p.inviteWords = ns.Input(p, boxName, CTRL_W, L["inv, invite"])
     p.inviteWords:SetHeight(24)
-    local box = p.inviteWords
-    box:SetScript("OnEnterPressed", function(self)
-        local text = (self:GetText() or ""):match("^%s*(.-)%s*$")
-        ns.RunQuietly("autoinvite", "words " .. (text ~= "" and text or "default"))
-        self:ClearFocus()
-        Refresh()
-    end)
-    box:HookScript("OnEditFocusGained", function(self) self.typing = true end)
-    box:HookScript("OnEditFocusLost", function(self)
-        self.typing = nil
-        self:SetText(concat(ns.InviteWords(), ", "))
-    end)
-    function box:Update()
-        if not self.typing then self:SetText(concat(ns.InviteWords(), ", ")) end
-    end
+    SavingBox(p.inviteWords, function() return concat(ns.InviteWords(), ", ") end,
+        function(text) ns.RunQuietly("autoinvite", "words " .. text) end)
     return p.inviteOn, p.inviteWords, p.inviteFrom
 end
 
 local function FillInvites(lay, p)
     lay.Setting(L["Auto-invite"], L["Invites whoever whispers you one of the words, on its own or in a sentence. For this character only; you're reminded at login while it's on."], p.inviteOn)
     lay.Next()
-    lay.Setting(L["Words"], L["Whole words or phrases, with commas between. Press Enter to save; empty goes back to inv, invite."], p.inviteWords)
+    lay.Setting(L["Words"], L["Whole words or phrases, with commas between. Saved when you press Enter or click away (Escape undoes); empty goes back to inv, invite."], p.inviteWords)
     lay.Next()
     lay.Setting(L["From"], L["Anyone who whispers, or members of your guild only."], p.inviteFrom)
 end
@@ -599,21 +612,9 @@ local function BuildInvites()
     p.advert = ns.Input(p, "NoctisLootCouncilOptionsInviteAdvert", CTRL_W, L["Raid invites: whisper me inv"])
     p.advert:SetHeight(24)
     p.advert:SetMaxLetters(200)
-    p.advert:SetScript("OnEnterPressed", function(self)
-        local text = (self:GetText() or ""):match("^%s*(.-)%s*$")
-        ns.RunQuietly("autoinvite", "message " .. (text ~= "" and text or "default"))
-        self:ClearFocus()
-        Refresh()
-    end)
-    p.advert:HookScript("OnEditFocusGained", function(self) self.typing = true end)
-    p.advert:HookScript("OnEditFocusLost", function(self)
-        self.typing = nil
-        self:SetText(ns.InviteAdvert())
-    end)
-    function p.advert:Update()
-        if not self.typing then self:SetText(ns.InviteAdvert()) end
-    end
+    SavingBox(p.advert, function() return ns.InviteAdvert() end, function(text) ns.RunQuietly("autoinvite", "message " .. text) end)
     p.post = ns.Button(p, L["Post in guild chat"], 150, function()
+        p.advert:Commit() -- what's in the box is what's posted, typed or saved
         ns.AdvertiseInvites()
         Refresh()
     end, "primary")
@@ -622,7 +623,7 @@ local function BuildInvites()
     p.Fill = function(lay)
         FillInvites(lay, p)
         lay.Next()
-        lay.Setting(L["Guild chat advert"], L["A line in guild chat telling people what to whisper. Press Enter to save; empty goes back to the default. Posting turns auto-invite on."], p.advert)
+        lay.Setting(L["Guild chat advert"], L["A line in guild chat telling people what to whisper. Saved when you press Enter or click away (Escape undoes); empty goes back to the default. Posting turns auto-invite on."], p.advert)
         p.post:ClearAllPoints()
         p.post:SetPoint("TOPLEFT", p.advert, "BOTTOMLEFT", 0, -8)
         p.post:Show()
@@ -695,10 +696,11 @@ local TABS = {
     { "invites", L["Invites"], BuildInvites },
 }
 
-Refresh = function()
-    if not frame or not frame:IsShown() then return end
+local refreshing, again
+local function Redraw()
     local all = ns.SeesAllSettings()
     local open = all and tab or "raider"
+    CommitTyping(pages[open]) -- a page about to be hidden keeps what was typed on it
     for name, b in pairs(frame.tabs) do
         if name == tab then b:Disable() else b:Enable() end
         b:Paint()
@@ -715,6 +717,27 @@ Refresh = function()
         end
     end
     frame:SetHeight(height)
+end
+
+-- Saving a typed box changes a setting, which asks for a redraw while one may be under way:
+-- that one is done once the first has finished.
+Refresh = function()
+    if not frame or not frame:IsShown() then return end
+    if refreshing then
+        again = true
+        return
+    end
+    refreshing = true
+    local ok, err = pcall(Redraw)
+    refreshing = nil
+    if not ok then
+        again = nil
+        error(err, 0)
+    end
+    if again then
+        again = nil
+        Refresh()
+    end
 end
 
 local function CreateWindow()
@@ -749,6 +772,7 @@ local function CreateWindow()
     f.credit:SetJustifyH("RIGHT")
     f.credit:SetText(Credit())
     f:HookScript("OnShow", Refresh)
+    f:HookScript("OnHide", function() CommitTyping() end)
 end
 
 -- Opens the settings window, on a tab if given.

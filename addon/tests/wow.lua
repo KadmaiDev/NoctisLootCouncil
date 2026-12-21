@@ -86,6 +86,7 @@ function M.load(files, addonName)
     date = os.date
     NoctisLootDecisions = nil
     SimpleLootCouncil = nil -- another loot addon's global; 19_other_councils.lua sets it
+    M.focus = nil -- the edit box with the keyboard
     -- The 4th value is the guild's realm, nil when it's the player's own (as in retail).
     GetGuildInfo = function(unit)
         local u = Unit(unit)
@@ -301,8 +302,25 @@ function M.load(files, addonName)
     function frameMethods:Hide()
         if not self.shown then return end
         self.shown = false
+        -- An edit box loses the keyboard when it, or a frame it's in, is hidden.
+        local f = M.focus
+        while f and f ~= self do f = f.parent end
+        if f then M.focus:ClearFocus() end
         self:Run("OnHide")
     end
+    -- Keyboard focus, one edit box at a time; each change runs the box's focus scripts.
+    function frameMethods:SetFocus()
+        if M.focus == self then return end
+        if M.focus then M.focus:ClearFocus() end
+        M.focus = self
+        self:Run("OnEditFocusGained")
+    end
+    function frameMethods:ClearFocus()
+        if M.focus ~= self then return end
+        M.focus = nil
+        self:Run("OnEditFocusLost")
+    end
+    function frameMethods:HasFocus() return M.focus == self end
     function frameMethods:SetShown(on) if on then self:Show() else self:Hide() end end
     function frameMethods:IsShown() return self.shown end
     function frameMethods:IsVisible() return self.shown and (not self.parent or self.parent:IsVisible()) end
