@@ -143,3 +143,68 @@ test("auto-invite: a whisper the game keeps secret is left alone", function()
     wow.whisper(wow.SECRET, "inv")
     eq(#wow.invited, 0)
 end)
+
+local function guildLines()
+    local out = {}
+    for _, s in ipairs(wow.sent) do if s[2] == "GUILD" then out[#out + 1] = s[1] end end
+    return out
+end
+
+test("advert: posts 'whisper me inv' in guild chat and turns auto-invite on", function()
+    local ns = start()
+    clearPrinted()
+    wow.type("/nlc autoinvite advertise")
+    eq(guildLines()[1], "Raid invites: whisper me inv")
+    assert(ns.AutoInviteOn(), "posting turns it on")
+    assert(says("Auto-invite is on now"), printed())
+    wow.type("/nlc autoinvite advertise")
+    eq(#guildLines(), 1, "not twice straight after")
+    assert(says("Posted in guild chat a moment ago."), printed())
+    wow.whisper("Bran Holloway", "inv")
+    eq(wow.invited[1], "Bran Holloway")
+
+    -- Its own line; the default follows the first word.
+    wow.type("/nlc autoinvite message Hyjal tonight 8pm! Whisper me inv")
+    eq(ns.db.inviteAdvert, "Hyjal tonight 8pm! Whisper me inv")
+    wow.wait(16)
+    wow.type("/nlc autoinvite post")
+    eq(guildLines()[2], "Hyjal tonight 8pm! Whisper me inv")
+    wow.type("/nlc autoinvite message default")
+    wow.type("/nlc autoinvite words raid inv")
+    eq(ns.InviteAdvert(), "Raid invites: whisper me raid inv")
+end)
+
+test("advert: blocked by the game, or no guild: said, with the line to type", function()
+    local ns = start()
+    wow.type("/nlc autoinvite advertise")
+    wow.fire("ADDON_ACTION_BLOCKED", "NoctisLootCouncil", "UNKNOWN()")
+    assert(says("The game didn't let the addon post in guild chat; type it yourself: Raid invites: whisper me inv"), printed())
+    clearPrinted()
+    wow.type("/nlc autoinvite advertise")
+    assert(not says("a moment ago"), "a blocked post can be tried again at once")
+    -- Someone else's block later isn't ours.
+    wow.wait(2)
+    clearPrinted()
+    wow.fire("ADDON_ACTION_BLOCKED", "NoctisLootCouncil", "UNKNOWN()")
+    eq(printed(), "")
+
+    wow.player.guild = nil
+    clearPrinted()
+    wow.wait(16)
+    wow.type("/nlc autoinvite advertise")
+    assert(says("You're not in a guild"), printed())
+end)
+
+test("advert: the Invites tab has the line and a button that posts it", function()
+    local ns = start()
+    wow.type("/nlc options invites")
+    local f = NoctisLootCouncilOptions
+    local post
+    for _, b in ipairs(wow.frames) do
+        if b.kind == "Button" and b.text == "Post in guild chat" and b:IsVisible() then post = b end
+    end
+    assert(post, "the button")
+    post:Click()
+    eq(guildLines()[1], "Raid invites: whisper me inv")
+    assert(ns.AutoInviteOn())
+end)

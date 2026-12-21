@@ -557,6 +557,79 @@ end
 -- The window
 ---------------------------------------------------------------------------
 ---------------------------------------------------------------------------
+-- Auto-invite: its own tab, and the same three on the raider's page
+---------------------------------------------------------------------------
+local function InviteWidgets(p, boxName)
+    p.inviteOn = Choice(p, OnOff(), function() return ns.AutoInviteOn() and "on" or "off" end,
+        function(v) ns.RunQuietly("autoinvite", v) end)
+    p.inviteFrom = Choice(p, { { "anyone", L["Anyone"] }, { "guild", L["Guild only"] } },
+        function() return ns.db.inviteGuildOnly and "guild" or "anyone" end,
+        function(v) ns.RunQuietly("autoinvite", v) end)
+    p.inviteWords = ns.Input(p, boxName, CTRL_W, L["inv, invite"])
+    p.inviteWords:SetHeight(24)
+    local box = p.inviteWords
+    box:SetScript("OnEnterPressed", function(self)
+        local text = (self:GetText() or ""):match("^%s*(.-)%s*$")
+        ns.RunQuietly("autoinvite", "words " .. (text ~= "" and text or "default"))
+        self:ClearFocus()
+        Refresh()
+    end)
+    box:HookScript("OnEditFocusGained", function(self) self.typing = true end)
+    box:HookScript("OnEditFocusLost", function(self)
+        self.typing = nil
+        self:SetText(concat(ns.InviteWords(), ", "))
+    end)
+    function box:Update()
+        if not self.typing then self:SetText(concat(ns.InviteWords(), ", ")) end
+    end
+    return p.inviteOn, p.inviteWords, p.inviteFrom
+end
+
+local function FillInvites(lay, p)
+    lay.Setting(L["Auto-invite"], L["Invites whoever whispers you one of the words, on its own or in a sentence. For this character only; you're reminded at login while it's on."], p.inviteOn)
+    lay.Next()
+    lay.Setting(L["Words"], L["Whole words or phrases, with commas between. Press Enter to save; empty goes back to inv, invite."], p.inviteWords)
+    lay.Next()
+    lay.Setting(L["From"], L["Anyone who whispers, or members of your guild only."], p.inviteFrom)
+end
+
+local function BuildInvites()
+    local p = NewPage("invites")
+    local on, words, from = InviteWidgets(p, "NoctisLootCouncilOptionsInviteWords")
+    p.advert = ns.Input(p, "NoctisLootCouncilOptionsInviteAdvert", CTRL_W, L["Raid invites: whisper me inv"])
+    p.advert:SetHeight(24)
+    p.advert:SetMaxLetters(200)
+    p.advert:SetScript("OnEnterPressed", function(self)
+        local text = (self:GetText() or ""):match("^%s*(.-)%s*$")
+        ns.RunQuietly("autoinvite", "message " .. (text ~= "" and text or "default"))
+        self:ClearFocus()
+        Refresh()
+    end)
+    p.advert:HookScript("OnEditFocusGained", function(self) self.typing = true end)
+    p.advert:HookScript("OnEditFocusLost", function(self)
+        self.typing = nil
+        self:SetText(ns.InviteAdvert())
+    end)
+    function p.advert:Update()
+        if not self.typing then self:SetText(ns.InviteAdvert()) end
+    end
+    p.post = ns.Button(p, L["Post in guild chat"], 150, function()
+        ns.AdvertiseInvites()
+        Refresh()
+    end, "primary")
+    p.post:SetHeight(24)
+    p.widgets = { on, words, from, p.advert, p.post }
+    p.Fill = function(lay)
+        FillInvites(lay, p)
+        lay.Next()
+        lay.Setting(L["Guild chat advert"], L["A line in guild chat telling people what to whisper. Press Enter to save; empty goes back to the default. Posting turns auto-invite on."], p.advert)
+        p.post:ClearAllPoints()
+        p.post:SetPoint("TOPLEFT", p.advert, "BOTTOMLEFT", 0, -8)
+        p.post:Show()
+    end
+end
+
+---------------------------------------------------------------------------
 -- A raider's settings: all a guild member who doesn't run the loot has
 ---------------------------------------------------------------------------
 local function BuildRaider()
@@ -592,13 +665,15 @@ local function BuildRaider()
     p.logging = Choice(p, { { "on", L["On in raids"] }, { "auto", L["Off"] } },
         function() return ns.db.logging == true and "on" or "auto" end,
         function(v) ns.RunQuietly("logging", v) end)
-    p.widgets = { p.popup, p.size, p.logging }
+    p.widgets = { p.popup, p.size, p.logging, InviteWidgets(p, "NoctisLootCouncilOptionsRaiderInviteWords") }
     p.Fill = function(lay)
         lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
         lay.Next()
         lay.Setting(L["Window size"], L["The size of this addon's windows. Default: EllesmereUI's window scale if you use it, else 100%."], p.size)
         lay.Next()
         lay.Setting(L["Combat log in raids"], L["Keeps the game's combat log running in raids, with advanced logging, for Warcraft Logs. Officers already do; turn it on if you upload logs yourself."], p.logging)
+        lay.Next()
+        FillInvites(lay, p)
     end
 end
 
@@ -617,6 +692,7 @@ local TABS = {
     { "windows", L["Windows"], BuildWindows },
     { "recording", L["Recording"], BuildRecording },
     { "milestones", L["Milestones"], BuildMilestones },
+    { "invites", L["Invites"], BuildInvites },
 }
 
 Refresh = function()
@@ -657,9 +733,9 @@ local function CreateWindow()
             tab = t[1]
             Refresh()
         end, "tab")
-        FitWidth(b, t[2], 22)
+        FitWidth(b, t[2], 14)
         b:SetHeight(22)
-        b:SetPoint("LEFT", after, "RIGHT", i == 1 and 18 or 4, 0)
+        b:SetPoint("LEFT", after, "RIGHT", i == 1 and 14 or 2, 0)
         f.tabs[t[1]] = b
         after = b
     end
@@ -695,7 +771,7 @@ function ns.OptionsChanged() Refresh() end
 ns.Command("options", function(text)
     text = (text or ""):lower()
     ns.ShowOptions(text ~= "" and text or nil) -- a tab it doesn't know opens the one last open
-end, L["[council|rolls|windows|recording|milestones]: the settings window (/nlc alone opens it too)"])
+end, L["[council|rolls|windows|recording|milestones|invites]: the settings window (/nlc alone opens it too)"])
 ns.Command("settings", function(text) ns.ShowOptions(text ~= "" and text:lower() or nil) end)
 
 ---------------------------------------------------------------------------

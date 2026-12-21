@@ -120,6 +120,61 @@ local function Whispered(text, sender)
     end
 end
 
+---------------------------------------------------------------------------
+-- The advert: a line in guild chat telling people to whisper the word. Sent only from a click
+-- or a typed command (Forever blocks guild chat from a timer), and if the game blocks it all
+-- the same, the player is told and given the line to type. Posting turns auto-invite on.
+---------------------------------------------------------------------------
+local postedAt, watching, lastText
+local AGAIN_POST = 15 -- seconds: a second click straight after doesn't post twice
+
+function ns.InviteAdvert()
+    local text = ns.db.inviteAdvert
+    if type(text) == "string" and text ~= "" then return text end
+    return L["Raid invites: whisper me %s"]:format(ns.InviteWords()[1])
+end
+
+local function TurnOn()
+    local key = Me()
+    if not key or ns.AutoInviteOn() then return end
+    ns.db.autoInvite = type(ns.db.autoInvite) == "table" and ns.db.autoInvite or {}
+    ns.db.autoInvite[key] = true
+    ns.Say(L["Auto-invite is on now, so those whispers get an invite."])
+end
+
+function ns.AdvertiseInvites()
+    if not (IsInGuild and IsInGuild()) then
+        ns.Say(L["You're not in a guild, so there's no guild chat to post in."])
+        return false
+    end
+    local now = time()
+    if postedAt and now - postedAt < AGAIN_POST then
+        ns.Say(L["Posted in guild chat a moment ago."])
+        return false
+    end
+    local text = ns.InviteAdvert()
+    local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
+    lastText, watching = text, true
+    local ok = send ~= nil and pcall(send, text, "GUILD")
+    if C_Timer and C_Timer.After then C_Timer.After(1, function() watching = nil end) end
+    if not ok then
+        watching = nil
+        ns.Say(L["Couldn't post in guild chat; type it yourself: %s"]:format(text))
+        return false
+    end
+    postedAt = now
+    TurnOn()
+    if ns.OptionsChanged then ns.OptionsChanged() end
+    return true
+end
+
+-- A block is silent to the sender (the call returns fine), so it's caught here.
+ns.On("ADDON_ACTION_BLOCKED", function(blocked)
+    if not watching or blocked ~= ADDON then return end
+    watching, postedAt = nil, nil
+    ns.Say(L["The game didn't let the addon post in guild chat; type it yourself: %s"]:format(lastText or ns.InviteAdvert()))
+end)
+
 ns.On("CHAT_MSG_WHISPER", Whispered)
 
 local function WordList()
@@ -157,15 +212,24 @@ ns.Command("autoinvite", function(text)
         end
         local default = #list == 0 or (#list == 1 and list[1] == "default")
         ns.db.inviteWords = not default and list or nil
+    elseif word == "advertise" or word == "post" then
+        ns.AdvertiseInvites()
+        return
+    elseif word == "message" then
+        local text = rest:match("^%s*(.-)%s*$")
+        ns.db.inviteAdvert = text ~= "" and text:lower() ~= "default" and text:sub(1, 200) or nil
+        ns.Say(L["Guild chat advert: %s"]:format(ns.InviteAdvert()))
+        if ns.OptionsChanged then ns.OptionsChanged() end
+        return
     elseif word == "guild" or word == "anyone" then
         ns.db.inviteGuildOnly = word == "guild" or nil
         if word == "guild" then AskRoster() end
     elseif word ~= "" then
-        return ns.Say(L["/nlc autoinvite on|off, words inv, invite (or default), guild|anyone"])
+        return ns.Say(L["/nlc autoinvite on|off, words inv, invite (or default), guild|anyone, advertise, message <text> (or default)"])
     end
     ns.Say(Status())
     if ns.OptionsChanged then ns.OptionsChanged() end
-end, L["on|off, words <a, b>, guild|anyone: invite whoever whispers one of the words"])
+end, L["on|off, words <a, b>, guild|anyone: invite whoever whispers one of the words; advertise posts it in guild chat, message <text> sets that line"])
 
 -- A reminder at login while it's on, so it isn't left on by surprise.
 ns.On("PLAYER_LOGIN", function()

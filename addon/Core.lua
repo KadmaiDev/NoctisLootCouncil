@@ -89,6 +89,7 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   autoInvite = { [character's name key] = true }|nil, -- /nlc autoinvite on, each character's own (Invite.lua)
 --   inviteWords = { "inv", "invite", ... }|nil, -- what a whisper must hold to be invited (nil = those two)
 --   inviteGuildOnly = true|nil,         -- auto-invite guild members only
+--   inviteAdvert = "text"|nil,          -- the guild chat line /nlc autoinvite advertise posts (nil = "Raid invites: whisper me <word>")
 --   milestones = nil | {                -- only once an officer has typed /nlc milestones on (Milestones.lua)
 --     on = true|nil, tell = true|nil, levels = { 10, 20, ... }|nil,
 --     guilds = { ["Guild|Realm"] = {     -- each guild a character on this account is in, apart
@@ -106,7 +107,7 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     council = "table", popupOff = "boolean", autoOpenOff = "boolean", undone = "table", disenchanter = "string",
     milestones = "table", logging = "boolean", loggingOurs = "boolean", got = "table", secondMainOff = "boolean",
     councils = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
-    inviteGuildOnly = "boolean" }
+    inviteGuildOnly = "boolean", inviteAdvert = "string" }
 ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "number", seen = "number",
     from = "table", inst = "number", handling = "string", note = "string",
     slot = "string", sub = "string" }
