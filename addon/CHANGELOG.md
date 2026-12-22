@@ -6,7 +6,7 @@
 - **Text boxes in the settings window keep what you type** when you click away, change tab or close the window, not only when you press Enter (the invite words, the guild chat advert, the milestone levels). Escape puts back what was saved.
 - **Another loot council switched on in the raid is pointed out.** If EllesmereUI's Simple Loot Council is switched on in a Noctis raid, raiders would be asked twice about every drop, so your own chat says what to do, once a raid: the raid leader who switched it on is told `/slc off` turns it off; a raid leader who only has it installed is told to say no when it asks whether to use it for the raid; raiders are told to say no when it asks whether they'll take part (or, if they said yes, that it's passing their loot rolls). Raiders who just have it installed hear nothing, and neither does anyone in another guild's raid.
 - **Two loot masters starting an item at the same moment** no longer award both from the same rolls: both are called off, with a line in raid chat, and either can start again.
-- **Disenchant** waits while another loot master is running that item, and is refused once every copy has been handed out.
+- **Disenchant** waits while another loot master is running that item, and is refused once every copy has been handed out, also in the moment between another loot master's roll ending and their award reaching you (both need 1.0.1).
 - **The council:** a council member who is an off-spec candidate no longer votes on the item, and the reason typed for one award doesn't carry over to the next.
 - **A drop seen in loot chat and then in a loot window whose source only read on the second look** counts once.
 

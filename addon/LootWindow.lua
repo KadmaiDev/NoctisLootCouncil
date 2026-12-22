@@ -70,6 +70,8 @@ local function Handed()
         end
         if not placed then loose[#loose + 1] = e end
     end
+    -- And what another loot master has just given out, its award still on the way.
+    for _, e in ipairs(ns.PromisedAwards()) do loose[#loose + 1] = e end
     for _, e in ipairs(loose) do
         local best
         for _, drop in ipairs(list) do
@@ -107,6 +109,7 @@ local HOW = { ms = L["main spec"], ms2 = L["second main spec"], os = L["off spec
 
 -- "Vespera Ashward, main spec 40", "Bran Holloway, disenchanted".
 local function AwardText(e)
+    if not e.how then return e.who end -- how isn't known until the award comes
     return ("%s, %s"):format(e.who, (HOW[e.how] or e.how) .. (e.roll and " " .. e.roll or ""))
 end
 

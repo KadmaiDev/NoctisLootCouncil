@@ -94,6 +94,19 @@ function ns.ShareUndo(e)
     SendUndo(guild, e)
 end
 
+-- What another loot master's addon has said it awarded (in its E, Rolls.lua and Council.lua) and the
+-- award itself hasn't come for yet: { id, who, at = when we heard, key }. The award is queued behind
+-- other messages and may take minutes, and that copy isn't anyone else's to hand out meanwhile. It
+-- goes when the award comes, or word that it was taken back.
+local promised = {}
+function ns.PromisedAwards() return ns.previewing and {} or promised end
+
+local function Settled(key)
+    for i = #promised, 1, -1 do
+        if promised[i].key == key then table.remove(promised, i) Refresh() end
+    end
+end
+
 local function Text(s) return s ~= nil and s ~= "" and #s <= TEXT_MAX and s or nil end
 
 ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note, inst, boss, nms, nos, tags, by)
@@ -102,6 +115,7 @@ ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note,
     if not id or not who or not HOW[how] or not InTime(at, OLDEST) then return end
     local key = Key(id, who, at)
     heard["LA" .. key] = time()
+    Settled(key)
     if m.unit ~= "player" then ns.DropLater("LA" .. key) end
     local log = ns.db.log
     if Find(log, key) or Find(ns.db.undone, key) then return end
@@ -121,12 +135,24 @@ ns.OnMessage("LU", function(m, guild, id, who, at)
     if not id or not who or not InTime(at, OLDEST) then return end
     local key = Key(id, who, at)
     heard["LU" .. key] = time()
+    Settled(key)
     if m.unit ~= "player" then ns.DropLater("LU" .. key) end
     ns.DropLater("LA" .. key)
     local undone, i = ns.db.undone, Find(ns.db.log, key)
     if i then table.remove(ns.db.log, i) end
     if not Find(undone, key) then undone[#undone + 1] = { id = id, who = who, at = at } end
     if i then Refresh() end
+end)
+
+ns.OnMessage("E", function(m, _, winner, id, at)
+    winner, id, at = Text(winner), tonumber(id), tonumber(at)
+    if ns.previewing or not ns.db or not winner or not id or not at then return end -- called off, or an older addon
+    if m.unit == "player" or m.key == ns.NameKey(ns.PlayerName()) or not ns.MayRunLoot(m.unit) then return end
+    local key = Key(id, winner, at)
+    if Find(ns.db.log, key) or Find(ns.db.undone, key) then return end -- the award was here first
+    for _, p in ipairs(promised) do if p.key == key then return end end
+    promised[#promised + 1] = { id = id, who = winner, at = time(), key = key }
+    Refresh()
 end)
 
 ---------------------------------------------------------------------------

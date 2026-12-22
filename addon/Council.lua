@@ -372,10 +372,10 @@ local function Phase(s, phase, seconds)
     Changed()
 end
 
-local function End(s, winner)
-    s.winner = winner
+local function End(s, award)
+    s.winner = award and award.who
     Phase(s, "done")
-    ns.Broadcast("E", s.sid, winner or "")
+    if award then ns.Broadcast("E", s.sid, award.who, award.id, award.at) else ns.Broadcast("E", s.sid, "") end
 end
 
 local function Wanted(s)
@@ -418,11 +418,11 @@ function ns.CouncilAward(candKey, reason, roll)
     if b.note then bid[#bid + 1] = '"' .. b.note .. '"' end
     local note = #bid > 0 and reason .. "; " .. L["bid: %s"]:format(concat(bid, " ")) or reason
     local ms, os = Wanted(s)
-    ns.LogAward({ id = s.id, link = s.link, who = b.name, how = b.resp == "os" and "os" or "council",
+    local award = ns.LogAward({ id = s.id, link = s.link, who = b.name, how = b.resp == "os" and "os" or "council",
         roll = b.resp == "os" and roll or nil, note = note, nms = ms, nos = os, tags = b.tags and #b.tags > 0 and concat(b.tags, ", ") or nil },
         now.unit or b.unit, s.drop)
     ns.Announce(L["%s wins %s (council: %s)."]:format(b.name, s.link, reason))
-    End(s, b.name)
+    End(s, award)
     return true
 end
 

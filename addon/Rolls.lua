@@ -193,10 +193,14 @@ local function Schedule(r)
     end
 end
 
-local function Done(r)
+local function Done(r, award)
     if current == r then current = nil end
-    -- Told to the group: pop-ups close, and other loot masters' addons may start the next item.
-    if r.sid then ns.Broadcast("E", r.sid) end
+    -- Told to the group: pop-ups close, and other loot masters' addons may start the next item. With
+    -- the award if there is one: it follows by itself (Share.lua), and until it has come that copy
+    -- is taken.
+    if r.sid then
+        if award then ns.Broadcast("E", r.sid, award.who, award.id, award.at) else ns.Broadcast("E", r.sid, "") end
+    end
     Changed()
 end
 
@@ -259,10 +263,11 @@ local function Wanted(r)
 end
 
 local function Award(r, e)
-    if r.onAward then return r.onAward(e, e.r[#e.r]) end
+    if r.onAward then r.onAward(e, e.r[#e.r]) return end -- the council says what became of it
     local ms, os = Wanted(r)
-    ns.LogAward({ id = r.id, link = r.link, who = e.name, how = HOW[e.tier], roll = e.r[#e.r], nms = ms, nos = os }, e.unit, r.drop)
+    local award = ns.LogAward({ id = r.id, link = r.link, who = e.name, how = HOW[e.tier], roll = e.r[#e.r], nms = ms, nos = os }, e.unit, r.drop)
     ns.Announce(L["%s wins %s (%s, %d)."]:format(e.name, r.link, Describe(e), e.r[#e.r]))
+    return award
 end
 
 -- Those level with the leader over the rounds before this one (fresh standings, those in the
@@ -337,8 +342,8 @@ Finish = function()
                 ns.Say(L["Couldn't read the guild ranks, so %s rolled as a member; if they're a trial, someone else may have won instead."]:format(top.name))
             end
         end
-        Done(r)
-        Award(r, top)
+        current = nil
+        Done(r, Award(r, top))
         return
     end
     if r.round > 1 and not top.r[r.round] then
