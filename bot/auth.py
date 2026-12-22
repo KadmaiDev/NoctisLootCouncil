@@ -93,36 +93,45 @@ class Auth:
         return Viewer(person.user_id, person.name, officer)
 
     async def person(self, user_id: int, fresh: bool = False) -> Person | None:
-        """The member behind an account, asked of Discord at most once a minute (`fresh`: now). If Discord
-        can't be asked, the last answer stands for an hour, for what an old answer is good enough for
-        (viewer_of); with none, or for `fresh`, CantAsk (nobody is let in, and nobody is told they aren't
-        a member)."""
+        """The member behind an account (_asked), whenever Discord said so."""
+        return (await self._asked(user_id, fresh))[1]
+
+    async def _asked(self, user_id: int, fresh: bool = False) -> tuple[float, Person | None]:
+        """When Discord was asked who the member behind an account is, and what it said: at most once a
+        minute (`fresh`: now). If it can't be asked, the last answer stands for an hour, for what an old
+        answer is good enough for (viewer_of); with none, or for `fresh`, CantAsk (nobody is let in, and
+        nobody is told they aren't a member). The time belongs to the answer it comes with: another
+        request may be asking meanwhile, so what's kept is looked at again after the wait, and the
+        answer asked for last is the one that counts."""
         known = self._people.get(user_id)
         if known and not fresh and self.clock() - known[0] < ROLES_FOR_SECONDS:
-            return known[1]
+            return known
+        asked = self.clock()
         try:
             person = await self.member(user_id)
         except Exception as exc:  # noqa: BLE001 - whatever Discord or the connection threw
             log.warning("Could not read member %s: %s", user_id, exc)
+            known = self._people.get(user_id)
             if known is None or fresh or self.clock() - known[0] >= STANDS_FOR_SECONDS:
                 raise CantAsk() from exc
-            return known[1]
+            return known
+        known = self._people.get(user_id)
+        if known and known[0] > asked:
+            return known
         if len(self._people) > 5000:
             self._people.clear()
-        self._people[user_id] = (self.clock(), person)
-        return person
-
-    def _just_asked(self, user_id: int) -> bool:
-        known = self._people.get(user_id)
-        return known is not None and self.clock() - known[0] < ROLES_FOR_SECONDS
+        self._people[user_id] = (asked, person)
+        return asked, person
 
     async def viewer_of(self, request: web.Request) -> Viewer | None:
         user_id = self.store.session_user(request.cookies.get(self.cookie, ""))
         if user_id is None:
             return None
         try:
-            viewer = self.viewer(await self.person(user_id))
-            if viewer and (viewer.officer or request.method not in ("GET", "HEAD")) and not self._just_asked(user_id):
+            asked, person = await self._asked(user_id)
+            viewer = self.viewer(person)
+            old = self.clock() - asked >= ROLES_FOR_SECONDS
+            if viewer and old and (viewer.officer or request.method not in ("GET", "HEAD")):
                 raise CantAsk()
             return viewer
         except CantAsk:

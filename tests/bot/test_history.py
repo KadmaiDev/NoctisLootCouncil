@@ -332,3 +332,48 @@ def test_receipts_without_their_raid_go_with_another_guilds_raid(store):
     del up["got"][0]["inst"]  # and an older addon uploading it again
     store.apply_upload(parse_upload(up), "discord:1", "X")
     assert store.history_nights() == []
+
+
+@pytest.mark.parametrize("known", ["before it was marked", "after"])
+def test_an_old_receipt_alone_stays_with_another_guilds_raid(store, known):
+    """The upload with the drop is what says where an older addon's receipt was: marking the raid mustn't
+    forget it, and neither must it matter whether the drop came before the mark or after."""
+    new = body(drops=[(1, 0, "e663", 1)], got=[(1, "Ilsa Marrow", 40)])
+    old = {"uploader": "Seren", "items": {"1": {"name": "Sash", "q": 4, "seen": 1}},
+           "got": [{"id": 1, "who": "Ilsa Marrow", "at": AT + 43}, {"id": 1, "who": "Doran Pike", "at": AT + 90}]}
+    night = rules.night_of(AT, store.tz).isoformat()
+
+    def send(up):
+        store.apply_upload(parse_upload(up), "discord:1", "X")
+
+    if known == "after":
+        store.set_other_raid(409, night, "Seren")
+        send(old)
+    send(new)
+    send(old)
+    if known != "after":
+        store.set_other_raid(409, night, "Seren")
+    assert store.history_nights() == []
+    send(old)
+    assert store.history_nights() == []
+    # It was ours after all: the receipt alone is of that raid, and the drop comes with the next upload.
+    store.clear_other_raid(409, night)
+    send(old)
+    assert [n.raid for n in store.history_nights()] == ["Molten Core"]
+    send(new)
+    one, = store.history_nights()
+    assert one.raid == "Molten Core" and len(one.drops) == 1
+    assert store.item_state(1).drops == 1
+
+
+def test_an_old_receipt_of_another_guilds_raid_isnt_taken_for_our_drop_that_night(store):
+    theirs = body(drops=[(1, 0, "e663", 1)], got=[(1, "Ilsa Marrow", 40)])
+    store.apply_upload(parse_upload(theirs), "discord:1", "X")
+    store.set_other_raid(409, rules.night_of(AT, store.tz).isoformat(), "Seren")
+    ours = {"instances": {"249": "Onyxia's Lair"}, "items": {"1": {"name": "Sash", "q": 4, "seen": 1}},
+            "drops": [{"id": 1, "at": AT + 5400, "src": "e1084", "inst": 249, "n": 1}],
+            "got": [{"id": 1, "who": "Ilsa Marrow", "at": AT + 43}, {"id": 1, "who": "Doran Pike", "at": AT + 5430}]}
+    store.apply_upload(parse_upload(ours), "discord:2", "Y")
+    night, = store.history_nights()
+    assert night.raid == "Onyxia's Lair"
+    assert [w.who for w in history.winners(night)[night.drops[0].id]] == ["Doran Pike"]

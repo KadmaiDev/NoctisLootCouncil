@@ -1,6 +1,7 @@
 """Signing in to the loot page with Discord (bot/auth.py), against the harness's fake Discord."""
 from __future__ import annotations
 
+import asyncio
 from urllib.parse import parse_qs, urlsplit
 
 import aiohttp
@@ -235,3 +236,51 @@ async def test_an_old_answer_is_no_officers_pass(page, store):
     assert (await page.listing()).status == 503
     page.unreachable["on"] = False
     assert (await page.client.post("/loot/api/items/18000/suggest", json={})).status == 200
+
+
+@pytest.mark.parametrize("now", ["a raider", "nobody"])
+async def test_a_demotion_seen_while_another_lookup_fails_counts_for_both(page, store, now):
+    """Two requests ask at once; one hears the officer isn't one any more, then the other's lookup fails."""
+    seren = page.fake.add_member("Seren", roles=[page.fake.officer_role])
+    store.add_item(18000, "Sash of the Unseen")
+    await page.sign_in(seren)
+    page.clock.t += auth_module.ROLES_FOR_SECONDS + 1
+    asking: list[asyncio.Future] = []
+
+    async def member(user_id: int):
+        asking.append(asyncio.get_running_loop().create_future())
+        return await asking[-1]
+
+    page.auth.member = member
+
+    async def vote():
+        return (await page.client.post("/loot/api/items/18000/vote", json={"choice": "council"})).status
+
+    first, second = asyncio.create_task(vote()), asyncio.create_task(vote())
+    while len(asking) < 2:
+        await asyncio.sleep(0.01)
+    asking[0].set_result(Person(seren.id, "Seren", frozenset({page.raider_role})) if now == "a raider" else None)
+    refused = 403 if now == "a raider" else 401
+    done, _ = await asyncio.wait({first, second}, return_when=asyncio.FIRST_COMPLETED)
+    asking[1].set_exception(RuntimeError("Discord is down"))
+    assert {await first, await second} == {refused}
+    assert store.conn.execute("SELECT COUNT(*) FROM votes").fetchone()[0] == 0
+
+
+async def test_an_answer_asked_for_earlier_doesnt_replace_a_later_one(page):
+    seren = page.fake.add_member("Seren", roles=[page.fake.officer_role])
+    slow = asyncio.get_running_loop().create_future()
+    officer, raider = (Person(seren.id, "Seren", frozenset({r})) for r in (page.fake.officer_role, page.raider_role))
+    answers = [slow, None]
+
+    async def member(user_id: int):
+        first = answers.pop(0)
+        return await first if first else raider
+
+    page.auth.member = member
+    early = asyncio.create_task(page.auth.person(seren.id))
+    await asyncio.sleep(0)
+    page.clock.t += 1
+    assert await page.auth.person(seren.id) == raider
+    slow.set_result(officer)
+    assert await early == raider and await page.auth.person(seren.id) == raider

@@ -140,6 +140,30 @@ CREATE TABLE IF NOT EXISTS drops (
 );
 CREATE INDEX IF NOT EXISTS drops_item ON drops(item_id, src, at);
 
+-- What each upload said of an item's drops from a source, which the rows of drops are worked out from: a
+-- later report can join two of them, and then the most copies any one upload saw of the whole must be
+-- known (Store._merge_drops). An upload that says no more than another isn't kept.
+CREATE TABLE IF NOT EXISTS drop_reports (
+    item_id INTEGER NOT NULL,
+    src     TEXT NOT NULL,
+    file    INTEGER NOT NULL,                    -- which upload, numbered per item and source; 0: rows from before this table
+    at      INTEGER NOT NULL,
+    last_at INTEGER NOT NULL,
+    n       INTEGER NOT NULL,
+    inst    INTEGER,
+    PRIMARY KEY (item_id, src, file, at, last_at)
+);
+
+-- What was seen in raids marked as another guild's: its drops (who_key '') and who received them. They
+-- aren't ours, but they say where an older addon's receipt, which doesn't name the raid, was.
+CREATE TABLE IF NOT EXISTS other_loot (
+    item_id INTEGER NOT NULL,
+    inst    INTEGER NOT NULL,
+    at      INTEGER NOT NULL,
+    who_key TEXT NOT NULL,
+    PRIMARY KEY (item_id, inst, at, who_key)
+);
+
 CREATE TABLE IF NOT EXISTS awards (
     who_key     TEXT NOT NULL,
     item_id     INTEGER NOT NULL,

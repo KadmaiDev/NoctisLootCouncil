@@ -45,6 +45,11 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.strip().encode()).hexdigest()
 
 
+def _says_as_much(one: dict[tuple[int, int], tuple[int, int | None]], other: dict[tuple[int, int], tuple[int, int | None]]) -> bool:
+    """Whether one upload's reports of an item's drops (Store._merge_drops) hold everything another's do."""
+    return all(span in one and one[span][0] >= n and inst in (None, one[span][1]) for span, (n, inst) in other.items())
+
+
 class Store:
     def __init__(self, conn: sqlite3.Connection, tz: ZoneInfo, votes_to_decide: int = 3,
                  clock: Callable[[], float] = time.time):
@@ -394,7 +399,7 @@ class Store:
         elif self.has_dropped(item_id) and not (material and item_id in self.materials_listed()):
             return False
         with self.conn:
-            for table in ("votes", "suggestions", "item_sources", "drops", "receipts", "loot_said"):
+            for table in ("votes", "suggestions", "item_sources", "drops", "drop_reports", "receipts", "loot_said"):
                 self.conn.execute(f"DELETE FROM {table} WHERE item_id = ?", (item_id,))
             self.conn.execute("DELETE FROM posts WHERE kind IN ('officer', 'items', 'discuss') AND key = ?",
                               (str(item_id),))
@@ -465,18 +470,17 @@ class Store:
             self.conn.execute("INSERT OR REPLACE INTO other_raids(inst, night, marked_at, marked_by) "
                               "VALUES(?, ?, ?, ?)", (inst, night, self.now(), by))
             theirs: dict[int, int] = {}
-            for r in self.conn.execute("SELECT id, item_id, at, n FROM drops WHERE inst = ?", (inst,)).fetchall():
+            for r in self.conn.execute("SELECT id, item_id, src, at, last_at, n FROM drops WHERE inst = ?", (inst,)).fetchall():
                 if self._night(r["at"]) == night:
                     theirs[r["item_id"]] = theirs.get(r["item_id"], 0) + r["n"]
                     self.conn.execute("DELETE FROM drops WHERE id = ?", (r["id"],))
-            for r in self.conn.execute("SELECT id, at FROM receipts WHERE inst = ?", (inst,)).fetchall():
+                    self.conn.execute("DELETE FROM drop_reports WHERE item_id = ? AND src = ? AND at BETWEEN ? AND ?",
+                                      (r["item_id"], r["src"], r["at"], r["last_at"] if r["last_at"] is not None else r["at"]))
+                    self._remember_elsewhere(r["item_id"], inst, r["at"])
+            for r in self.conn.execute("SELECT id, item_id, who_key, at FROM receipts WHERE inst = ?", (inst,)).fetchall():
                 if self._night(r["at"]) == night:
                     self.conn.execute("DELETE FROM receipts WHERE id = ?", (r["id"],))
-            # Receipts from older addons don't say where: those of what dropped there and nowhere else that night.
-            ours = {r["item_id"] for r in self.conn.execute("SELECT item_id, at FROM drops") if self._night(r["at"]) == night}
-            for r in self.conn.execute("SELECT id, item_id, at FROM receipts WHERE inst IS NULL").fetchall():
-                if r["item_id"] in theirs and r["item_id"] not in ours and self._night(r["at"]) == night:
-                    self.conn.execute("DELETE FROM receipts WHERE id = ?", (r["id"],))
+                    self._remember_elsewhere(r["item_id"], inst, r["at"], r["who_key"])
             for item_id, n in theirs.items():
                 self.conn.execute("UPDATE items SET seen = MAX(seen - ?, 0) WHERE id = ?", (n, item_id))
             name = self._instance_name(inst)
@@ -486,9 +490,12 @@ class Store:
                 self.conn.execute("DELETE FROM awards WHERE inst = ? AND night = ?", (name, night))
                 self.conn.execute("UPDATE log_groups SET dirty = dirty + 1 WHERE inst = ? AND night = ?", (name, night))
             # Those only noted there: seen in loot chat with no kill to count them under.
-            noted = [r["id"] for r in self.conn.execute(
+            noted = {r["id"]: r["first_at"] for r in self.conn.execute(
                 "SELECT id, first_at FROM items WHERE inst = ? AND seen = 0 AND first_at IS NOT NULL", (inst,))
-                if self._night(r["first_at"]) == night]
+                if self._night(r["first_at"]) == night}
+            for item_id, at in noted.items():
+                self._remember_elsewhere(item_id, inst, at)
+            self._place_receipts()
             for item_id in {*theirs, *awarded, *noted}:
                 self._seen_elsewhere(item_id)
         return sum(theirs.values()), len({*theirs, *awarded, *noted})
@@ -499,9 +506,41 @@ class Store:
             return self.conn.execute("DELETE FROM other_raids WHERE inst = ? AND night = ?",
                                      (inst, night)).rowcount > 0
 
+    def _remember_elsewhere(self, item_id: int, inst: int, at: int, who_key: str = "") -> None:
+        """Seen in another guild's raid (who_key: received by them). It leaves our loot, but not what we
+        know of where it was: an older addon's receipt may come again without the raid."""
+        self.conn.execute("INSERT OR IGNORE INTO other_loot(item_id, inst, at, who_key) VALUES(?, ?, ?, ?)",
+                          (item_id, inst, at, who_key))
+
+    def _elsewhere(self, item_id: int, who: str, at: int, by_night: bool = True) -> int | None:
+        """The instance a receipt without one is of, by what was seen in raids marked as another guild's
+        (some may have been unmarked since): that very receipt, or, `by_night`, the one such raid with the
+        item that night if it dropped in none of ours."""
+        seen = self.conn.execute("SELECT inst, at, who_key FROM other_loot WHERE item_id = ?", (item_id,)).fetchall()
+        same = {r["inst"] for r in seen if r["who_key"] == who.strip().lower() and abs(r["at"] - at) <= rules.DROP_WINDOW_SECONDS}
+        if len(same) == 1:
+            return same.pop()
+        night = self._night(at)
+        there = {r["inst"] for r in seen if self._night(r["at"]) == night}
+        if not by_night or len(there) != 1:
+            return None
+        ours = self.conn.execute("SELECT at FROM drops WHERE item_id = ? UNION ALL SELECT at FROM receipts WHERE item_id = ? "
+                                 "AND inst IS NOT NULL UNION ALL SELECT at FROM awards WHERE item_id = ?", (item_id,) * 3)
+        return None if any(self._night(r["at"]) == night for r in ours) else there.pop()
+
+    def _place_receipts(self) -> None:
+        """Receipts kept without their raid that turn out to be of one marked as another guild's go."""
+        others = self._other_raids()
+        for r in self.conn.execute("SELECT id, item_id, who_key, at FROM receipts WHERE inst IS NULL").fetchall():
+            inst = self._elsewhere(r["item_id"], r["who_key"], r["at"])
+            if inst is not None and (inst, self._night(r["at"])) in others:
+                self.conn.execute("DELETE FROM receipts WHERE id = ?", (r["id"],))
+                self._remember_elsewhere(r["item_id"], inst, r["at"], r["who_key"])
+
     def _with_raids(self, up: Upload) -> Upload:
         """Receipts from older addons don't say which raid they're of: the one raid the same upload has
-        the item dropping in that night, else the raid it has the item from."""
+        the item dropping in that night, one it was seen in that was marked as another guild's
+        (_elsewhere), else the raid the upload has the item from."""
         if all(g.inst is not None for g in up.receipts):
             return up
         dropped: dict[tuple[int, str], set[int]] = {}
@@ -512,9 +551,11 @@ class Store:
         receipts = []
         for g in up.receipts:
             if g.inst is None:
-                where = dropped.get((g.id, self._night(g.at))) or noted.get(g.id, set())
-                if len(where) == 1:
-                    g = dataclasses.replace(g, inst=next(iter(where)))
+                where = dropped.get((g.id, self._night(g.at)))
+                inst = self._elsewhere(g.id, g.who, g.at, by_night=not where)
+                if inst is None and len(where or noted.get(g.id, ())) == 1:
+                    inst = next(iter(where or noted[g.id]))
+                g = dataclasses.replace(g, inst=inst)
             receipts.append(g)
         return dataclasses.replace(up, receipts=receipts)
 
@@ -530,6 +571,7 @@ class Store:
         for d in up.drops:
             if (d.inst, self._night(d.at)) in others:
                 theirs[d.id] = theirs.get(d.id, 0) + d.n
+                self._remember_elsewhere(d.id, d.inst, d.at)
             else:
                 drops.append(d)
         items = []
@@ -538,9 +580,15 @@ class Store:
                 it = dataclasses.replace(it, seen=max(it.seen - theirs[it.id], 0))
             elif it.seen == 0 and it.first is not None and (it.inst, self._night(it.first)) in others:
                 theirs[it.id] = 0  # only noted there
+                self._remember_elsewhere(it.id, it.inst, it.first)
             items.append(it)
         awards = [aw for aw in up.awards if (aw.inst, self._night(aw.at)) not in named]
-        receipts = [g for g in up.receipts if (g.inst, self._night(g.at)) not in others]
+        receipts = []
+        for g in up.receipts:
+            if (g.inst, self._night(g.at)) in others:
+                self._remember_elsewhere(g.id, g.inst, g.at, g.who.strip().lower())
+            else:
+                receipts.append(g)
         return dataclasses.replace(up, items=items, drops=drops, awards=awards, receipts=receipts), set(theirs)
 
     def import_items(self, found: list[tuple[int, str, str | None, int | None]], origin: str,
@@ -848,6 +896,7 @@ class Store:
                     listed.add(aw.id)
             self._merge_drops(up.drops)
             self._merge_receipts(up.receipts)
+            self._place_receipts()
             for aw in up.awards:
                 who_key, item_id, at = rules.award_key(aw.who, aw.id, aw.at)
                 night = rules.night_of(at, self.tz).isoformat()
@@ -872,41 +921,71 @@ class Store:
     def _merge_drops(self, drops: list[UploadDrop]) -> None:
         """Officers' addons report the same drops differently: two copies in the loot master's window
         are one report with n = 2, while another officer sees two chat lines, two reports with n = 1.
-        So copies are reconciled, not rows: an upload's reports of an item and source close together
-        in time (rules.same_drop, chained) are one drop with their copies added up, and the bot keeps
-        the most copies any one upload saw of it. A row keeps the
-        time span of the reports it stands for (at..last_at), since a chain of reports can run longer
-        than the window, and a later upload of only its last copies must still find it."""
-        by_source: dict[tuple[int, str], list[UploadDrop]] = {}
+        So copies are reconciled, not rows: reports of an item and source close together in time
+        (rules.DROP_WINDOW_SECONDS, chained, whoever they're from) are one drop, and it has the most
+        copies any one upload saw of it. A later report can join what were two drops, so what each
+        upload said is kept (drop_reports) and the rows are worked out afresh: the order the uploads
+        came in, and one coming again, make no difference. A row keeps the time span of its reports
+        (at..last_at)."""
+        by_source: dict[tuple[int, str], dict[tuple[int, int], tuple[int, int | None]]] = {}
         for d in drops:
-            by_source.setdefault((d.id, d.src or ""), []).append(d)
-        for (item_id, src), reports in by_source.items():
-            # The stored rows and this upload's reports, in order of time: what overlaps or lies within
-            # the window of the one before is the same drop, however many rows and reports that takes.
-            spans = [(r["at"], r["last_at"] if r["last_at"] is not None else r["at"], r, None) for r in self.conn.execute(
-                "SELECT * FROM drops WHERE item_id = ? AND src = ?", (item_id, src))]
-            spans += [(d.at, d.at, None, d) for d in reports]
-            found: list[tuple[int, int, list[sqlite3.Row], list[UploadDrop]]] = []
-            for first, last, row, report in sorted(spans, key=lambda s: s[:2]):
+            said = by_source.setdefault((d.id, d.src or ""), {})
+            n, inst = said.get((d.at, d.at), (0, None))
+            said[(d.at, d.at)] = (n + d.n, d.inst if inst is None else inst)
+        for (item_id, src), said in by_source.items():
+            rows = self.conn.execute("SELECT * FROM drops WHERE item_id = ? AND src = ? ORDER BY at, id",
+                                     (item_id, src)).fetchall()
+            files = self._drop_files(item_id, src, rows)
+            if not any(_says_as_much(file, said) for file in files.values()):
+                for number in [k for k, file in files.items() if _says_as_much(said, file)]:
+                    del files[number]
+                    self.conn.execute("DELETE FROM drop_reports WHERE item_id = ? AND src = ? AND file = ?",
+                                      (item_id, src, number))
+                files[max(files, default=0) + 1] = said
+                self._keep_reports(item_id, src, max(files), said)
+            spans = sorted({span for file in files.values() for span in file})
+            found: list[tuple[int, int]] = []
+            for first, last in spans:
                 if found and first - found[-1][1] <= rules.DROP_WINDOW_SECONDS:
-                    start, end, rows, parts = found.pop()
+                    found[-1] = (found[-1][0], max(found[-1][1], last))
                 else:
-                    start, end, rows, parts = first, last, [], []
-                found.append((start, max(end, last), rows + ([row] if row else []), parts + ([report] if report else [])))
-            for first, last, rows, parts in found:
-                if not parts:
-                    continue  # a drop this upload says nothing of
-                copies, known = min(sum(d.n for d in parts), rules.MAX_COPIES), sum(r["n"] for r in rows)
-                inst = next((x for x in [*(r["inst"] for r in rows), *(d.inst for d in parts)] if x is not None), None)
-                if rows:  # one row from here on: several could each be matched, and counted up, on their own
+                    found.append((first, last))
+            for first, last in found:
+                parts = [[seen for (at, _), seen in sorted(file.items()) if first <= at <= last] for file in files.values()]
+                copies = min(max(sum(n for n, _ in part) for part in parts), rules.MAX_COPIES)
+                here = [r for r in rows if first <= r["at"] <= last]
+                inst = next((x for x in [*(r["inst"] for r in here), *(i for part in parts for _, i in part)]
+                             if x is not None), None)
+                if here:
                     self.conn.execute("UPDATE drops SET n = ?, at = ?, last_at = ?, inst = ? WHERE id = ?",
-                                      (max(copies, known), first, last, inst, rows[0]["id"]))
-                    self.conn.executemany("DELETE FROM drops WHERE id = ?", [(r["id"],) for r in rows[1:]])
+                                      (copies, first, last, inst, here[0]["id"]))
+                    self.conn.executemany("DELETE FROM drops WHERE id = ?", [(r["id"],) for r in here[1:]])
                 else:
                     self.conn.execute("INSERT INTO drops(item_id, src, at, last_at, inst, n) VALUES(?, ?, ?, ?, ?, ?)",
                                       (item_id, src, first, last, inst, copies))
-                if copies > known and self.item_exists(item_id):
+                if copies != sum(r["n"] for r in here) and self.item_exists(item_id):
                     self._mark_dirty(item_id)
+
+    def _drop_files(self, item_id: int, src: str, rows: list[sqlite3.Row]) -> dict[int, dict[tuple[int, int], tuple[int, int | None]]]:
+        """What each upload kept said of an item's drops from a source: {number: {(at, last_at): (copies,
+        instance)}}. Rows from before the reports were kept stand as one more, number 0."""
+        files: dict[int, dict[tuple[int, int], tuple[int, int | None]]] = {}
+        for r in self.conn.execute("SELECT * FROM drop_reports WHERE item_id = ? AND src = ?", (item_id, src)):
+            files.setdefault(r["file"], {})[(r["at"], r["last_at"])] = (r["n"], r["inst"])
+        old: dict[tuple[int, int], tuple[int, int | None]] = {}
+        for r in rows:
+            last = r["last_at"] if r["last_at"] is not None else r["at"]
+            if not any(r["at"] <= at <= last for file in files.values() for at, _ in file):
+                n, _ = old.get((r["at"], last), (0, None))
+                old[(r["at"], last)] = (n + r["n"], r["inst"])
+        if old:
+            files.setdefault(0, {}).update(old)
+            self._keep_reports(item_id, src, 0, old)
+        return files
+
+    def _keep_reports(self, item_id: int, src: str, number: int, said: dict[tuple[int, int], tuple[int, int | None]]) -> None:
+        self.conn.executemany("INSERT INTO drop_reports(item_id, src, file, at, last_at, n, inst) VALUES(?, ?, ?, ?, ?, ?, ?)",
+                              [(item_id, src, number, at, last, n, inst) for (at, last), (n, inst) in said.items()])
 
     def _merge_receipts(self, receipts: list[UploadReceipt]) -> None:
         """Several officers' games see the same loot line, on clocks of their own: one item to one raider

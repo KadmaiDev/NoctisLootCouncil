@@ -1,4 +1,5 @@
 import copy
+import itertools
 
 import pytest
 
@@ -526,3 +527,28 @@ def test_a_source_kept_before_they_were_checked_can_be_read(store):
     store.conn.execute("INSERT INTO item_sources(item_id, src, count) VALUES(18000, ?, 1)", ("e" + "9" * 30,))
     store.conn.execute("INSERT INTO drops(item_id, src, at, n) VALUES(18000, ?, ?, 1)", ("e" + "9" * 30, RAID))
     assert store.item_state(18000).source_text == "Molten Core, Lucifron" and store.history_nights()
+
+
+ENDS_16, CHAIN_16, WINDOW_3 = ((0, 1), (1600, 1)), ((0, 1), (800, 1), (1600, 1)), ((0, 3),)
+
+
+@pytest.mark.parametrize("order", list(itertools.permutations((ENDS_16, CHAIN_16, WINDOW_3))))
+def test_a_joined_drop_has_the_most_copies_one_upload_saw_whatever_the_order(store, order):
+    for round in range(3):  # and the same uploads again, in turn and backwards
+        for n, seen in enumerate(order if round < 2 else reversed(order)):
+            body = sample_body()
+            body["drops"] = reports(*seen)
+            upload(store, body, (f"discord:{n}", "Officer"))
+        assert store.item_state(16805).drops == 3
+        assert store.conn.execute("SELECT COUNT(*) FROM drops WHERE item_id = 16805").fetchone()[0] == 1
+    # Only the chain and the window are worth keeping: the ends say no more than the chain.
+    assert store.conn.execute("SELECT COUNT(DISTINCT file) FROM drop_reports WHERE item_id = 16805").fetchone()[0] == 2
+
+
+def test_a_growing_saved_file_is_kept_once(store):
+    for n in range(1, 6):
+        body = sample_body()
+        body["drops"] = reports(*((i * 7 * 86400, 1) for i in range(n)))
+        upload(store, body)
+        assert store.item_state(16805).drops == n
+    assert store.conn.execute("SELECT COUNT(*) FROM drop_reports WHERE item_id = 16805").fetchone()[0] == 5
