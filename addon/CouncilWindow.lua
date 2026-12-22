@@ -115,7 +115,10 @@ local function Refresh()
     for _, b in ipairs(ns.Candidates(s)) do
         if ns.IsCandidate(s, b.key) then list[#list + 1] = b else offSpec[#offSpec + 1] = b end
     end
-    if pageSid ~= s.sid then page, pageSid = 1, s.sid end
+    if pageSid ~= s.sid then
+        page, pageSid = 1, s.sid
+        frame.reason:SetText("") -- the last item's reason isn't this one's (the window may have stayed open)
+    end
     local pages = math.max(1, ceil(#list / ROWS))
     if page > pages then page = pages end
     local first = (page - 1) * ROWS

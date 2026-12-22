@@ -443,3 +443,27 @@ test("with our own guild unreadable, a winner of unknown rank is flagged without
     eq(lastSaid(), "Odo Fenwick wins " .. CHOKER .. " (main spec, 100).")
     assert(printed():find("Couldn't read the guild ranks, so Odo Fenwick rolled as a member; if they're a trial, someone else may have won instead.", 1, true), printed())
 end)
+
+test("two loot masters starting at once: ours is called off, and rolls after it award nothing", function()
+    local ns = raid(VESPERA, SEREN)
+    wow.type("/nlc start " .. CHOKER)
+    local sid = wow.messages("S")[1][2]
+    wow.message("Seren Vale", "RAID", "S", 4242, HELM, "roll", 30) -- sent before ours reached them
+    eq(ns.CurrentRoll(), nil)
+    assert(wow.said():find("Roll for " .. CHOKER .. " called off.", 1, true), wow.said())
+    eq(wow.messages("E")[1][2], sid)
+    wow.roll("Vespera Ashward", 90)
+    wow.wait(40)
+    eq(#ns.db.log, 0)
+    -- Theirs is over too (their addon does the same): ours can start again.
+    wow.message("Seren Vale", "RAID", "E", 4242, "")
+    wow.type("/nlc start " .. CHOKER)
+    assert(ns.CurrentRoll())
+end)
+
+test("a start that says it's from someone who doesn't run the loot calls nothing off", function()
+    local ns = raid(VESPERA, SEREN)
+    wow.type("/nlc start " .. CHOKER)
+    wow.message("Vespera Ashward", "RAID", "S", 4242, HELM, "roll", 30)
+    assert(ns.CurrentRoll())
+end)

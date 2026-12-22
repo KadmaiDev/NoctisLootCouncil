@@ -205,12 +205,18 @@ function M.load(files, addonName)
         if not ml then return Enum.LootMethod.Freeforall end
         return Enum.LootMethod.Masterlooter, ml.party, ml.raid
     end }
-    -- Invites the addon sent (names as given), and the party made a raid (M.converted).
-    M.invited, M.converted = {}, 0
+    -- Invites the addon sent (names as given), and how often it asked for the party to be made a
+    -- raid (M.converted), which the server does a moment later (M.convertTakes seconds; false: never).
+    M.invited, M.converted, M.convertTakes = {}, 0, 0.5
     function C_PartyInfo.InviteUnit(name) M.invited[#M.invited + 1] = name end
     function C_PartyInfo.ConvertToRaid()
         M.converted = M.converted + 1
-        M.inRaid = true
+        if not M.convertTakes then return end
+        C_Timer.After(M.convertTakes, function()
+            if #M.group == 0 then return end
+            M.inRaid = true
+            M.fire("GROUP_ROSTER_UPDATE")
+        end)
     end
     ITEM_QUALITY3_DESC, ITEM_QUALITY4_DESC = "Rare", "Epic"
     LOOT_ITEM = "%s receives loot: %s."

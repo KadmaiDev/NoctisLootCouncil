@@ -6,7 +6,7 @@
 --      Raiders without the addon bid by rolling: /roll main spec, /roll 99 off spec.
 --   2. The council votes, 5 minutes at most (the loot master's clock). One vote each,
 --      changeable, with at least one reason from the rules (class fit, biggest upgrade, less
---      loot so far, reliability, effort); a council member who bid main spec sits out (their
+--      loot so far, reliability, effort); a council member who's a candidate sits out (their
 --      own loot). It ends early once everyone who can vote has.
 --   3. A clear winner (most votes) gets it, with the votes and their voters' reasons as the
 --      reason in the loot log ("council vote, 2 of 3: biggest upgrade"). A tie, or no votes,
@@ -108,11 +108,12 @@ function ns.IsCandidate(s, key)
     return b ~= nil and b.resp == (s.pool or "ms")
 end
 
--- Can this council member vote on this item? Not if they bid main spec on it.
+-- Can this council member vote on this item? Not if they bid main spec on it, nor if they're a
+-- candidate for it (off spec, when nobody bid main spec).
 function ns.CanVote(s, key)
     if not s.voters[key] then return false end
     local bid = s.bids[key]
-    return not (bid and bid.resp == "ms")
+    return not (bid and (bid.resp == "ms" or ns.IsCandidate(s, key)))
 end
 
 function ns.Candidates(s)
@@ -452,7 +453,7 @@ local function RollOff(s, keys, reasonFmt, single)
     if ok then
         ns.Broadcast("P", s.sid, "rolloff", 30, s.pool or "ms") -- pop-ups close; council members stop voting
     else
-        ns.Say(L["A roll is running; finish it, then award %s from the council window."]:format(s.link))
+        ns.Say(L["Another item's roll is running: when it's over, roll off again or award %s from the council window."]:format(s.link))
         BackToVote(s)
     end
 end

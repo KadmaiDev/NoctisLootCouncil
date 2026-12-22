@@ -73,18 +73,15 @@ local function Invite(name)
     return invite ~= nil and pcall(invite, name)
 end
 
-local function Whispered(text, sender)
-    if not (ns.db and ns.AutoInviteOn()) then return end
-    if not (ns.Plain(sender) and type(sender) == "string" and sender ~= "") then return end
-    local word = ns.InviteAsked(text)
-    if not word then return end
-    local key = ns.NameKey(sender)
-    if not key or key == Me() then return end
-    local now = time()
-    if asked[key] and now - asked[key] < AGAIN then return end
-    asked[key] = now
+-- Those waiting for the party to become a raid: { sender, who, word, untilAt }. Looked at when the
+-- group changes and every second; the game may take a while, or never do it.
+local CONVERTING = 10 -- seconds
+local waiting = {}
+
+-- Invites them, or says why not. Everything is as it is now: someone who had to wait may have
+-- got in meanwhile, or the group, or who may invite, changed.
+local function Answer(sender, who, word)
     if ns.GroupMember(sender) then return end -- with us already
-    local who = ns.CleanName and ns.CleanName(sender) or sender
     if ns.db.inviteGuildOnly and not InGuild(sender) then
         ns.Say(L["%s whispered '%s', but isn't in the guild (auto-invite is for guild members only)."]:format(who, word))
         AskRoster() -- in case they've just joined
@@ -100,24 +97,59 @@ local function Whispered(text, sender)
         ns.Say(L["%s whispered '%s', but the raid is full."]:format(who, word))
         return
     end
-    if not raid and members >= 5 then
-        -- A full party: a raid first, then the invite once the game has made it one.
-        local convert = C_PartyInfo and C_PartyInfo.ConvertToRaid
-        if not (convert and pcall(convert)) then
-            ns.Say(L["%s whispered '%s', but the party is full and couldn't be made a raid."]:format(who, word))
-            return
-        end
-        ns.Say(L["The party is full, so it's a raid now."])
-        C_Timer.After(1, function()
-            if Invite(sender) then ns.Say(L["Invited %s (whispered '%s')."]:format(who, word)) end
-        end)
-        return
-    end
+    if not raid and members >= 5 then return true end -- a full party
     if Invite(sender) then
         ns.Say(L["Invited %s (whispered '%s')."]:format(who, word))
     else
         ns.Say(L["Couldn't invite %s."]:format(who))
     end
+end
+
+local function LookAgain()
+    if #waiting == 0 then return end
+    if not ns.AutoInviteOn() or not (IsInGroup and IsInGroup()) then -- turned off, or the group is gone
+        waiting = {}
+        return
+    end
+    if IsInRaid and IsInRaid() then
+        local list = waiting
+        waiting = {}
+        for _, w in ipairs(list) do Answer(w.sender, w.who, w.word) end
+        return
+    end
+    for i = #waiting, 1, -1 do
+        local w = waiting[i]
+        if time() >= w.untilAt then
+            table.remove(waiting, i)
+            ns.Say(L["%s whispered '%s', but the party is full and couldn't be made a raid."]:format(w.who, w.word))
+        end
+    end
+end
+ns.On("GROUP_ROSTER_UPDATE", LookAgain)
+
+local function Whispered(text, sender)
+    if not (ns.db and ns.AutoInviteOn()) then return end
+    if not (ns.Plain(sender) and type(sender) == "string" and sender ~= "") then return end
+    local word = ns.InviteAsked(text)
+    if not word then return end
+    local key = ns.NameKey(sender)
+    if not key or key == Me() then return end
+    local now = time()
+    if asked[key] and now - asked[key] < AGAIN then return end
+    asked[key] = now
+    local who = ns.CleanName and ns.CleanName(sender) or sender
+    if not Answer(sender, who, word) then return end
+    -- A full party: a raid first, then the invite once the game has made it one.
+    if #waiting == 0 then
+        local convert = C_PartyInfo and C_PartyInfo.ConvertToRaid
+        if not (convert and pcall(convert)) then
+            ns.Say(L["%s whispered '%s', but the party is full and couldn't be made a raid."]:format(who, word))
+            return
+        end
+        ns.Say(L["The party is full, so it's being made a raid."])
+    end
+    waiting[#waiting + 1] = { sender = sender, who = who, word = word, untilAt = now + CONVERTING }
+    for i = 1, CONVERTING do C_Timer.After(i, LookAgain) end
 end
 
 ---------------------------------------------------------------------------
@@ -199,6 +231,7 @@ ns.Command("autoinvite", function(text)
         if not key then return ns.Say(L["Your character's name hasn't loaded yet; try again in a moment."]) end
         ns.db.autoInvite = type(ns.db.autoInvite) == "table" and ns.db.autoInvite or {}
         ns.db.autoInvite[key] = word == "on" or nil
+        if word == "off" then waiting = {} end -- nobody is invited later either
         if next(ns.db.autoInvite) == nil then ns.db.autoInvite = nil end
         if word == "on" and ns.db.inviteGuildOnly then AskRoster() end
     elseif word == "words" then

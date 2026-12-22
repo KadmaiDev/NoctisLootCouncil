@@ -126,7 +126,7 @@ test("auto-invite: only as the group's leader or a raid assistant; a full party 
     eq(#wow.invited, 1, "the invite waits for the raid")
     wow.wait(1)
     eq(wow.invited[2], "Seren Vale")
-    assert(says("it's a raid now"), printed())
+    assert(says("it's being made a raid"), printed())
 
     -- A full raid.
     local forty = {}
@@ -256,4 +256,78 @@ test("advert box: what's typed is kept on leaving it, changing tab or closing; E
     words:SetFocus()
     words:ClearFocus()
     eq(table.concat(ns.InviteWords(), ", "), "inv, raid inv", "no change")
+end)
+
+local function fullParty()
+    on()
+    wow.leader, wow.inRaid = true, false
+    wow.group = { wow.player, { "A", "One" }, { "B", "Two" }, { "C", "Three" }, { "D", "Four" } }
+    clearPrinted()
+end
+
+test("auto-invite: turned off while the party becomes a raid, nobody is invited", function()
+    fullParty()
+    wow.whisper("Seren Vale", "inv")
+    wow.type("/nlc autoinvite off")
+    wow.wait(12)
+    eq(#wow.invited, 0)
+end)
+
+test("auto-invite: a raid that's slow to come still invites everyone waiting, once; one that never comes is told", function()
+    fullParty()
+    wow.convertTakes = 4
+    wow.whisper("Seren Vale", "inv")
+    wow.whisper("Doran Pike", "inv")
+    eq(wow.converted, 1, "asked for once")
+    wow.wait(3)
+    eq(#wow.invited, 0)
+    wow.wait(9)
+    eq(#wow.invited, 2)
+
+    fullParty()
+    wow.convertTakes = false
+    wow.whisper("Seren Vale", "inv")
+    wow.wait(12)
+    eq(#wow.invited, 0)
+    assert(says("couldn't be made a raid"), printed())
+end)
+
+test("auto-invite: leadership passed on while the party becomes a raid: said, not invited", function()
+    fullParty()
+    wow.whisper("Seren Vale", "inv")
+    wow.leader = false
+    wow.wait(2)
+    eq(#wow.invited, 0)
+    assert(says("only the group's leader"), printed())
+end)
+
+test("advert: Post with a new word still in the box posts the new word", function()
+    local ns = start()
+    wow.type("/nlc options invites")
+    local post
+    for _, b in ipairs(wow.frames) do
+        if b.kind == "Button" and b.text == "Post in guild chat" and b:IsVisible() then post = b end
+    end
+    NoctisLootCouncilOptionsInviteWords:SetFocus()
+    NoctisLootCouncilOptionsInviteWords:SetText("hyjal")
+    post:Click()
+    eq(guildLines()[1], "Raid invites: whisper me hyjal")
+    eq(ns.InviteAsked("hyjal pls"), "hyjal")
+    eq(ns.db.inviteAdvert, nil, "the default line isn't kept as their own")
+end)
+
+test("settings: a redraw while typing keeps the text, the keyboard and what was saved", function()
+    local ns = start()
+    wow.type("/nlc options invites")
+    local box = NoctisLootCouncilOptionsInviteWords
+    box:SetFocus()
+    box:SetText("hyj")
+    ns.OptionsChanged() -- the group or the guild roster changed
+    eq(box:GetText(), "hyj")
+    assert(box:HasFocus(), "still typing")
+    assert(box:IsVisible())
+    eq(ns.db.inviteWords, nil, "nothing half typed is saved")
+    box:SetText("hyjal")
+    box:Run("OnEnterPressed")
+    eq(ns.db.inviteWords[1], "hyjal")
 end)

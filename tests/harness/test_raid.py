@@ -137,3 +137,29 @@ def test_an_error_in_a_players_handler_fails_the_command(realm):
     r.ilsa.query("ns.On('CHAT_MSG_SYSTEM', function() error('boom') end)")
     with pytest.raises(GameError, match="a handler raised.*boom"):
         r.ilsa.call("fire", "CHAT_MSG_SYSTEM", "anything")
+
+
+def test_two_loot_masters_starting_at_the_same_moment_award_nothing(realm):
+    r = realm
+    r.seren.leader = True  # an assistant would do: someone else who may run loot
+    r.login()
+    r.kill(663, "Lucifron")
+    r.loot(r.lm, [(SASH, 4), (HELM, 4)])
+    # Neither has the other's start yet when they press the button.
+    r._busy += 1
+    r.lm.type("/nlc start " + SASH)
+    r.seren.type("/nlc start " + HELM)
+    r._busy -= 1
+    r._drain()
+    r.ilsa.roll(100)
+    r.wait(40)
+    for p in (r.lm, r.seren):
+        assert p.query("ns.CurrentRoll() == nil") is True
+        assert not p.query("ns.db.log")
+    assert not r.ilsa.sees("Main spec")
+    # One after the other works.
+    r.lm.type("/nlc start " + SASH)
+    r.set_rolls(r.ilsa, 77)
+    r.ilsa.click("Main spec")
+    r.wait(31)
+    assert f"Ilsa Marrow wins {SASH}" in r.said()

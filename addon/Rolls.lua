@@ -443,9 +443,10 @@ end
 
 -- Starts a roll. opts: only = { key = true }, names = { names } and onAward = fn(entry, roll)
 -- for a council roll-off; onNobody = fn; onCancel = fn, if it's called off or a tie is never
--- re-rolled; drop = the drop it's for. Returns false if a roll is already running.
+-- re-rolled; drop = the drop it's for. Returns false if a roll is already running, ours or another
+-- loot master's.
 function ns.StartRoll(id, link, opts)
-    if current then return false end
+    if current or ns.OtherLoot() then return false end
     opts = opts or {}
     current = { id = id, link = link, round = 1, rolls = {}, sid = ns.NewSession(), only = opts.only,
         onAward = opts.onAward, onNobody = opts.onNobody, onCancel = opts.onCancel, drop = opts.drop }
@@ -476,21 +477,37 @@ end
 -- Another loot master's item
 ---------------------------------------------------------------------------
 -- What another leader or assistant has running, from their messages, so two never take the same
--- rolls for different items: { sid, key, name, link, untilAt }. Ends with their E, by a time
+-- rolls for different items: { sid, key, name, id, link, untilAt }. Ends with their E, by a time
 -- limit (a lost E), or with them leaving the group.
 local HOLD_ROLL = 180          -- a roll with a tie or two
 local HOLD_BIDS = 60           -- after a council's bids should have closed
 local HOLD_VOTE = 60           -- after a vote should have ended
 local HOLD_ROLLOFF = 180
 
-local function Hold(m, sid, seconds, link)
+-- Two started at the same moment: each had begun before the other's message came. Everyone's rolls
+-- would count for both, so both are called off, each by its own loot master's addon (which needs no
+-- agreement on who was first, and leaves no rolls meant for one item counting for the other). A
+-- council past its bids takes no rolls, so it goes on.
+local function Clash(m, link)
+    local s = ns.CouncilSession and ns.CouncilSession()
+    local mine = current and current.link or (s and s.mine and s.phase == "bids" and s.link)
+    if not mine then return end
+    ns.Say(L["%s started %s while you had %s running."]:format(m.name, link, mine))
+    ns.Announce(L["Two items are running at once, so rolls could count for both: start %s again in a moment."]:format(mine))
+    if not current then return ns.CancelCouncil() end
+    ns.Announce((current.only and L["Roll-off for %s called off."] or L["Roll for %s called off."]):format(mine))
+    ns.CallOffRoll()
+end
+
+local function Hold(m, sid, seconds, link, id)
     if ns.previewing or m.unit == "player" or m.key == ns.NameKey(ns.PlayerName()) or not ns.MayRunLoot(m.unit) then return end
     sid = tonumber(sid)
     if not sid then return end
     if others and others.key == m.key and others.sid == sid then
         others.untilAt = time() + seconds
     elseif link then
-        others = { sid = sid, key = m.key, name = m.name, link = link, untilAt = time() + seconds }
+        others = { sid = sid, key = m.key, name = m.name, id = id, link = link, untilAt = time() + seconds }
+        Clash(m, link)
     end
 end
 
@@ -499,10 +516,10 @@ ns.OnMessage("S", function(m, sid, a, kind, seconds, _, _, link)
     local item = tonumber(a) and ns.db.items[tonumber(a)]
     if kind == "roll" then
         link = a
-        Hold(m, sid, seconds + HOLD_ROLL, link)
+        Hold(m, sid, seconds + HOLD_ROLL, link, ns.ItemID(link))
     elseif kind == "council" then
         link = (link and link ~= "" and link) or (item and item.link) or ("item:" .. tostring(a))
-        Hold(m, sid, seconds + HOLD_BIDS, link)
+        Hold(m, sid, seconds + HOLD_BIDS, link, tonumber(a))
     end
 end)
 
@@ -566,6 +583,14 @@ ns.Command("stop", function()
     ns.Say(L["No roll running."])
 end, L["end the roll (or the council's bids or vote) now"])
 
+-- Ends the running roll with no winner.
+function ns.CallOffRoll()
+    local r = current
+    if not r then return end
+    Done(r)
+    if r.onCancel then r.onCancel() end
+end
+
 ns.Command("cancel", function()
     if not current then
         if ns.CancelCouncil and ns.CancelCouncil() then return end
@@ -573,9 +598,8 @@ ns.Command("cancel", function()
         return
     end
     local r = current
-    Done(r)
     ns.Announce(r.only and L["Roll-off for %s called off."]:format(r.link) or L["Roll for %s called off."]:format(r.link))
-    if r.onCancel then r.onCancel() end
+    ns.CallOffRoll()
 end, L["call off the roll or the council"])
 
 ns.Command("wins", function()
@@ -636,6 +660,16 @@ function ns.Disenchant(id, link, drop)
     local s = ns.CouncilSession and ns.CouncilSession()
     if (current and current.id == id) or (s and s.id == id and s.phase ~= "done") then
         ns.Say(L["%s is still being decided: call it off first."]:format(link))
+        return
+    end
+    local o = ns.OtherLoot()
+    if o and o.id == id then
+        ns.Say(L["%s is running %s: wait for it to end."]:format(o.name, link))
+        return
+    end
+    -- Another loot master may have handed it out since the button was shown (or the name picked).
+    if drop and ns.CopiesLeft and ns.CopiesLeft(drop) == 0 then
+        ns.Say(L["%s has already been handed out."]:format(link))
         return
     end
     local m = ns.GroupMember(name)

@@ -340,3 +340,40 @@ test("a slot whose source reads on the first look but not the second is still on
     eq(#ns.db.drops, 1)
     eq(ns.db.items[17109].from.e663, 1)
 end)
+
+test("a drop seen in chat, then in a window whose source reads only on the second look, is one drop", function()
+    local ns = start()
+    local CH = wow.link(17109, "Choker of Enlightenment", 4)
+    wow.kill(663, "Lucifron")
+    wow.receives("Tarnia Moonwhisper", CH)
+    eq(ns.db.items[17109].seen, 1)
+    wow.loot = { { CH, 4, wow.SECRET } }
+    wow.fire("LOOT_READY", false)
+    wow.wait(0.5)
+    wow.loot[1][3] = wow.npc(12118)
+    wow.fire("LOOT_OPENED", false, false)
+    eq(ns.db.items[17109].seen, 1)
+    eq(ns.db.items[17109].from.e663, 1)
+    eq(#ns.db.drops, 1)
+    eq(#ns.tonight, 1)
+end)
+
+test("one copy in chat, two in a window resolved late, is two drops", function()
+    local ns = start()
+    local CH = wow.link(17109, "Choker of Enlightenment", 4)
+    wow.kill(663, "Lucifron")
+    wow.receives("Tarnia Moonwhisper", CH)
+    wow.loot = { { CH, 4, wow.SECRET }, { CH, 4, wow.SECRET } }
+    wow.fire("LOOT_READY", false)
+    wow.wait(0.5)
+    local corpse = wow.npc(12118)
+    wow.loot[1][3], wow.loot[2][3] = corpse, corpse
+    wow.fire("LOOT_OPENED", false, false)
+    local copies = 0
+    for _, d in ipairs(ns.db.drops) do copies = copies + d.n end
+    eq(copies, 2)
+    eq(ns.db.items[17109].seen, 2)
+    eq(ns.db.items[17109].from.e663, 2)
+    eq(#ns.tonight, 1)
+    eq(ns.tonight[1].n, 2)
+end)

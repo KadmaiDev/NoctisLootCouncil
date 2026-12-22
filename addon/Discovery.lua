@@ -268,11 +268,39 @@ end
 ns.On("LOOT_CLOSED", function() window = nil end)
 
 -- An item noted without a source in this window, whose source is known now: its drops, its
--- boss's count and its row move to that source and kill.
+-- boss's count and its row move to that source and kill. If that kill had it already (from loot
+-- chat, or the corpse opened before), it's the same drop: what was counted twice is taken back.
 local function Resolve(w, itemID, src, killKey)
     local p = w.provisional[itemID]
     w.provisional[itemID] = nil
-    local item = ns.db.items[itemID]
+    local db = ns.db
+    local item = db.items[itemID]
+    kills[killKey] = kills[killKey] or {}
+    local had, here = kills[killKey][itemID], (kills[w.key] or {})[itemID]
+    if had and here then
+        local most = 0
+        for _, kind in ipairs({ "window", "chat", "roll", "encounter" }) do
+            local n = max(had[kind] or 0, here[kind] or 0)
+            had[kind] = n > 0 and n or nil
+            most = max(most, n)
+        end
+        local twice = had.counted + here.counted - most
+        had.counted = most
+        item.seen = max(item.seen - twice, 0)
+        for i = #p.drops, 1, -1 do
+            local d = p.drops[i]
+            local off = math.min(twice, d.n)
+            d.n, twice = d.n - off, twice - off
+            if d.n == 0 then
+                table.remove(p.drops, i)
+                for j = #db.drops, 1, -1 do
+                    if db.drops[j] == d then table.remove(db.drops, j) break end
+                end
+            end
+        end
+    else
+        kills[killKey][itemID] = had or here
+    end
     for _, d in ipairs(p.drops) do
         if src and not d.src then
             d.src = src
@@ -281,9 +309,15 @@ local function Resolve(w, itemID, src, killKey)
         end
     end
     if p.row and src then p.row.boss = BossName(src) end
-    kills[killKey] = kills[killKey] or {}
-    kills[killKey][itemID] = kills[killKey][itemID] or (kills[w.key] or {})[itemID]
-    told[killKey .. ":" .. itemID] = told[killKey .. ":" .. itemID] or p.row
+    local row = told[killKey .. ":" .. itemID]
+    if row and p.row and row ~= p.row then -- one row for the drop: the one it had
+        row.n = max(row.n, p.row.n)
+        for i = #ns.tonight, 1, -1 do
+            if ns.tonight[i] == p.row then table.remove(ns.tonight, i) break end
+        end
+        if ns.DropsChanged then ns.DropsChanged() end
+    end
+    told[killKey .. ":" .. itemID] = row or p.row
 end
 
 local function ReadLootWindow()

@@ -137,6 +137,7 @@ local function Layout(page)
             control:ClearAllPoints()
             control:SetPoint("TOPLEFT", page, "TOPLEFT", CTRL_X, y + 2)
             control:Show()
+            control.placed = true
             if control.Update then control:Update() end
             h = max(h, control:GetHeight())
         end
@@ -149,6 +150,7 @@ local function Layout(page)
         widget:ClearAllPoints()
         widget:SetPoint("TOPLEFT", page, "TOPLEFT", PAD + (x or 0), y)
         widget:Show()
+        widget.placed = true
         y = y - (height or widget:GetHeight())
     end
     -- Chips under the setting, wrapping.
@@ -197,7 +199,9 @@ local function NewPage(name)
     return page
 end
 
--- Hides a page's rows, chips and notes before it's laid out again.
+-- Hides a page's rows, chips and notes before it's laid out again. The box being typed in stays:
+-- hiding it would take the keyboard away and save what's half typed.
+local function Typing(w) return w.typing or w.HasFocus and w:HasFocus() end
 local function Clear(page)
     for _, r in ipairs(page.rows) do
         r.title:Hide()
@@ -206,7 +210,10 @@ local function Clear(page)
     end
     for _, n in pairs(page.notes) do n:Hide() end
     page.pool:Reset()
-    for _, w in ipairs(page.widgets or {}) do w:Hide() end
+    for _, w in ipairs(page.widgets or {}) do
+        w.placed = nil
+        if not (page:IsShown() and Typing(w)) then w:Hide() end
+    end
 end
 
 local function OnOff()
@@ -316,7 +323,7 @@ local function BuildCouncil()
             p.reread:Hide()
         end
         lay.Next()
-        lay.Note(p.note(2), L["A council member who bids main spec on an item doesn't vote on it. Votes need a reason, from the guild's rules."])
+        lay.Note(p.note(2), L["A council member who's a candidate for an item doesn't vote on it. Votes need a reason, from the guild's rules."])
     end
 end
 
@@ -517,13 +524,21 @@ local function SavingBox(box, current, save)
         self.typing = nil
         self:ClearFocus()
     end)
-    box:HookScript("OnEditFocusGained", function(self) self.typing = true end)
+    box:HookScript("OnEditFocusGained", function(self)
+        self.typing = true
+        self.before = self:GetText() or ""
+    end)
     box:HookScript("OnEditFocusLost", function(self) self:Commit() end)
     function box:Commit()
         if self.typing then
             self.typing = nil
-            local text = (self:GetText() or ""):match("^%s*(.-)%s*$")
-            if text ~= current() then save(text ~= "" and text or "default") end
+            local text = self:GetText() or ""
+            -- Clicked into and left as it was: nothing to save (the default line may have changed
+            -- with the words since, and the old one isn't the player's own).
+            local changed = text ~= self.before
+            self.before = nil
+            text = text:match("^%s*(.-)%s*$")
+            if changed and text ~= current() then save(text ~= "" and text or "default") end
         end
         self:ClearFocus()
         self:SetText(current())
@@ -614,7 +629,10 @@ local function BuildInvites()
     p.advert:SetMaxLetters(200)
     SavingBox(p.advert, function() return ns.InviteAdvert() end, function(text) ns.RunQuietly("autoinvite", "message " .. text) end)
     p.post = ns.Button(p, L["Post in guild chat"], 150, function()
-        p.advert:Commit() -- what's in the box is what's posted, typed or saved
+        -- What's in the boxes is what's posted, typed or saved: the words first, since the
+        -- default line names one.
+        words:Commit()
+        p.advert:Commit()
         ns.AdvertiseInvites()
         Refresh()
     end, "primary")
@@ -713,6 +731,9 @@ local function Redraw()
         if name == open then
             local lay = Layout(page)
             page.Fill(lay)
+            for _, w in ipairs(page.widgets or {}) do
+                if not w.placed and Typing(w) then w:Hide() end -- its setting has gone from the page
+            end
             height = max(height, lay.Height())
         end
     end

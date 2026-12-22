@@ -368,3 +368,28 @@ test("another loot master's award is matched to the drop of the boss it names", 
     assert(not ns.DropState(first):find("^Done"), ns.DropState(first))
     eq(ns.OpenDrop(17109), first)
 end)
+
+test("Disenchant is refused while another loot master runs the item, or once they've handed it out", function()
+    local SEREN = { "Seren", "Vale", rank = "Officer", class = "PRIEST", assist = true }
+    local ns = lootBoss()
+    wow.raid({ VESPERA, ODO, BRAN, SEREN })
+    wow.type("/nlc disenchanter Bran Holloway")
+    local drop = dropRow(GLOVES).drop
+    wow.message("Seren Vale", "RAID", "S", 4242, GLOVES, "roll", 30)
+    clearPrinted()
+    ns.Disenchant(16805, GLOVES, drop)
+    eq(#ns.db.log, 0)
+    assert(printed():find("Seren Vale is running " .. GLOVES, 1, true), printed())
+    -- Another item of ours isn't held up.
+    ns.Disenchant(17109, CHOKER, dropRow(CHOKER).drop)
+    eq(#ns.db.log, 1)
+    wow.message("Seren Vale", "RAID", "E", 4242, "Vespera Ashward")
+    eq(ns.CopiesLeft(drop), 1)
+    ns.LogAward({ id = 16805, link = GLOVES, who = "Vespera Ashward", how = "ms", drop = drop })
+    eq(ns.CopiesLeft(drop), 0)
+    local n = #ns.db.log
+    clearPrinted()
+    ns.Disenchant(16805, GLOVES, drop) -- the picker was still open
+    eq(#ns.db.log, n)
+    assert(printed():find("already been handed out", 1, true), printed())
+end)

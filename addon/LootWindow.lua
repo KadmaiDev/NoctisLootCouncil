@@ -86,6 +86,12 @@ local function Handed()
     return out
 end
 
+-- How many copies of one of tonight's drops nobody has been given yet.
+function ns.CopiesLeft(drop)
+    local got = Handed()[drop]
+    return got and drop.n - #got or drop.n
+end
+
 -- The oldest of tonight's drops of this item with a copy left: what an award from a command
 -- (not a drop's row) is taken to be for.
 function ns.OpenDrop(id)
