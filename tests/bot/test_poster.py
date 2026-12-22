@@ -362,11 +362,21 @@ async def test_an_item_taken_off_the_list_stays_off(tmp_path, channels):
     assert store.item_state(dropped) is not None
     # /loot add puts a removed one back, undecided; so does the game once it has seen it drop.
     store.add_item(873, "Staff of Jordan", by="Seren")
-    assert store.item_state(873).handling is None and "873" not in store.decisions()["items"]
+    gone = {"handling": "none", "name": "Staff of Jordan"}
+    assert store.item_state(873).handling is None and store.decisions()["items"]["873"] == gone
+    # A game that hasn't heard it was forgotten can't bring the old decision back, either way.
+    body["decisions_at"] = at
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    assert store.item_state(873).handling is None and store.decisions()["items"]["873"] == gone
     assert await bot.remove_item(873, "Seren")
     body["items"]["873"]["seen"] = 1
     store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
     assert store.item_state(873) is not None and store.has_dropped(873)
+    assert store.item_state(873).handling is None and store.decisions()["items"]["873"]["handling"] == "none"
+    # One that has heard, and was decided on in game since, counts.
+    body["decisions_at"] = store.decisions()["at"]
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    assert store.item_state(873).handling == "council"
 
 
 async def test_enchanting_materials_from_loot_chat_stay_off_the_list(tmp_path, channels):
@@ -458,6 +468,30 @@ async def test_what_drops_but_isnt_loot_is_taken_off_and_stays_off(tmp_path, cha
     store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
     assert store.has_dropped(277172) and drops() == 2 and not store.is_not_loot(277172)
     assert not await bot.remove_item(277172, "Kadmai", not_loot=True) and store.item_state(277172) is not None
+
+
+async def test_an_award_taken_back_doesnt_bring_back_what_isnt_loot(tmp_path, channels):
+    store = make_bot(tmp_path, channels).store
+    store.add_item(277172, "Corrupted Chillhowl Shard", by="Seren")
+    assert store.remove_item(277172, "Seren", not_loot=True)
+    award = {"id": 277172, "who": "Ilsa Marrow", "at": RAID + 960, "how": "ms", "inst": "Molten Core"}
+    body = sample_body()
+    body["items"]["277172"] = {"link": "item:277172 [Corrupted Chillhowl Shard]", "q": 4, "first": RAID, "last": RAID, "seen": 1}
+    body["drops"].append({"id": 277172, "at": RAID + 900, "src": "e663", "inst": 409, "n": 1})
+    body["awards"].append(award)
+    body["undone"] = [{k: award[k] for k in ("id", "who", "at")}]
+
+    def left_out():
+        store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+        return (store.item_state(277172) is None and store.is_not_loot(277172)
+                and not store.conn.execute("SELECT 1 FROM drops WHERE item_id = 277172").fetchone())
+
+    assert left_out()  # made and taken back in one upload
+    del body["undone"]
+    assert left_out()  # another officer's older copy still has the award
+    # Nor does it list an item the upload has nowhere else.
+    del body["items"]["277172"]
+    assert left_out()
 
 
 async def test_rares_the_game_saw_drop_stay_off_the_list(tmp_path, channels):

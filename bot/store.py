@@ -18,7 +18,7 @@ from .performance import Numbers, Played, Pull
 from .importer import OTHER_RAID
 from .model import AwardInfo, ItemState, LogGroup, Post, RosterPost, UploadResult
 from .rules import COUNCIL, DISENCHANT, HANDLINGS, Vote
-from .upload import Upload, UploadDrop, UploadItem, UploadReceipt, UploadUndone, name_from_link
+from .upload import Upload, UploadAward, UploadDrop, UploadItem, UploadReceipt, UploadUndone, name_from_link
 
 TOKEN_PREFIX = "nlc_"
 # Loot counts as in a Warcraft Logs report from an hour before it starts (logging switched on late)
@@ -336,12 +336,23 @@ class Store:
                 self._refresh_decisions_at()
                 return False
             self.conn.execute(
-                "INSERT INTO items(id, name, slot, source, quality, added_by, created_at, origin) "
-                "VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-                (item_id, name, slot or None, source or None, quality, by, self.now(), origin))
-            self.conn.execute("DELETE FROM removed_items WHERE item_id = ?", (item_id,))
+                "INSERT INTO items(id, name, slot, source, quality, added_by, created_at, origin, cleared_at) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (item_id, name, slot or None, source or None, quality, by, self.now(), origin,
+                 self._put_back(item_id)))
             self._refresh_decisions_at()
             return True
+
+    def _put_back(self, item_id: int) -> int | None:
+        """An item is going on the list again: it's no longer one taken off. Returns the decisions
+        version that told the game to forget what was decided before (its new row's cleared_at), so a
+        game that hasn't heard yet can't bring the old decision back; None if it wasn't taken off."""
+        row = self.conn.execute("SELECT cleared_at FROM removed_items WHERE item_id = ?", (item_id,)).fetchone()
+        if row is None:
+            return None
+        self.conn.execute("DELETE FROM removed_items WHERE item_id = ?", (item_id,))
+        # Taken off before the version was kept: whoever has the newest decisions has heard.
+        return row["cleared_at"] if row["cleared_at"] is not None else int(self._meta("decisions_at", "0") or 0)
 
     def game_raid(self, item_id: int) -> str | None:
         """The raid the game saw an item drop in: not an officer's to change."""
@@ -391,6 +402,8 @@ class Store:
             self.conn.execute("INSERT OR REPLACE INTO removed_items(item_id, name, removed_at, removed_by, not_loot) "
                               "VALUES(?, ?, ?, ?, ?)", (item_id, row["name"], self.now(), by, int(not_loot)))
             self._refresh_decisions_at()
+            self.conn.execute("UPDATE removed_items SET cleared_at = ? WHERE item_id = ?",
+                              (int(self._meta("decisions_at", "0") or 0), item_id))
         return True
 
     def was_awarded(self, item_id: int) -> bool:
@@ -459,6 +472,11 @@ class Store:
             for r in self.conn.execute("SELECT id, at FROM receipts WHERE inst = ?", (inst,)).fetchall():
                 if self._night(r["at"]) == night:
                     self.conn.execute("DELETE FROM receipts WHERE id = ?", (r["id"],))
+            # Receipts from older addons don't say where: those of what dropped there and nowhere else that night.
+            ours = {r["item_id"] for r in self.conn.execute("SELECT item_id, at FROM drops") if self._night(r["at"]) == night}
+            for r in self.conn.execute("SELECT id, item_id, at FROM receipts WHERE inst IS NULL").fetchall():
+                if r["item_id"] in theirs and r["item_id"] not in ours and self._night(r["at"]) == night:
+                    self.conn.execute("DELETE FROM receipts WHERE id = ?", (r["id"],))
             for item_id, n in theirs.items():
                 self.conn.execute("UPDATE items SET seen = MAX(seen - ?, 0) WHERE id = ?", (n, item_id))
             name = self._instance_name(inst)
@@ -480,6 +498,25 @@ class Store:
         with self.conn:
             return self.conn.execute("DELETE FROM other_raids WHERE inst = ? AND night = ?",
                                      (inst, night)).rowcount > 0
+
+    def _with_raids(self, up: Upload) -> Upload:
+        """Receipts from older addons don't say which raid they're of: the one raid the same upload has
+        the item dropping in that night, else the raid it has the item from."""
+        if all(g.inst is not None for g in up.receipts):
+            return up
+        dropped: dict[tuple[int, str], set[int]] = {}
+        for d in up.drops:
+            if d.inst is not None:
+                dropped.setdefault((d.id, self._night(d.at)), set()).add(d.inst)
+        noted = {it.id: {it.inst} for it in up.items if it.inst is not None}
+        receipts = []
+        for g in up.receipts:
+            if g.inst is None:
+                where = dropped.get((g.id, self._night(g.at))) or noted.get(g.id, set())
+                if len(where) == 1:
+                    g = dataclasses.replace(g, inst=next(iter(where)))
+            receipts.append(g)
+        return dataclasses.replace(up, receipts=receipts)
 
     def _without_other_raids(self, up: Upload) -> tuple[Upload, set[int]]:
         """The upload without what dropped in raids marked as another guild's, and the items seen there:
@@ -557,9 +594,8 @@ class Store:
         for s in srcs:
             src = s["src"]
             label = None
-            if src.startswith("e") and src[1:].isdigit():
-                enc = self.conn.execute("SELECT name FROM encounters WHERE id = ?", (int(src[1:]),)).fetchone()
-                label = enc["name"] if enc else None
+            if src.startswith("e"):
+                label = self._boss_of(src)
             elif src.startswith("n"):
                 label = "trash"
             elif src.startswith("o"):
@@ -736,13 +772,12 @@ class Store:
         if created and self.conn.execute("SELECT 1 FROM removed_items WHERE item_id = ?", (it.id,)).fetchone():
             if it.seen <= 0:  # an officer took it off the list, and this is the game's copy of the decision
                 return False
-            self.conn.execute("DELETE FROM removed_items WHERE item_id = ?", (it.id,))  # it has dropped since
         if created:
             self.conn.execute(
-                "INSERT INTO items(id, name, link, quality, inst, first_at, last_at, seen, created_at, new_in_raid) "
-                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO items(id, name, link, quality, inst, first_at, last_at, seen, created_at, new_in_raid, "
+                "cleared_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (it.id, it.name or f"Item {it.id}", it.link, it.quality, it.inst, it.first, it.last, it.seen,
-                 self.now(), 1 if it.seen > 0 else 0))
+                 self.now(), 1 if it.seen > 0 else 0, self._put_back(it.id)))
             row = self.conn.execute("SELECT * FROM items WHERE id = ?", (it.id,)).fetchone()
         else:
             firsts = [t for t in (row["first_at"], it.first) if t is not None]
@@ -784,7 +819,11 @@ class Store:
                 self.conn.execute("INSERT INTO encounters(id, name, inst) VALUES(?, ?, ?) "
                                   "ON CONFLICT(id) DO UPDATE SET name = excluded.name, inst = COALESCE(excluded.inst, inst)",
                                   (eid, name, inst))
-            up, elsewhere = self._without_other_raids(up)
+            up, elsewhere = self._without_other_raids(self._with_raids(up))
+            # Awards taken back in game go first, and every copy of one with them: it's no reason to
+            # list an item, or to count one that was left off.
+            undone = self._undo_awards(up.undone, uploader)
+            up = dataclasses.replace(up, awards=[aw for aw in up.awards if not self._was_undone(aw)])
             # Enchanting materials a game noted from loot chat (someone disenchanted a drop) aren't
             # drops, and neither is what an officer took off the list as not loot: left out, unless
             # one is on the list (an officer's doing) or was awarded. So are rares and below (the
@@ -809,12 +848,8 @@ class Store:
                     listed.add(aw.id)
             self._merge_drops(up.drops)
             self._merge_receipts(up.receipts)
-            undone = self._undo_awards(up.undone, uploader)
             for aw in up.awards:
                 who_key, item_id, at = rules.award_key(aw.who, aw.id, aw.at)
-                if self.conn.execute("SELECT 1 FROM undone_awards WHERE who_key = ? AND item_id = ? AND at = ?",
-                                     (who_key, item_id, at)).fetchone():
-                    continue  # taken back in game; this is an older copy of the log
                 night = rules.night_of(at, self.tz).isoformat()
                 cur = self.conn.execute(
                     "INSERT OR IGNORE INTO awards(who_key, item_id, at, who, class, how, roll, note, inst, boss, "
@@ -839,47 +874,38 @@ class Store:
         are one report with n = 2, while another officer sees two chat lines, two reports with n = 1.
         So copies are reconciled, not rows: an upload's reports of an item and source close together
         in time (rules.same_drop, chained) are one drop with their copies added up, and the bot keeps
-        the most copies any one upload saw of it, across however many rows hold it. A row keeps the
+        the most copies any one upload saw of it. A row keeps the
         time span of the reports it stands for (at..last_at), since a chain of reports can run longer
         than the window, and a later upload of only its last copies must still find it."""
-        window = rules.DROP_WINDOW_SECONDS
         by_source: dict[tuple[int, str], list[UploadDrop]] = {}
-        for d in sorted(drops, key=lambda d: d.at):
+        for d in drops:
             by_source.setdefault((d.id, d.src or ""), []).append(d)
         for (item_id, src), reports in by_source.items():
-            groups: list[list[UploadDrop]] = []
-            for d in reports:
-                if groups and rules.same_drop(d.at, groups[-1][-1].at):
-                    groups[-1].append(d)
+            # The stored rows and this upload's reports, in order of time: what overlaps or lies within
+            # the window of the one before is the same drop, however many rows and reports that takes.
+            spans = [(r["at"], r["last_at"] if r["last_at"] is not None else r["at"], r, None) for r in self.conn.execute(
+                "SELECT * FROM drops WHERE item_id = ? AND src = ?", (item_id, src))]
+            spans += [(d.at, d.at, None, d) for d in reports]
+            found: list[tuple[int, int, list[sqlite3.Row], list[UploadDrop]]] = []
+            for first, last, row, report in sorted(spans, key=lambda s: s[:2]):
+                if found and first - found[-1][1] <= rules.DROP_WINDOW_SECONDS:
+                    start, end, rows, parts = found.pop()
                 else:
-                    groups.append([d])
-            # A stored row can hold reports this upload has as several drops (a chain whose middle
-            # copies this officer missed): those drops are the row's drop, their copies added up.
-            drops_of: list[tuple[list[list[UploadDrop]], dict[int, int]]] = []
-            for group in groups:
-                rows = {r["id"]: r["n"] for r in self.conn.execute(
-                    "SELECT id, n FROM drops WHERE item_id = ? AND src = ? AND at <= ? "
-                    "AND COALESCE(last_at, at) >= ? ORDER BY ABS(at - ?), id",
-                    (item_id, src, group[-1].at + window, group[0].at - window, group[0].at))}
-                joined = [g for g in drops_of if rows.keys() & g[1].keys()]
-                for g in joined:
-                    drops_of.remove(g)
-                drops_of.append(([gr for g in joined for gr in g[0]] + [group],
-                                 {k: v for g in joined for k, v in g[1].items()} | rows))
-            for parts, rows in drops_of:
-                first, last = min(g[0].at for g in parts), max(g[-1].at for g in parts)
-                copies, known = min(sum(d.n for g in parts for d in g), rules.MAX_COPIES), sum(rows.values())
-                if rows:  # the drop's span grows to take in this upload's reports
-                    keep = next(iter(rows))  # the row nearest in time to this upload's first report
-                    self.conn.execute("UPDATE drops SET n = n + ?, at = MIN(at, ?), "
-                                      "last_at = MAX(COALESCE(last_at, at), ?) WHERE id = ?",
-                                      (max(copies - known, 0), first, last, keep))
+                    start, end, rows, parts = first, last, [], []
+                found.append((start, max(end, last), rows + ([row] if row else []), parts + ([report] if report else [])))
+            for first, last, rows, parts in found:
+                if not parts:
+                    continue  # a drop this upload says nothing of
+                copies, known = min(sum(d.n for d in parts), rules.MAX_COPIES), sum(r["n"] for r in rows)
+                inst = next((x for x in [*(r["inst"] for r in rows), *(d.inst for d in parts)] if x is not None), None)
+                if rows:  # one row from here on: several could each be matched, and counted up, on their own
+                    self.conn.execute("UPDATE drops SET n = ?, at = ?, last_at = ?, inst = ? WHERE id = ?",
+                                      (max(copies, known), first, last, inst, rows[0]["id"]))
+                    self.conn.executemany("DELETE FROM drops WHERE id = ?", [(r["id"],) for r in rows[1:]])
                 else:
                     self.conn.execute("INSERT INTO drops(item_id, src, at, last_at, inst, n) VALUES(?, ?, ?, ?, ?, ?)",
-                                      (item_id, src, first, last, parts[0][0].inst, copies))
-                if copies <= known:
-                    continue
-                if self.item_exists(item_id):
+                                      (item_id, src, first, last, inst, copies))
+                if copies > known and self.item_exists(item_id):
                     self._mark_dirty(item_id)
 
     def _merge_receipts(self, receipts: list[UploadReceipt]) -> None:
@@ -887,8 +913,12 @@ class Store:
         within the drops' window is one receipt."""
         for g in receipts:
             key = g.who.strip().lower()
-            if not self.conn.execute("SELECT 1 FROM receipts WHERE item_id = ? AND who_key = ? AND ABS(at - ?) <= ?",
-                                     (g.id, key, g.at, rules.DROP_WINDOW_SECONDS)).fetchone():
+            row = self.conn.execute("SELECT id FROM receipts WHERE item_id = ? AND who_key = ? AND ABS(at - ?) <= ? "
+                                    "ORDER BY ABS(at - ?), id", (g.id, key, g.at, rules.DROP_WINDOW_SECONDS, g.at)).fetchone()
+            if row is not None:  # an older addon's may lack the raid or the class
+                self.conn.execute("UPDATE receipts SET inst = COALESCE(inst, ?), class = COALESCE(class, ?) WHERE id = ?",
+                                  (g.inst, g.cls, row["id"]))
+            else:
                 self.conn.execute("INSERT INTO receipts(item_id, who_key, who, class, at, inst) VALUES(?, ?, ?, ?, ?, ?)",
                                   (g.id, key, g.who.strip(), g.cls, g.at, g.inst))
 
@@ -927,7 +957,11 @@ class Store:
         seen = {(key, d.item_id) for key, n in nights.items() for d in n.drops}
         classes = {r["key"]: r["class"] for r in self.conn.execute("SELECT key, class FROM ms_characters")}
         for r in self.conn.execute("SELECT * FROM receipts ORDER BY at").fetchall():
-            n = at(self._instance_name(r["inst"]), self._night(r["at"]))
+            night, raid = self._night(r["at"]), self._instance_name(r["inst"])
+            if raid is None:  # an older addon didn't note the raid: that night's one raid with the item
+                where = {key[0] for key, item in seen if key[1] == night and item == r["item_id"]}
+                raid = where.pop() if len(where) == 1 else None
+            n = at(raid, night)
             n.receipts.setdefault(r["item_id"], []).append(history.Winner(r["who"], r["class"] or classes.get(r["who_key"]),
                                                                               at=r["at"]))
             if ((n.raid, n.night), r["item_id"]) not in seen:
@@ -945,7 +979,7 @@ class Store:
         return sorted(nights.values(), key=lambda n: (n.night, min(d.at for d in n.drops)))
 
     def _boss_of(self, src: str) -> str | None:
-        if not src.startswith("e") or not src[1:].isdigit():
+        if not re.fullmatch(r"e[0-9]{1,10}", src):
             return None
         row = self.conn.execute("SELECT name FROM encounters WHERE id = ?", (int(src[1:]),)).fetchone()
         return row["name"] if row else None
@@ -959,6 +993,11 @@ class Store:
             if who is not None:
                 self.conn.execute("INSERT INTO loot_said(item_id, raid, at, copy, was, who, set_by, set_at) "
                                   "VALUES(?, ?, ?, ?, ?, ?, ?, ?)", (drop.item_id, raid, drop.at, copy, got.was, who, by, self.now()))
+
+    def _was_undone(self, aw: UploadAward) -> bool:
+        """Taken back in game: this is an older copy of the log."""
+        return self.conn.execute("SELECT 1 FROM undone_awards WHERE who_key = ? AND item_id = ? AND at = ?",
+                                 rules.award_key(aw.who, aw.id, aw.at)).fetchone() is not None
 
     def _undo_awards(self, undone: list[UploadUndone], uploader: str) -> int:
         """Awards taken back in game: remembered (so no older copy brings one back) and removed, with
@@ -1734,6 +1773,10 @@ class Store:
     def close_session(self, token: str) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM web_sessions WHERE token_hash = ?", (_hash_token(token),))
+
+    def revoke_token(self, token: str) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM tokens WHERE token_hash = ?", (_hash_token(token),))
 
     def token_owner(self, token: str) -> tuple[str, str] | None:
         if not token:

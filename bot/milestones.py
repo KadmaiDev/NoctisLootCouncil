@@ -10,6 +10,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from . import render
+from .rules import LAST_TIME
 from .upload import BadUpload
 
 DEFAULT_LEVELS = (10, 20, 30, 40, 50, 60)
@@ -103,7 +104,7 @@ def _text(v: Any, what: str, required: bool = False) -> str | None:
 
 
 def _int(v: Any, what: str) -> int:
-    if not isinstance(v, int) or isinstance(v, bool) or v < 0:
+    if not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= LAST_TIME:
         raise BadUpload(f"{what} should be a whole number")
     return v
 

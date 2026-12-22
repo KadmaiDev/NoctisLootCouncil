@@ -16,6 +16,7 @@
 
   var S = {
     data: null, tab: "items", open: {}, target: null, busy: false,
+    session: 0,  // goes up when someone is signed out: answers to what was asked before that are dropped
     f: { q: "", raid: "", boss: "", slot: "", type: "", cls: "", lighter: false, status: {}, mine: false, sort: "boss" },
     spoilers: false
   };
@@ -58,8 +59,10 @@
       options.headers = { "Content-Type": "application/json" };
       options.body = JSON.stringify(body);
     }
+    var session = S.session;
     return fetch("api/" + path, options).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (json) {
+        if (session !== S.session) throw new Error("signed out");
         if (r.status === 401) { signedOut(); throw new Error("signed out"); }
         if (!r.ok) throw new Error(json.error || "That didn't work (" + r.status + ").");
         return json;
@@ -86,7 +89,27 @@
   // Why the last sign-in didn't let anyone in (?signin=...), read before the address is tidied.
   var turnedAway = (/[?&]signin=([a-z]+)/.exec(location.search) || [])[1];
 
+  // Nothing of what the last person was shown stays: not in the page, and not to be drawn again.
+  function forget() {
+    S.session += 1;
+    S.data = null;
+    S.busy = false;
+    S.open = {};
+    S.target = null;
+    S.tab = "items";
+    S.f.q = S.f.raid = S.f.boss = S.f.slot = S.f.type = "";
+    S.f.status = {};
+    S.f.mine = false;
+    $("q").value = "";
+    ["list", "empty", "bosses", "count", "lead", "spoiler-text", "n-vote", "n-seen", "f-raid", "f-boss", "f-slot",
+      "f-type", "f-class", "toast"].forEach(function (id) { $(id).textContent = ""; });
+    $("toast").hidden = true;
+    hideTip();
+    if (hover.box) hover.box.textContent = "";
+  }
+
   function signedOut() {
+    forget();
     $("main").hidden = true;
     $("tabs").hidden = true;
     $("who").textContent = "";
@@ -110,10 +133,10 @@
   }
 
   function signOut() {
-    fetch("/auth/logout", { method: "POST", credentials: "same-origin" }).then(function () {
-      S.data = null;
+    fetch("/auth/logout", { method: "POST", credentials: "same-origin" }).then(function (r) {
+      if (!r.ok) throw new Error("still signed in");
       signedOut();
-    }).catch(function () { toast("Couldn't sign out just now.", true); });
+    }).catch(function () { toast("Couldn't sign you out just now: you're still signed in. Try again.", true); });
   }
 
   function load(quiet) {
@@ -419,8 +442,10 @@
         side.appendChild(el("p", null, plural(it.suggestions, "raider") + " suggested it for council" + who + "."));
       }
       var form = el("div", "prio"), input = el("input");
-      input.type = "text"; input.maxLength = 100; input.value = it.priority || "";
-      input.placeholder = "Priority, e.g. Warlock priority (empty clears it)";
+      input.type = "text"; input.maxLength = 100; input.value = it.own_priority || "";
+      // The game's own note shows until an officer writes one here; it isn't theirs to clear.
+      input.placeholder = it.priority && !it.own_priority ? "Set in game. Type to replace it"
+        : "Priority, e.g. Warlock priority (empty clears it)";
       input.setAttribute("aria-label", "Priority for " + it.name);
       form.appendChild(input);
       form.appendChild(button("Save", "priority"));
@@ -623,11 +648,13 @@
 
   function send(path, body, done) {
     if (S.busy) return;
+    var session = S.session;
     S.busy = true;
     api(path, body).then(done).catch(function (e) {
-      if (e.message !== "signed out") toast(e.message, true);
+      if (session !== S.session) return;
+      toast(e.message, true);
       return load(true);
-    }).then(function () { S.busy = false; });
+    }).then(function () { if (session === S.session) S.busy = false; });
   }
 
   function act(what, target) {
@@ -656,7 +683,7 @@
       var text = card.querySelector(".prio input").value;
       send("items/" + id + "/priority", { text: text }, function (r) {
         replace(r.item);
-        toast(r.item.priority ? "Priority set." : "Priority cleared.");
+        toast(r.item.own_priority ? "Priority set." : "Priority cleared.");
         draw();
       });
     } else if (what === "place") {

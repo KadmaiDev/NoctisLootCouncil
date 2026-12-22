@@ -297,3 +297,38 @@ def test_corrections_from_before_they_had_a_raid(tmp_path):
     assert [r["raid"] for r in conn.execute("SELECT raid FROM loot_said ORDER BY id")] == ["Molten Core", "Blackwing Lair", "Raid"]
     nights = Store(conn, ZoneInfo("Europe/London")).history_nights()
     assert sorted(w[0].who for n in nights for w in history.winners(n).values()) == ["Bran Holloway", "Corvin Dusk"]
+
+
+@pytest.mark.parametrize("old_first", [True, False])
+def test_a_receipt_without_its_raid_joins_the_raid(store, old_first):
+    """An older addon's receipt doesn't name the raid; another officer's newer one does."""
+    new = body(drops=[(1, 0, "e663", 1)], got=[(1, "Ilsa Marrow", 40)])
+    old = {"uploader": "Seren", "items": {"1": {"name": "Sash", "q": 4, "seen": 1}},
+           "got": [{"id": 1, "who": "Ilsa Marrow", "at": AT + 43}]}
+    for up in (old, new) if old_first else (new, old):
+        store.apply_upload(parse_upload(up), "discord:1", "X")
+    night, = store.history_nights()
+    assert night.raid == "Molten Core" and len(night.drops) == 1
+    got, = history.winners(night)[night.drops[0].id]
+    assert (got.who, got.cls) == ("Ilsa Marrow", "MAGE")
+    assert store.conn.execute("SELECT inst FROM receipts").fetchone()[0] == 409
+
+
+def test_a_receipt_nobody_names_the_raid_of_goes_with_the_nights_drop(store):
+    store.apply_upload(parse_upload({"items": {"1": {"name": "Sash", "q": 4, "seen": 1}},
+                                     "got": [{"id": 1, "who": "Doran Pike", "at": AT + 40}]}), "discord:1", "X")
+    assert store.history_nights()[0].raid != "Molten Core"
+    store.apply_upload(parse_upload(body(drops=[(1, 0, "e663", 1)])), "discord:2", "Y")
+    night, = store.history_nights()
+    assert night.raid == "Molten Core" and [w.who for w in history.winners(night)[night.drops[0].id]] == ["Doran Pike"]
+
+
+def test_receipts_without_their_raid_go_with_another_guilds_raid(store):
+    up = body(drops=[(1, 0, "e663", 1)], got=[(1, "Ilsa Marrow", 40)])
+    store.apply_upload(parse_upload(up), "discord:1", "X")
+    store.conn.execute("UPDATE receipts SET inst = NULL")
+    store.set_other_raid(409, store.history_nights()[0].night, "Seren")
+    assert store.history_nights() == []
+    del up["got"][0]["inst"]  # and an older addon uploading it again
+    store.apply_upload(parse_upload(up), "discord:1", "X")
+    assert store.history_nights() == []

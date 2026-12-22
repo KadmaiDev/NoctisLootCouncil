@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import config
 from .app import Companion, setup_logging
-from .client import TokenRefused
+from .client import NOT_SAFE, TokenRefused, safe
 
 log = logging.getLogger("companion")
 
@@ -53,8 +53,9 @@ def console(args: argparse.Namespace, path: Path, settings: config.Settings | No
     if not settings.wow_dir.is_dir():
         log.error("Can't find the WoW folder %s. Fix wow_folder in %s or run with --setup.", settings.wow_dir, path)
         return 2
-    if settings.bot_url.startswith("http://") and "127.0.0.1" not in settings.bot_url and "localhost" not in settings.bot_url:
-        log.warning("The bot address isn't https: the token is sent unencrypted.")
+    if not safe(settings.bot_url):
+        log.error("The bot address in %s isn't safe to send your token to: %s. Run with --setup.", path, NOT_SAFE)
+        return 2
 
     app = Companion(settings)
     try:

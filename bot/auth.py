@@ -6,7 +6,8 @@ lets in those with one of the page's roles; the token Discord gave is handed bac
 kept. What stays is a session: a random token in a cookie, its hash in the database, for 30 days.
 
 Roles are read again as the page is used (at most once a minute per person), so a role taken away in
-Discord closes the page without anyone doing anything here.
+Discord closes the page without anyone doing anything here. While Discord can't be asked, a raider can
+go on reading for an hour; signing in, changing anything and everything officers see wait for it.
 """
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ AUTHORIZE = "https://discord.com/oauth2/authorize"  # where the browser is sent;
 SESSION_SECONDS = 30 * 86400
 STATE_SECONDS = 600
 ROLES_FOR_SECONDS = 60
+STANDS_FOR_SECONDS = 3600  # how long a raider can go on reading while Discord can't be asked
 EXCHANGES_A_MINUTE = 30  # sign-ins the bot will take to Discord; more than a guild's worth
 PAGE = "/loot/"
 TIMEOUT = aiohttp.ClientTimeout(total=15)
@@ -91,9 +93,10 @@ class Auth:
         return Viewer(person.user_id, person.name, officer)
 
     async def person(self, user_id: int, fresh: bool = False) -> Person | None:
-        """The member behind an account, asked of Discord at most once a minute. If Discord can't be
-        asked, the last answer stands; with none, CantAsk (nobody is let in, and nobody is told they
-        aren't a member)."""
+        """The member behind an account, asked of Discord at most once a minute (`fresh`: now). If Discord
+        can't be asked, the last answer stands for an hour, for what an old answer is good enough for
+        (viewer_of); with none, or for `fresh`, CantAsk (nobody is let in, and nobody is told they aren't
+        a member)."""
         known = self._people.get(user_id)
         if known and not fresh and self.clock() - known[0] < ROLES_FOR_SECONDS:
             return known[1]
@@ -101,7 +104,7 @@ class Auth:
             person = await self.member(user_id)
         except Exception as exc:  # noqa: BLE001 - whatever Discord or the connection threw
             log.warning("Could not read member %s: %s", user_id, exc)
-            if known is None:
+            if known is None or fresh or self.clock() - known[0] >= STANDS_FOR_SECONDS:
                 raise CantAsk() from exc
             return known[1]
         if len(self._people) > 5000:
@@ -109,12 +112,19 @@ class Auth:
         self._people[user_id] = (self.clock(), person)
         return person
 
+    def _just_asked(self, user_id: int) -> bool:
+        known = self._people.get(user_id)
+        return known is not None and self.clock() - known[0] < ROLES_FOR_SECONDS
+
     async def viewer_of(self, request: web.Request) -> Viewer | None:
         user_id = self.store.session_user(request.cookies.get(self.cookie, ""))
         if user_id is None:
             return None
         try:
-            return self.viewer(await self.person(user_id))
+            viewer = self.viewer(await self.person(user_id))
+            if viewer and (viewer.officer or request.method not in ("GET", "HEAD")) and not self._just_asked(user_id):
+                raise CantAsk()
+            return viewer
         except CantAsk:
             # Still signed in: the page says so and the next try may do better (the bot just started, say).
             raise web.HTTPServiceUnavailable(

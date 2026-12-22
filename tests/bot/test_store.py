@@ -466,3 +466,63 @@ def test_tokens_rotate_and_store_only_a_hash(store):
     stored = store.conn.execute("SELECT token_hash FROM tokens").fetchone()["token_hash"]
     assert t2 not in stored
     assert store.token_owner("") is None
+
+
+# ---- 2026-12-22, from a review --------------------------------------------------------------
+
+def reports(*seen: tuple[int, int]) -> list[dict]:
+    return [{"id": 16805, "at": RAID + 900 + at, "src": "e663", "inst": 409, "n": n} for at, n in seen]
+
+
+def test_a_merged_drop_isnt_counted_up_again_by_a_later_upload(store):
+    """Two rows joined by a third officer's chain: one drop from then on, whoever uploads next."""
+    ends, chain, window = reports((0, 1), (1600, 1)), reports((0, 1), (800, 1), (1600, 1)), reports((0, 3))
+    for n, drops in enumerate((ends, chain, window, ends, chain, window)):
+        body = sample_body()
+        body["drops"] = drops
+        upload(store, body, (f"discord:{n % 3}", "Officer"))
+        assert store.item_state(16805).drops == (2 if n == 0 else 3)
+    assert store.conn.execute("SELECT COUNT(*) FROM drops WHERE item_id = 16805").fetchone()[0] == 1
+
+
+def test_rows_split_before_they_were_joined_count_as_one_drop(store):
+    # As a database from before rows were joined holds it: overlapping rows of one drop.
+    store.conn.executemany("INSERT INTO drops(item_id, src, at, last_at, inst, n) VALUES(16805, 'e663', ?, ?, 409, ?)",
+                           [(RAID + 900, RAID + 2500, 2), (RAID + 2500, RAID + 2500, 1)])
+    body = sample_body()
+    body["drops"] = reports((0, 3))
+    upload(store, body)
+    assert store.item_state(16805).drops == 3
+
+
+@pytest.mark.parametrize("bad", [2**63, -2**70, 10**400, 1e300, "9" * 5000, "\u00b2"])
+def test_a_number_no_game_writes_is_skipped_not_an_error(store, bad):
+    body = sample_body()
+    body["decisions_at"] = bad
+    body["items"][str(2**70)] = {"seen": 1}
+    body["items"]["17069"].update(q=bad, first=bad, last=bad, seen=bad, inst=bad)
+    body["items"]["17069"]["from"] = {"e663": bad, "e" + "9" * 30: 1, "e\u00b2": 1, "e664": 1}
+    body["encounters"].update({str(2**70): {"name": "Nobody"}, "664": {"name": "Gehennas", "inst": bad}})
+    body["instances"][str(2**70)] = "Nowhere"
+    body["drops"] += [{"id": bad, "at": RAID}, {"id": 16805, "at": bad}, {"id": 16805, "at": RAID, "n": bad}]
+    body["awards"] += [{"id": bad, "who": "X", "at": RAID, "how": "ms"}, {"id": 1, "who": "X", "at": bad, "how": "ms"}]
+    body["awards"][1].update(roll=bad, nms=bad, nos=bad)
+    body["undone"] = [{"id": bad, "who": "X", "at": RAID}, {"id": 1, "who": "X", "at": bad}]
+    body["got"] = [{"id": bad, "who": "X", "at": RAID}, {"id": 18000, "who": "Ilsa Marrow", "at": RAID + 700, "inst": bad}]
+    result = upload(store, body)
+    assert (result.new_items, result.new_awards) == (3, 2) and result.skipped == 11
+    assert store.item_state(17069).source_text == "Gehennas"
+    assert store.history_nights()  # and what was kept can be read
+
+
+def test_half_a_surrogate_pair_is_kept_out_of_the_database(store):
+    body = sample_body("Kad\ud800mai")
+    body["awards"][0]["note"] = "x\udfff"
+    assert upload(store, body).new_awards == 2
+
+
+def test_a_source_kept_before_they_were_checked_can_be_read(store):
+    upload(store, sample_body())
+    store.conn.execute("INSERT INTO item_sources(item_id, src, count) VALUES(18000, ?, 1)", ("e" + "9" * 30,))
+    store.conn.execute("INSERT INTO drops(item_id, src, at, n) VALUES(18000, ?, ?, 1)", ("e" + "9" * 30, RAID))
+    assert store.item_state(18000).source_text == "Molten Core, Lucifron" and store.history_nights()

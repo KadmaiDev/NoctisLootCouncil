@@ -187,12 +187,18 @@ class Controller:
         """Checks the folder, the address and the token with the bot, then saves and starts."""
         wow_dir = Path(wow.strip().strip('"'))
         url = url.strip().rstrip("/")
-        token = token.strip() or (self._draft.token if self._draft else "")
+        draft, token = self._draft, token.strip()
+        moved = bool(draft and draft.token and draft.bot_url and not client.same_server(url, draft.bot_url))
+        if not token and draft and not moved and draft.bot_url:
+            token = draft.token
         if not str(wow).strip() or not wow_dir.is_dir():
             return {"ok": False, "field": "wow",
                     "error": "Can't find that folder. It's the _forever_ folder inside your World of Warcraft folder."}
-        if not url.startswith(("https://", "http://")):
+        if not client.safe(url):
             return {"ok": False, "field": "url", "error": "It should start with https:// (ask whoever runs the bot)."}
+        if not token and moved:  # a token is only for the bot that gave it
+            return {"ok": False, "field": "token",
+                    "error": "That's another bot's address, so your saved token isn't sent to it. Paste that bot's token."}
         if not token:
             return {"ok": False, "field": "token", "error": "Type /loot token in Discord and paste what it gives you."}
         problem = self._check_bot(url, token)

@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from bot.api import OFFICERS_KEY
 from companion import client, config
 from companion.app import Companion
 from companion.config import Settings
@@ -62,3 +63,14 @@ async def test_the_built_exe_brings_decisions_in_and_uploads_the_night(guild, ru
     # A token replaced in Discord: the app stops and says so (exit code 3).
     await token_for(guild, officer)
     assert await run_exe(ini, "--once") == 3
+
+
+async def test_someone_who_is_no_longer_an_officer_is_shut_out(guild, running, realm):
+    officer = guild.officers[2]
+    token = await token_for(guild, officer)
+    await companion_pass(realm.lm, running.api_url, token)
+    officer.roles.clear()
+    running.bot._runner.app[OFFICERS_KEY]._known.clear()  # a minute later
+    comp = Companion(Settings(wow_dir=realm.lm.wow_dir, bot_url=running.api_url, token=token))
+    with pytest.raises(client.TokenRefused):
+        await asyncio.to_thread(comp.run_once)

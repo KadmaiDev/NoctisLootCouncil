@@ -202,3 +202,36 @@ async def test_over_https_the_cookies_are_locked_to_the_host(store):
     # Until the bot has logged in to Discord it doesn't know its own application.
     a.client_id = lambda: None
     assert (await a.login(None)).headers["Location"] == "/loot/?signin=later"
+
+
+async def test_an_old_answer_is_no_officers_pass(page, store):
+    """Discord down: what an officer was a while ago lets nobody change or see officers' things."""
+    seren = page.fake.add_member("Seren", roles=[page.fake.officer_role])
+    ilsa = page.fake.add_member("Ilsa", roles=[page.raider_role])
+    store.add_item(18000, "Sash of the Unseen")
+
+    async def vote():
+        return (await page.client.post("/loot/api/items/18000/vote", json={"choice": "council"})).status
+
+    await page.sign_in(seren)
+    assert await vote() == 200
+    seren.roles.clear()
+    page.unreachable["on"] = True
+    assert await vote() == 200  # asked a moment ago
+    page.clock.t += auth_module.ROLES_FOR_SECONDS + 1
+    assert await vote() == 503 and (await page.listing()).status == 503
+    # Signing in again doesn't fall back on it either, nor does a raider's.
+    assert await page.sign_in(seren) == "/loot/?signin=later"
+    page.unreachable["on"] = False
+    assert await vote() == 401
+    # A raider may go on reading for a while, but not changing anything.
+    page.client.session.cookie_jar.clear()
+    await page.sign_in(ilsa)
+    page.unreachable["on"] = True
+    page.clock.t += auth_module.ROLES_FOR_SECONDS + 1
+    assert (await page.listing()).status == 200
+    assert (await page.client.post("/loot/api/items/18000/suggest", json={})).status == 503
+    page.clock.t += auth_module.STANDS_FOR_SECONDS
+    assert (await page.listing()).status == 503
+    page.unreachable["on"] = False
+    assert (await page.client.post("/loot/api/items/18000/suggest", json={})).status == 200

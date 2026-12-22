@@ -74,3 +74,22 @@ def test_prompt_keeps_existing_values(tmp_path):
     old = Settings(wow_dir=wow, bot_url="https://loot.example.org", token="nlc_old", poll_seconds=60)
     s = config.prompt(old, ask=lambda _: "", ask_secret=lambda _: "", default_url="https://guild.example.org")
     assert s == old  # an address already set wins over the build's
+
+
+def test_another_bots_address_never_gets_the_saved_token(tmp_path):
+    wow = tmp_path / "_forever_"
+    wow.mkdir()
+    old = Settings(wow_dir=wow, bot_url="https://loot.example.org", token="nlc_old")
+    asked = []
+
+    def secret(question):
+        asked.append(question)
+        return "" if len(asked) == 1 else "nlc_new"
+    # http isn't taken either: it would send the token in the clear.
+    answers = iter(["", "http://loot.example.org", "https://other.example.org"])
+    s = config.prompt(old, ask=lambda _: next(answers), ask_secret=secret, default_url="")
+    assert (s.bot_url, s.token) == ("https://other.example.org", "nlc_new")
+    assert len(asked) == 2 and "keep the current one" not in asked[0]
+    # The same server spelt another way is the same bot.
+    answers = iter(["", "https://LOOT.example.org:443/"])
+    assert config.prompt(old, ask=lambda _: next(answers), ask_secret=lambda _: "", default_url="").token == "nlc_old"

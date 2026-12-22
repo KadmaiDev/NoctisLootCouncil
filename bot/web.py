@@ -144,7 +144,7 @@ class Site:
         row = _described(state)
         last = state.last_drop_at
         row.update({
-            "handling": state.handling, "in_game": state.decided_in_game, "priority": state.priority,
+            "handling": state.handling, "in_game": state.decided_in_game, "priority": state.note,
             "suggestions": state.suggestions, "suggested": state.id in suggested,
             "dropped": state.dropped, "drops": state.drops,
             "last": rules.short_day_label(rules.night_of(last, self.store.tz)) if last is not None else None,
@@ -154,6 +154,7 @@ class Site:
             t = state.tally
             row.update({"council": t.council, "roll": t.roll, "vote": votes.get(state.id),
                         "suggested_by": list(state.suggested_by), "priority_by": state.priority_by,
+                        "own_priority": state.priority,  # what they can edit: the game's own note isn't theirs
                         "thread": self.thread_of(state.id),
                         # The raid the game saw it drop in stays; the boss an officer can always say.
                         "raid_fixed": self.store.game_raid(state.id) is not None})

@@ -329,3 +329,17 @@ async def test_icons_are_the_bots_own_copies(page):
     assert "max-age" in r.headers["Cache-Control"]
     assert (await page.get("/loot/icon/inv_nothing.jpg", headers=as_(RAIDER))).status == 404
     assert (await page.get("/loot/icon/..%2Fx.jpg", headers=as_(RAIDER))).status == 404
+
+
+async def test_a_priority_set_in_game_is_shown_until_an_officer_sets_one(page):
+    store = page.store
+    store.conn.execute("UPDATE items SET game_handling = 'council', game_note = 'Warlock priority', game_by = 'Kadmai' "
+                       "WHERE id = ?", (EYE,))
+    assert (await items(page, RAIDER))[EYE]["priority"] == "Warlock priority"
+    row = (await items(page, OFFICERS[0]))[EYE]
+    assert (row["priority"], row["own_priority"]) == ("Warlock priority", None)
+    assert "own_priority" not in (await items(page, RAIDER))[EYE]
+    assert store.decisions()["items"][str(EYE)]["note"] == row["priority"]  # the page and the game agree
+    r = await page.post(f"/loot/api/items/{EYE}/priority", json={"text": "Healers"}, headers=as_(OFFICERS[0]))
+    row = (await r.json())["item"]
+    assert row["priority"] == row["own_priority"] == "Healers"

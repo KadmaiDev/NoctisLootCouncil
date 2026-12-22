@@ -13,6 +13,9 @@ from typing import Any
 from .rules import HANDLINGS, LAST_TIME, MAX_COPIES
 
 LINK_NAME = re.compile(r"\|h\[(.*?)\]\|h")
+SOURCE = re.compile(r"[eno][0-9]{1,10}")  # a boss, trash or a chest
+LAST_ID = 2**31 - 1  # the game's IDs are 32-bit
+MOST = 1_000_000  # more of anything counted (drops seen, a roll) is a broken file
 
 
 class BadUpload(ValueError):
@@ -101,27 +104,39 @@ def name_from_link(link: str | None) -> str | None:
     return m.group(1) if m and m.group(1) else None
 
 
-def _int(v: Any) -> int | None:
+def _int(v: Any, least: int = 0, most: int = MOST) -> int | None:
+    """A whole number in a range the game could have written; anything else is None (the database can't
+    hold a number of any size, and an error there would undo the whole upload)."""
     # JSON has one number type; the client writes whole numbers, but accept 3.0 as 3.
     if isinstance(v, bool):
         return None
-    if isinstance(v, int):
-        return v
-    if isinstance(v, float) and v.is_integer():
-        return int(v)
-    if isinstance(v, str) and re.fullmatch(r"-?\d+", v.strip()):
-        return int(v)
-    return None
+    if isinstance(v, float) and v.is_integer() or isinstance(v, str) and re.fullmatch(r"\s*-?[0-9]{1,18}\s*", v):
+        v = int(v)
+    return v if isinstance(v, int) and least <= v <= most else None
+
+
+def _id(v: Any) -> int | None:
+    """An item's ID."""
+    return _int(v, 1, LAST_ID)
+
+
+def _place(v: Any) -> int | None:
+    """An instance's or encounter's ID."""
+    return _int(v, 0, LAST_ID)
 
 
 def _when(v: Any) -> int | None:
     """A time in seconds since the epoch; None for one no clock shows (milliseconds, a negative number)."""
-    at = _int(v)
-    return at if at is not None and 0 <= at <= LAST_TIME else None
+    return _int(v, 0, LAST_TIME)
 
 
 def _str(v: Any) -> str | None:
-    return v if isinstance(v, str) and v != "" else None
+    # Half a surrogate pair is text to JSON, but not to the database.
+    return v.encode("utf-8", "replace").decode("utf-8") if isinstance(v, str) and v != "" else None
+
+
+def _source(v: Any) -> str | None:
+    return v if isinstance(v, str) and SOURCE.fullmatch(v) else None
 
 
 def _container(body: dict, key: str, kind: type) -> Any:
@@ -143,8 +158,8 @@ def parse_upload(body: Any) -> Upload:
 
     items: list[UploadItem] = []
     for key, raw in _container(body, "items", dict).items():
-        iid = _int(key)
-        if iid is None or iid <= 0 or not isinstance(raw, dict):
+        iid = _id(key)
+        if iid is None or not isinstance(raw, dict):
             skipped += 1
             continue
         link = _str(raw.get("link"))
@@ -152,7 +167,7 @@ def parse_upload(body: Any) -> Upload:
         if isinstance(raw.get("from"), dict):
             for src, n in raw["from"].items():
                 n = _int(n)
-                if isinstance(src, str) and src and n is not None:
+                if _source(src) and n is not None:
                     sources[src] = n
         handling = raw.get("handling")
         items.append(UploadItem(
@@ -162,9 +177,9 @@ def parse_upload(body: Any) -> Upload:
             quality=_int(raw.get("q")),
             first=_when(raw.get("first")),
             last=_when(raw.get("last")),
-            seen=max(_int(raw.get("seen")) or 0, 0),
+            seen=_int(raw.get("seen")) or 0,
             sources=sources,
-            inst=_int(raw.get("inst")),
+            inst=_place(raw.get("inst")),
             handling=handling if handling in HANDLINGS else None,
             note=_str(raw.get("note")),
             slot=_str(raw.get("slot")),
@@ -173,45 +188,47 @@ def parse_upload(body: Any) -> Upload:
 
     encounters: dict[int, tuple[str, int | None]] = {}
     for key, raw in _container(body, "encounters", dict).items():
-        eid = _int(key)
-        if eid is None or not isinstance(raw, dict) or not _str(raw.get("name")):
+        eid = _place(key)
+        name = _str(raw.get("name")) if isinstance(raw, dict) else None
+        if eid is None or name is None:
             skipped += 1
             continue
-        encounters[eid] = (raw["name"], _int(raw.get("inst")))
+        encounters[eid] = (name, _place(raw.get("inst")))
 
     instances: dict[int, str] = {}
     for key, raw in _container(body, "instances", dict).items():
-        iid = _int(key)
-        if iid is None or not _str(raw):
+        iid, name = _place(key), _str(raw)
+        if iid is None or name is None:
             skipped += 1
             continue
-        instances[iid] = raw
+        instances[iid] = name
 
     drops: list[UploadDrop] = []
     for raw in _container(body, "drops", list):
         if not isinstance(raw, dict):
             skipped += 1
             continue
-        iid, at, n = _int(raw.get("id")), _when(raw.get("at")), max(_int(raw.get("n")) or 1, 1)
-        if iid is None or at is None or n > MAX_COPIES:
+        iid, at = _id(raw.get("id")), _when(raw.get("at"))
+        n = 1 if raw.get("n") is None else _int(raw["n"], most=MAX_COPIES)
+        if iid is None or at is None or n is None:
             skipped += 1
             continue
-        drops.append(UploadDrop(id=iid, at=at, src=_str(raw.get("src")), inst=_int(raw.get("inst")), n=n))
+        drops.append(UploadDrop(id=iid, at=at, src=_source(raw.get("src")), inst=_place(raw.get("inst")), n=max(n, 1)))
 
     receipts: list[UploadReceipt] = []
     for raw in _container(body, "got", list):
-        iid, at, who = (_int(raw.get("id")), _when(raw.get("at")), _str(raw.get("who"))) if isinstance(raw, dict) else (None,) * 3
+        iid, at, who = (_id(raw.get("id")), _when(raw.get("at")), _str(raw.get("who"))) if isinstance(raw, dict) else (None,) * 3
         if iid is None or at is None or who is None or not who.strip() or len(who) > 80:
             skipped += 1
             continue
-        receipts.append(UploadReceipt(id=iid, who=who, at=at, cls=_str(raw.get("class")), inst=_int(raw.get("inst"))))
+        receipts.append(UploadReceipt(id=iid, who=who, at=at, cls=_str(raw.get("class")), inst=_place(raw.get("inst"))))
 
     awards: list[UploadAward] = []
     for raw in _container(body, "awards", list):
         if not isinstance(raw, dict):
             skipped += 1
             continue
-        iid, at, who, how = _int(raw.get("id")), _when(raw.get("at")), _str(raw.get("who")), _str(raw.get("how"))
+        iid, at, who, how = _id(raw.get("id")), _when(raw.get("at")), _str(raw.get("who")), _str(raw.get("how"))
         if iid is None or at is None or who is None or how is None:
             skipped += 1
             continue
@@ -227,12 +244,12 @@ def parse_upload(body: Any) -> Upload:
         if not isinstance(raw, dict):
             skipped += 1
             continue
-        iid, at, who = _int(raw.get("id")), _int(raw.get("at")), _str(raw.get("who"))
+        iid, at, who = _id(raw.get("id")), _when(raw.get("at")), _str(raw.get("who"))
         if iid is None or at is None or who is None:
             skipped += 1
             continue
         undone.append(UploadUndone(id=iid, who=who, at=at))
 
     return Upload(uploader=_str(body.get("uploader")), items=items, encounters=encounters,
-                  instances=instances, drops=drops, awards=awards, decisions_at=_int(body.get("decisions_at")),
+                  instances=instances, drops=drops, awards=awards, decisions_at=_when(body.get("decisions_at")),
                   undone=undone, receipts=receipts, skipped=skipped)

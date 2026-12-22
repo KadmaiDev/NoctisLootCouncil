@@ -173,3 +173,24 @@ def test_times_read_naturally():
     assert when(now - 3 * 86400, now) == "25 Oct, 23:50"
     assert [ago(s) for s in (3, 42, 60, 150, 7200)] == [
         "just now", "42 seconds ago", "1 minute ago", "2 minutes ago", "2 hours ago"]
+
+
+def test_the_saved_token_only_goes_to_the_bot_that_gave_it(tmp_path):
+    sent = []
+
+    def fetch(url, token):
+        sent.append((url, token))
+        return DECISIONS
+    wow = make_wow(tmp_path)
+    controller = Controller(tmp_path / "companion.ini", Settings(wow_dir=wow, bot_url=URL, token="good"), fetch=fetch,
+                            make_companion=lambda s: Companion(s, upload=lambda *a: {}, fetch=lambda *a: DECISIONS))
+    for other in ("https://evil.example.org", "https://loot.example.org:8443", "https://loot.example.org@evil.example.org"):
+        result = controller.save_setup(str(wow), other, "")
+        assert result["field"] == "token" and "another bot" in result["error"]
+    for plain in ("http://loot.example.org", "http://localhost.evil.example.org", "http://127.0.0.1.evil.example.org", "https://"):
+        assert controller.save_setup(str(wow), plain, "good")["field"] == "url"
+    assert sent == []
+    assert controller.save_setup(str(wow), URL + "/", "")["ok"] and sent == [(URL, "good")]
+    assert controller.save_setup(str(wow), "https://other.example.org", "theirs")["ok"]
+    assert sent[-1] == ("https://other.example.org", "theirs")
+    controller.stop()

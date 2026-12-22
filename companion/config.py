@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import client
+
 CONFIG_NAME = "companion.ini"
 SECTION = "companion"
 DEFAULT_WOW = Path(r"C:\Program Files (x86)\World of Warcraft\_forever_")
@@ -164,14 +166,15 @@ def prompt(existing: Settings | None, ask: Callable[[str], str] = input,
     while True:
         url = ask(f"Bot address [{url_default}]: " if url_default else "Bot address, e.g. https://loot.example.org: ").strip()
         url = (url or url_default).rstrip("/")
-        if url.startswith(("http://", "https://")):
+        if client.safe(url):
             break
         print("  It should start with https:// (ask whoever runs the bot).")
-    has_token = bool(existing and existing.token)
+    # A token is only for the bot that gave it: another server never gets the saved one.
+    kept = existing.token if existing and client.same_server(url, existing.bot_url) else ""
     while True:
         token = ask_secret("Token from /loot token in Discord (not shown as you paste)"
-                           f"{' [keep the current one]' if has_token else ''}: ").strip()
-        token = token or (existing.token if existing else "")
+                           f"{' [keep the current one]' if kept else ''}: ").strip()
+        token = token or kept
         if token:
             break
         print("  Type /loot token in Discord to get one.")

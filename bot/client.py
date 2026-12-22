@@ -117,7 +117,7 @@ class LootBot(commands.Bot):
         self.tree.copy_global_to(guild=self.guild_obj)
         synced = await self.tree.sync(guild=self.guild_obj)
         log.info("Synced %d commands to guild %s", len(synced), self.config.guild_id)
-        app = create_app(self.store, self.notify)
+        app = create_app(self.store, self.notify, self.is_officer_now)
         if self.config.page_on:
             self._add_page(app)
         self._runner = web.AppRunner(app, access_log=None)
@@ -180,6 +180,11 @@ class LootBot(commands.Bot):
         except discord.NotFound:
             return None
         return Person(member.id, member.display_name, frozenset(r.id for r in member.roles))
+
+    async def is_officer_now(self, user_id: int) -> bool:
+        """For the companion's tokens (api.py). Throws when Discord can't be asked."""
+        person = await self.page_member(user_id)
+        return person is not None and self.config.officer_role_id in person.roles
 
     async def _delete_message(self, channel_id: int, message_id: int) -> None:
         channel = self._text_channel(channel_id)

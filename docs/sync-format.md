@@ -111,6 +111,8 @@ the whole file each time; the bot de-duplicates:
   the most copies any one upload saw of it. An item's drop count in our raids is the sum over
   its distinct drops. (A fixed half-hour bucket would count a drop seen at 20:29 by one
   officer and 20:31 by another twice.)
+- **Order within an upload:** `undone` is applied before `log`, and an award it takes back doesn't
+  count for anything else, such as putting a removed item on the list again.
 - **Who received what** (`got`, sent since companion 0.2.6, may be missing): one per (`who`
   lower-cased, `id`) within 15 minutes. It's only used for the loot history, where an award says
   more: under master loot the receiver is whoever was handed the item, even if it's traded on.
@@ -123,7 +125,10 @@ the whole file each time; the bot de-duplicates:
   one until it applies decisions that say `"none"`, so the bot ignores an item's uploaded
   handling while `decisions_at` is older than the decisions (`at`) that first said `"none"`.
 
-Answer: `200 {"ok": true, "new_items": n, "new_awards": n}`; `401` bad token; `400` bad body.
+Answer: `200 {"ok": true, "new_items": n, "new_awards": n}`; `401` bad token, or its owner is
+no longer an officer in Discord (the token is revoked); `503` Discord couldn't be asked whether they
+are, so try again later; `400` bad body. An entry with a number out of range (an item ID, time or
+count no game would write) is left out or read as missing; the rest of the upload counts.
 
 ## 3. Decisions: bot → companion
 
@@ -136,7 +141,8 @@ Answer: `200 {"ok": true, "new_items": n, "new_awards": n}`; `401` bad token; `4
 ```
 
 `at` is the time of the newest decision change. Every item with a decision is listed;
-`handling` is `"council"`, `"roll"`, or `"none"` for an item whose decision was taken back in
+`handling` is `"council"`, `"roll"`, or `"none"` for an item taken off the list (also after it's put
+back, until it's decided again) or whose decision was taken back in
 Discord (so the game forgets it too). Items never decided are not listed, so a decision made
 in game and not yet uploaded survives. `note` is the priority text, may be missing.
 
