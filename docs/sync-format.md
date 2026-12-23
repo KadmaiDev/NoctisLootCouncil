@@ -123,7 +123,7 @@ the whole file each time; the bot de-duplicates:
   a night marked with `/loot otherguild`. An entry without a `guild` goes with the others of that raid
   and night in the same upload (awards, which name their raid, and drops and receipts, which have its
   ID, together), if those all name other guilds; else it's ours. An award or receipt for a drop the
-  addon saw has the drop's guild, whoever is in the group by then. An officer's
+  addon saw in that raid has the drop's guild, whoever is in the group by then. An officer's
   `/loot otherguild` (or `ours: True`) for the night goes over all of it.
 - **Items:** name, link, quality, sources and first/last are merged (union of sources, min
   first, max last). An item the bot has never seen with `seen > 0` is **new in our raids**:

@@ -432,3 +432,72 @@ test("an award and a receipt keep the guild of their drop, though the raid has c
         eq(ns.db.log[2].guild, later)
     end
 end)
+
+test("a receipt never takes its guild from another character's drop, another raid's, or a copy already received", function()
+    local RING = wow.link(278519, "Votive Ring", 4)
+    local function mate(first, guild) return { first, "Mate", class = "MAGE", guild = guild } end
+    local function raidOf(guild) return { mate("Ann", guild), mate("Bea", guild), mate("Cal", guild) } end
+    local function got(ns) return ns.db.got[#ns.db.got].guild end
+    for _, case in ipairs({ { "Noctis", "Discouraged" }, { "Discouraged", "Noctis" } }) do
+        local now, before = case[1], case[2]
+        -- An alt's trash drop, saved earlier tonight; then this character sees one only in loot chat.
+        local ns = start({ drops = { { id = 278519, at = 1790000000 - 600, inst = 409, n = 1, guild = before } } })
+        wow.raid(raidOf(now))
+        wow.fire("CHAT_MSG_LOOT", "Ann Mate receives loot: " .. RING .. ".")
+        eq(#ns.db.drops, 1, "the alt's")
+        eq(got(ns), now)
+
+        -- The same character: a drop nobody took in one raid, then another raid.
+        ns = start()
+        wow.raid(raidOf(before))
+        wow.open({ { RING, 4, wow.npc(250070) } })
+        wow.close()
+        eq(ns.db.drops[1].guild, before)
+        wow.group, wow.inRaid = {}, false
+        wow.fire("GROUP_ROSTER_UPDATE")
+        wow.raid(raidOf(now))
+        wow.fire("GROUP_ROSTER_UPDATE")
+        wow.fire("CHAT_MSG_LOOT", "Ann Mate receives loot: " .. RING .. ".")
+        eq(got(ns), now)
+        ns.LogAward({ id = 278519, link = RING, who = "Ann Mate", how = "ms" }, "raid2")
+        eq(ns.db.log[1].guild, now)
+
+        -- One copy, received while it was one guild's raid: the next receipt is of a drop we didn't see.
+        ns = start()
+        wow.raid(raidOf(before))
+        wow.open({ { RING, 4, wow.npc(250070) } })
+        wow.close()
+        wow.raid(raidOf(now))
+        wow.fire("CHAT_MSG_LOOT", "Ann Mate receives loot: " .. RING .. ".")
+        eq(got(ns), before)
+        wow.fire("CHAT_MSG_LOOT", "Bea Mate receives loot: " .. RING .. ".")
+        eq(got(ns), now)
+    end
+end)
+
+test("a drop seen in chat, then in a window resolved late with the raid changed, has one guild throughout", function()
+    local CH = wow.link(17109, "Choker of Enlightenment", 4)
+    local function mate(first, guild) return { first, "Mate", class = "MAGE", guild = guild } end
+    for copies = 1, 2 do
+        local ns = start()
+        wow.raid({ mate("Ann", "Noctis"), mate("Bea", "Noctis") })
+        wow.kill(663, "Lucifron")
+        wow.fire("CHAT_MSG_LOOT", "Ann Mate receives loot: " .. CH .. ".")
+        wow.raid({ mate("Dee", "Discouraged"), mate("Eve", "Discouraged"), mate("Fay", "Discouraged") })
+        eq(ns.RaidGuild(), "Discouraged")
+        wow.loot = {}
+        for i = 1, copies do wow.loot[i] = { CH, 4, wow.SECRET } end
+        wow.fire("LOOT_READY", false)
+        wow.wait(0.5)
+        local corpse = wow.npc(12118)
+        for i = 1, copies do wow.loot[i][3] = corpse end
+        wow.fire("LOOT_OPENED", false, false)
+        eq(ns.db.items[17109].seen, copies)
+        eq(#ns.db.drops, copies)
+        for _, d in ipairs(ns.db.drops) do eq(d.guild, "Noctis") end
+        eq(#ns.tonight, 1)
+        eq(ns.tonight[1].guild, "Noctis")
+        ns.LogAward({ id = 17109, link = CH, who = "Dee Mate", how = "ms" }, "raid2", ns.tonight[1])
+        eq(ns.db.log[1].guild, "Noctis")
+    end
+end)

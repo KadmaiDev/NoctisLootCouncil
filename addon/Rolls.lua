@@ -226,6 +226,7 @@ end
 -- winner's class, the raid and the boss. drop is the drop it was for (the loot master's window,
 -- or the oldest of tonight's with a copy left): its boss, else the boss killed last.
 function ns.LogAward(award, unit, drop)
+    local named = drop ~= nil
     drop = drop or (ns.OpenDrop and ns.OpenDrop(award.id))
     if unit and UnitClass then
         local _, class = UnitClass(unit)
@@ -233,7 +234,8 @@ function ns.LogAward(award, unit, drop)
     end
     local name, instanceType = GetInstanceInfo()
     if Plain(name) and Plain(instanceType) and instanceType ~= "none" and type(name) == "string" then award.inst = name end
-    award.guild = drop and drop.guild or ns.RaidGuild() -- the drop's: the raid may have changed since
+    -- The drop's guild, since the raid may have changed since; not one left over from an earlier raid.
+    award.guild = drop and (named or ns.ThisRaids(drop)) and drop.guild or ns.RaidGuild()
     if drop then
         award.boss, award.drop = drop.boss, drop.at
     else

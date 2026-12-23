@@ -33,8 +33,19 @@ local DEFAULT_QUALITY = 3 -- rare (blue) and up
 local SLOT_ITEM = Enum and Enum.LootSlotType and Enum.LootSlotType.Item or 1
 
 local kill       -- the last boss kill this session: { id, at = GetTime(), key, claimed }
-local kills = {} -- per kill (or trash corpse): { [itemID] = { window, chat, roll, counted } }; session only
+local kills = {} -- per kill (or trash corpse): { [itemID] = { window, chat, roll, counted, guild } }; session only
 local told = {}  -- [kill key .. ":" .. itemID] = its row in ns.tonight, once the loot master was told about it
+
+-- This raid's drops, to know whose raid a received one dropped in: { { drop = its entry in db.drops,
+-- got = copies received }, ... }. Session only, and forgotten on leaving the group, so another
+-- character's or another raid's drop is never taken for this one's.
+local dropped, raid = {}, 1
+ns.On("GROUP_ROSTER_UPDATE", function()
+    if IsInGroup and not IsInGroup() then dropped, raid = {}, raid + 1 end
+end)
+
+-- Whether a row of ns.tonight is from the raid we're in now.
+function ns.ThisRaids(drop) return drop.raid == raid end
 
 function ns.MinQuality() return ns.db.minQuality or DEFAULT_QUALITY end
 
@@ -140,6 +151,7 @@ local function Record(itemID, link, q, inst, src, killKey, kind, n)
             c.guild = c.guild or ns.RaidGuild() -- as the raid was at the drop, whoever leaves after
             added = { id = itemID, at = time(), src = src, inst = inst, n = add, guild = c.guild }
             db.drops[#db.drops + 1] = added
+            dropped[#dropped + 1] = { drop = added, got = 0 }
             if src then
                 item.from = item.from or {}
                 item.from[src] = (item.from[src] or 0) + add
@@ -156,7 +168,8 @@ local function BossName(src)
 end
 
 -- The drops the loot master has looted this session, for the loot window:
--- { id, link, boss, n = copies, at = time(), new = true if first seen, guild = whose raid it was }.
+-- { id, link, boss, n = copies, at = time(), new = true if first seen, guild = whose raid it was,
+-- raid = which of this session's }.
 ns.tonight = {}
 
 -- Tells the loot master about a drop, once per kill: how it's handled if that's decided
@@ -176,7 +189,7 @@ local function Tell(killKey, itemID, item, new, src, n)
     end
     local c = kills[killKey] and kills[killKey][itemID]
     drop = { id = itemID, link = item.link, boss = BossName(src), n = n, at = time(), new = new or nil,
-        guild = c and c.guild or ns.RaidGuild() }
+        guild = c and c.guild or ns.RaidGuild(), raid = raid }
     told[key] = drop
     ns.tonight[#ns.tonight + 1] = drop
     if ns.DropsChanged then ns.DropsChanged() end
@@ -301,10 +314,13 @@ local function Resolve(w, itemID, src, killKey)
                 end
             end
         end
+        had.guild = had.guild or here.guild
     else
         kills[killKey][itemID] = had or here
     end
+    local whose = kills[killKey][itemID] and kills[killKey][itemID].guild
     for _, d in ipairs(p.drops) do
+        d.guild = whose or d.guild
         if src and not d.src then
             d.src = src
             item.from = item.from or {}
@@ -320,7 +336,9 @@ local function Resolve(w, itemID, src, killKey)
         end
         if ns.DropsChanged then ns.DropsChanged() end
     end
-    told[killKey .. ":" .. itemID] = row or p.row
+    row = row or p.row
+    if row then row.guild = whose or row.guild end
+    told[killKey .. ":" .. itemID] = row
 end
 
 local function ReadLootWindow()
@@ -421,15 +439,15 @@ local function Sighting(link, kind, knownQuality, encounterID)
     return itemID, inst
 end
 
--- Whose raid a received item dropped in: its newest drop's there, if we saw one tonight (the raid may
--- have changed since), else the raid's now.
-local HANDED_OUT = 6 * 3600
+-- Whose raid a received item dropped in: that of the oldest copy seen in this raid that nobody has
+-- received yet (people may have left since), else the raid's now.
 local function DropGuild(itemID, inst)
-    local drops = ns.db.drops
-    for i = #drops, 1, -1 do
-        local d = drops[i]
-        if time() - d.at > HANDED_OUT then break end
-        if d.id == itemID and d.inst == inst and d.guild then return d.guild end
+    for _, e in ipairs(dropped) do
+        local d = e.drop
+        if d.id == itemID and d.inst == inst and e.got < d.n then
+            e.got = e.got + 1
+            return d.guild or ns.RaidGuild()
+        end
     end
     return ns.RaidGuild()
 end
