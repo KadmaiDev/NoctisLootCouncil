@@ -2,8 +2,8 @@
 -- follows the raid while it's open (every 2 seconds), and keeps what it last saw during a fight,
 -- when the game hides buffs. Opens with /nlc raidcheck, the button in the loot master's window, or
 -- a ready check: ours, or anyone's if that's chosen.
-local ADDON, ns = ...
-if ns.disabled then return end
+local ns = NoctisLootCouncilNS -- the loot addon's, which this one needs
+if not ns then return end
 local L = ns.L
 
 local ipairs, type, concat, max, ceil = ipairs, type, table.concat, math.max, math.ceil
@@ -148,10 +148,9 @@ local function CreateWindow()
 end
 
 function ns.ShowRaidCheck()
-    if ns.previewing then return ns.Say(L["The raid check reads your real group: end the preview first."]) end
     if not frame then CreateWindow() end
     if not frame:IsShown() then last = nil end -- an old check says nothing about now
-    ns.AskBlessings()
+    if not ns.previewing then ns.AskBlessings() end
     frame:Show()
     Follow()
 end

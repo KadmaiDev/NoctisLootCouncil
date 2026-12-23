@@ -1,0 +1,23 @@
+## Interface: 16001
+## Title: Noctis Loot Raid Tools
+## Author: Kadmai
+## Notes: Raid tools for Noctis Loot Council: who is missing raid buffs, a flask or food (/nlc raidcheck). Turn it off if you don't want them; the loot addon works without it.
+## Version: 1.0.2
+## IconTexture: Interface\AddOns\NoctisLootCouncil\media\icon.tga
+## Category: Loot
+## Category-deDE: Beute
+## Category-esES: Botín
+## Category-esMX: Botín
+## Category-frFR: Butin
+## Category-itIT: Bottino
+## Category-koKR: 전리품
+## Category-ptBR: Saque
+## Category-ruRU: Добыча
+## Category-zhCN: 战利品
+## Category-zhTW: 戰利品
+## Dependencies: NoctisLootCouncil
+
+Blessings.lua
+RaidCheck.lua
+RaidCheckWindow.lua
+Preview.lua

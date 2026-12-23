@@ -7,8 +7,17 @@ local function Read(path)
     return s
 end
 
-test("the two .toc files are identical", function()
+-- Both addons' files: this one's and the raid tools'.
+local ALL = {}
+for _, file in ipairs(FILES) do ALL[#ALL + 1] = file end
+for _, file in ipairs(wow.raidTools()) do ALL[#ALL + 1] = file end
+
+test("the two .toc files are identical, and the raid tools have the same version", function()
     eq(Read("NoctisLootCouncil.toc"), Read("NoctisLootCouncil_Camelot.toc"))
+    local tools = Read("../raidtools/NoctisLootRaidTools.toc")
+    eq(tools, Read("../raidtools/NoctisLootRaidTools_Camelot.toc"))
+    eq(tools:match("## Version: (%S+)"), Read("NoctisLootCouncil.toc"):match("## Version: (%S+)"))
+    assert(tools:find("## Dependencies: NoctisLootCouncil", 1, true))
 end)
 
 test("every file after Core stops when another copy is running", function()
@@ -31,7 +40,7 @@ test("a second copy stays off, takes no command, and says so", function()
 end)
 
 test("no Blizzard global is assigned (it would taint it)", function()
-    for _, file in ipairs(FILES) do
+    for _, file in ipairs(ALL) do
         local src = Read(file)
         for _, name in ipairs({ "StaticPopupDialogs", "UISpecialFrames", "ChatFrame_OpenChat", "SendChatMessage", "RandomRoll" }) do
             assert(not src:find("\n%s*" .. name .. "%s*="), file .. " assigns " .. name)
@@ -40,7 +49,7 @@ test("no Blizzard global is assigned (it would taint it)", function()
 end)
 
 test("no OnUpdate handlers", function()
-    for _, file in ipairs(FILES) do
+    for _, file in ipairs(ALL) do
         for line in Read(file):gmatch("[^\n]*OnUpdate[^\n]*") do
             assert(line:match("^%s*%-%-"), file .. ": " .. line)
         end
@@ -49,7 +58,7 @@ end)
 
 test("no English text reaches the player without going through the translation table", function()
     local sinks = { "AddLine%(", "SetText%(", "Say%(", "print%(" }
-    for _, file in ipairs(FILES) do
+    for _, file in ipairs(ALL) do
         local n = 0
         for line in io.lines(file) do
             n = n + 1

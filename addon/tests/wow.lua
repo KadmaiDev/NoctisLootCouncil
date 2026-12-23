@@ -38,7 +38,7 @@ function M.object(objectID)
 end
 
 function M.load(files, addonName)
-    NoctisLootCouncilRunning, NoctisLootCouncilDB = nil, M.saved
+    NoctisLootCouncilRunning, NoctisLootCouncilNS, NoctisLootCouncilDB = nil, nil, M.saved
     M.saved = nil
     for k in pairs(_G) do
         if type(k) == "string" and k:find("^SLASH_") then _G[k] = nil end
@@ -448,8 +448,22 @@ function M.load(files, addonName)
 
     local ns = {}
     for _, file in ipairs(files) do assert(loadfile(file))(addonName or "NoctisLootCouncil", ns) end
+    -- Then the raid tools, an addon of their own that needs ours (M.noRaidTools: turned off).
+    if #files > 0 and not M.noRaidTools then
+        for _, file in ipairs(M.raidTools()) do assert(loadfile(file))("NoctisLootRaidTools", {}) end
+    end
     M.ns = ns
     return ns
+end
+
+-- The raid tools' files, as their .toc lists them.
+function M.raidTools()
+    local files = {}
+    for line in io.lines("../raidtools/NoctisLootRaidTools.toc") do
+        line = line:match("^%s*(.-)%s*$")
+        if line ~= "" and not line:match("^#") then files[#files + 1] = "../raidtools/" .. line end
+    end
+    return files
 end
 
 function M.fire(event, ...)

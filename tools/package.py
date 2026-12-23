@@ -5,8 +5,9 @@ r"""Builds what each kind of user downloads, into dist/:
     python tools/package.py bot          NoctisLootBot.zip, for the server (Docker builds it there)
     python tools/package.py all          all three
 
-The addon zip holds one folder, NoctisLootCouncil, with the two .toc files, the files they list,
-the LICENSE and the icon, which is what CurseForge expects. Its version is the .toc's `## Version:`.
+The addon zip holds two folders: NoctisLootCouncil, with the two .toc files, the files they list,
+the LICENSE and the icon, and NoctisLootRaidTools (raidtools/), an addon of its own that players can
+turn off in the AddOns list. CurseForge installs both. Its version is the .toc's `## Version:`.
 tools/release_addon.py builds the same zip and publishes it.
 
 The bot zip holds one folder, NoctisLootBot: what `docker compose up -d --build` needs, the
@@ -26,6 +27,9 @@ NAME = "NoctisLootCouncil"
 TOCS = [NAME + ".toc", NAME + "_Camelot.toc"]
 EXTRA = {"LICENSE": os.path.join(REPO, "LICENSE"),  # name in the addon -> source
          "media/icon.tga": os.path.join(ADDON, "media", "icon.tga")}  # the owl in the AddOns list
+TOOLS = "NoctisLootRaidTools"  # the raid tools' folder in the game; their source is raidtools/
+TOOLS_SOURCE = os.path.join(REPO, "raidtools")
+TOOLS_TOCS = [TOOLS + ".toc", TOOLS + "_Camelot.toc"]
 BOT = "NoctisLootBot"
 BOT_FILES = {  # name in the bot folder -> source
     "Dockerfile": "Dockerfile",
@@ -61,12 +65,25 @@ def addon_files():
     return files
 
 
+def raidtools_files():
+    """(name in the zip's raid tools folder, source path) for everything shipped."""
+    with open(os.path.join(TOOLS_SOURCE, TOOLS_TOCS[0]), encoding="utf-8") as f:
+        listed = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+    files = [(name, os.path.join(TOOLS_SOURCE, name)) for name in TOOLS_TOCS + listed] + [("LICENSE", EXTRA["LICENSE"])]
+    missing = [name for name, path in files if not os.path.isfile(path)]
+    if missing:
+        sys.exit("package: missing from the raid tools: " + ", ".join(missing))
+    return files
+
+
 def package_addon():
     os.makedirs(DIST, exist_ok=True)
     out = os.path.join(DIST, "%s-%s.zip" % (NAME, addon_version()))
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for name, path in addon_files():
             z.write(path, NAME + "/" + name)
+        for name, path in raidtools_files():
+            z.write(path, TOOLS + "/" + name)
     print("addon: " + out)
     return out
 

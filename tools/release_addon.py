@@ -11,7 +11,8 @@ Publishing needs everything committed and pushed, so the tag matches the zip, an
 addon/CHANGELOG.md must be "## Noctis Loot Council <version>"; that section is the release's notes.
 Uploading also needs PROJECT_ID, from the project the owner creates on CurseForge.
 
-The zip is tools/package.py's: the .toc files, the .lua files they list, the LICENSE and the icon.
+The zip is tools/package.py's: the addon and the raid tools, each with its .toc files, the .lua files
+they list and the LICENSE, and the icon.
 CurseForge rejects runnable files such as scripts, so anything else stops the build.
 The tests run with `luajit` (or the LUAJIT environment variable).
 The CurseForge token comes from the CURSE_API_KEY environment variable (or the Windows user
@@ -64,7 +65,7 @@ def build():
     last = tests.stdout.strip().splitlines()[-1:] or [""]
     if tests.returncode != 0 or not last[0].endswith(" 0 failed"):
         fail("tests failed:\n" + tests.stdout[-2000:])
-    for name, _ in package.addon_files():
+    for name, _ in package.addon_files() + package.raidtools_files():
         if name not in package.EXTRA and not name.endswith((".toc", ".lua")):
             fail("refusing to ship " + name)
     return package.package_addon(), package.addon_version()

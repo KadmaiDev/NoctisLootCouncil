@@ -400,10 +400,12 @@ local function CreateWindow()
     f.settings:SetHeight(22)
     f.settings:SetPoint("RIGHT", f.CloseButton, "LEFT", -4, 0)
     f.decisions = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
-    f.raidCheck = ns.Button(f, L["Raid check"], 76, function() ns.ShowRaidCheck() end, "bare")
-    f.raidCheck:SetHeight(22)
-    f.raidCheck:SetPoint("RIGHT", f.settings, "LEFT", -2, 0)
-    f.decisions:SetPoint("RIGHT", f.raidCheck, "LEFT", -10, 0)
+    if ns.ShowRaidCheck then -- the raid tools, an addon of their own, are on
+        f.raidCheck = ns.Button(f, L["Raid check"], 76, function() ns.ShowRaidCheck() end, "bare")
+        f.raidCheck:SetHeight(22)
+        f.raidCheck:SetPoint("RIGHT", f.settings, "LEFT", -2, 0)
+    end
+    f.decisions:SetPoint("RIGHT", f.raidCheck or f.settings, "LEFT", -10, 0)
     f.addons = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
     f.addons:SetPoint("RIGHT", f.decisions, "LEFT", -16, 0)
 

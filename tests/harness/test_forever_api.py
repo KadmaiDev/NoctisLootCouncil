@@ -20,8 +20,8 @@ EVENTS = set(FOREVER["events"])
 
 
 def addon_source() -> str:
-    """Both addons' code: Noctis Loot Council's and Noctis Milestones'."""
-    files = sorted(ADDON.glob("*.lua"))
+    """Both addons' code: Noctis Loot Council's and the raid tools'."""
+    files = sorted(ADDON.glob("*.lua")) + sorted((ROOT / "raidtools").glob("*.lua"))
     return "\n".join(p.read_text(encoding="utf-8") for p in files)
 
 

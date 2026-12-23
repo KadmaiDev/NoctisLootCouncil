@@ -7,8 +7,8 @@
 -- dead or too far away for their buffs to be seen is left out and named, never called missing.
 --
 -- The lists of names are the Discord bot's (bot/raidcheck.py, bot/combatlog.py), from real logs.
-local ADDON, ns = ...
-if ns.disabled then return end
+local ns = NoctisLootCouncilNS -- the loot addon's, which this one needs
+if not ns then return end
 local L = ns.L
 
 local ipairs, pairs, type, pcall, floor = ipairs, pairs, type, pcall, math.floor
@@ -55,6 +55,7 @@ end
 
 -- Whether the game is hiding buffs from addons now (in a fight).
 function ns.BuffsHidden()
+    if ns.previewing then return false end -- the sample raid's are ours
     local secret = C_Secrets and C_Secrets.ShouldAurasBeSecret
     if secret then
         local ok, hidden = pcall(secret)
@@ -105,16 +106,26 @@ end
 function ns.RaidCheck()
     if ns.BuffsHidden() then return nil end
     local people, away, givers, seen = {}, {}, {}, {}
-    for _, m in ipairs(ns.GroupMembers()) do
-        if m.unit then
-            local _, class = UnitClass(m.unit)
-            m.class = Plain(class) and class or nil
-            m.why = Away(m.unit)
+    local list = ns.GroupMembers()
+    if ns.previewing then -- the sample raid, and us
+        local _, class = UnitClass("player")
+        local me = ns.PlayerName()
+        list[#list + 1] = { name = me, key = ns.NameKey(me), class = Plain(class) and class or nil }
+        for _, m in ipairs(list) do m.buffs, m.why = ns.SampleBuffs(m) end
+        table.sort(list, function(a, b) return a.name < b.name end)
+    end
+    for _, m in ipairs(list) do
+        if m.unit or ns.previewing then
+            if m.unit then
+                local _, class = UnitClass(m.unit)
+                m.class = Plain(class) and class or nil
+                m.why = Away(m.unit)
+            end
             if m.class and m.why ~= "offline" then
                 givers[m.class] = givers[m.class] or {}
                 table.insert(givers[m.class], m)
             end
-            if not m.why then
+            if not m.why and not m.buffs then
                 m.buffs = ns.Buffs(m.unit)
                 if not m.buffs then
                     if ns.BuffsHidden() then return nil end -- a fight began while we were reading
@@ -247,6 +258,7 @@ function ns.TellRaidCheck(line)
     for _, text in ipairs(ns.RaidCheckText(line)) do
         if not ns.Announce(text) then return end
     end
+    if ns.previewing then ns.SampleTold(line) end
 end
 
 ns.Command("raidcheck", function(text)
@@ -263,8 +275,8 @@ ns.Command("raidcheck", function(text)
         ns.ShowRaidCheck()
     else -- one raider's buffs, with their numbers: for one the check doesn't know
         local m = ns.GroupMember(text)
-        if not m or not m.unit then return ns.Say(L["%s isn't in your group."]:format(text)) end
-        local buffs = not ns.BuffsHidden() and ns.Buffs(m.unit)
+        if not m or not m.unit and not ns.previewing then return ns.Say(L["%s isn't in your group."]:format(text)) end
+        local buffs = not ns.BuffsHidden() and (ns.previewing and (ns.SampleBuffs(m) or {}) or ns.Buffs(m.unit))
         if not buffs then return ns.Say(L["Buffs can't be read during a fight."]) end
         local names = {}
         for i, a in ipairs(buffs) do names[i] = a.id and ("%s (%d)"):format(a.name, a.id) or a.name end

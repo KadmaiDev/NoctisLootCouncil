@@ -10,8 +10,8 @@
 --   CLEAR [SKIP]                      nobody has anything
 --   FREEASSIGN YES|NO | ...           whether anyone may change the sender's
 -- A change to a paladin counts from themselves, the leader or an assistant, or if they allow anyone.
-local ADDON, ns = ...
-if ns.disabled then return end
+local ns = NoctisLootCouncilNS -- the loot addon's, which this one needs
+if not ns then return end
 
 local ipairs, pairs, type, pcall, tonumber = ipairs, pairs, type, pcall, tonumber
 local Plain = ns.Plain
@@ -155,6 +155,7 @@ end
 
 -- The blessing (its number) this paladin is to give this raider; 0: none; nil: they haven't said.
 function ns.BlessingFor(paladin, raider)
+    if ns.previewing then return ns.SampleBlessing(paladin, raider) end
     local p = paladin.key == ns.NameKey(ns.PlayerName()) and FromPallyPower(paladin.key) or pallys[paladin.key]
     if not p then return nil end
     return p.single[raider.key] or p.class[CLASS_ID[raider.class] or 0] or 0

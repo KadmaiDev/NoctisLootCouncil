@@ -18,6 +18,7 @@ if NoctisLootCouncilRunning then
     return
 end
 NoctisLootCouncilRunning = ADDON
+NoctisLootCouncilNS = ns -- for our own add-ons to this one (raidtools/), which can be turned off on their own
 
 local pcall, xpcall, type, pairs, ipairs, next, tostring = pcall, xpcall, type, pairs, ipairs, next, tostring
 local issecretvalue = issecretvalue or function() return false end

@@ -18,6 +18,8 @@
 --   master   the loot master's window with a night's drops and a roll running; its buttons work
 --            (roll, council with the loot master's controls, disenchant)
 --   council  a council member's window while another loot master runs a council item
+-- And with the raid tools on (an addon of their own):
+--   raidcheck  who in the sample raid is missing buffs, a flask or food (raidtools/Preview.lua)
 local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
@@ -175,6 +177,8 @@ local function End()
     ns.DropCouncil()
     Hide("NoctisLootCouncilLoot")
     Hide("NoctisLootCouncilCouncil")
+    Hide("NoctisLootCouncilRaidCheck")
+    if ns.FreshRaidCheckSample then ns.FreshRaidCheckSample() end
     ns.previewing = nil
     ns.db, ns.tonight = real.db, real.tonight
     real, view = nil, nil
@@ -431,12 +435,20 @@ local function Council()
     end)
 end
 
-local VIEWS = { raider = Raider, master = Master, council = Council }
+local function RaidCheck()
+    if not ns.PreviewRaidCheck then
+        return ns.Say(L["The raid check is part of Noctis Loot Raid Tools, which is turned off in your AddOns list."])
+    end
+    Told(L["the raid check, as it opens on your ready check. Who is missing what, and under each buff who gives it. Tell the raid only shows you the line here, and the sample raiders see to it a few seconds later."])
+    ns.PreviewRaidCheck()
+end
+
+local VIEWS = { raider = Raider, master = Master, council = Council, raidcheck = RaidCheck }
 
 local function Show(which)
     if not Begin() then return end
     if not frame then
-        frame = ns.Window("NoctisLootCouncilPreview", L["Noctis Loot Council: preview"], 560, 104)
+        frame = ns.Window("NoctisLootCouncilPreview", L["Noctis Loot Council: preview"], ns.PreviewRaidCheck and 676 or 560, 104)
         frame:ClearAllPoints()
         frame:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 24) -- under the other windows
         frame.text = ns.Label(frame, "GameFontHighlightSmall", ns.C.dim)
@@ -445,6 +457,7 @@ local function Show(which)
         frame.text:SetText(L["A sample raid on sample data. Nothing is sent to anyone or saved. Closing this ends it."])
         local buttons = { { "raider", L["Raider's pop-up"], 130 }, { "master", L["Loot master"], 120 },
             { "council", L["Council member"], 130 } }
+        if ns.PreviewRaidCheck then buttons[4] = { "raidcheck", L["Raid check"], 110 } end
         local x = 14
         for _, b in ipairs(buttons) do
             local button = ns.Button(frame, b[2], b[3], function() Show(b[1]) end)
@@ -459,6 +472,7 @@ local function Show(which)
     if not which then return end
     Hide("NoctisLootCouncilLoot")
     Hide("NoctisLootCouncilCouncil")
+    Hide("NoctisLootCouncilRaidCheck")
     Fresh()
     firstRoll = nil
     view = which
@@ -483,7 +497,7 @@ ns.Command("preview", function(text)
     else
         Show()
         if ns.previewing then
-            ns.Say(L["Preview: pick a view on the bar, or /nlc preview raider, master or council. /nlc preview off ends it."])
+            ns.Say(L["Preview: pick a view on the bar, or /nlc preview raider, master, council or raidcheck. /nlc preview off ends it."])
         end
     end
-end, L["[raider|master|council|off]: see the windows on a sample raid; nothing is sent or saved"])
+end, L["[raider|master|council|raidcheck|off]: see the windows on a sample raid; nothing is sent or saved"])
