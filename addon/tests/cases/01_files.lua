@@ -14,8 +14,8 @@ for _, file in ipairs(wow.raidTools()) do ALL[#ALL + 1] = file end
 
 test("the two .toc files are identical, and the raid tools have the same version", function()
     eq(Read("NoctisLootCouncil.toc"), Read("NoctisLootCouncil_Camelot.toc"))
-    local tools = Read("../raidtools/NoctisLootRaidTools.toc")
-    eq(tools, Read("../raidtools/NoctisLootRaidTools_Camelot.toc"))
+    local tools = Read("../raidtools/NoctisRaidTools.toc")
+    eq(tools, Read("../raidtools/NoctisRaidTools_Camelot.toc"))
     eq(tools:match("## Version: (%S+)"), Read("NoctisLootCouncil.toc"):match("## Version: (%S+)"))
     assert(tools:find("## Dependencies: NoctisLootCouncil", 1, true))
 end)

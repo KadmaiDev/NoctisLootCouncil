@@ -1,5 +1,5 @@
 ## Interface: 16001
-## Title: Noctis Loot Raid Tools
+## Title: Noctis Raid Tools
 ## Author: Kadmai
 ## Notes: Raid tools for Noctis Loot Council: who is missing raid buffs, a flask or food (/nlc raidcheck). Turn it off if you don't want them; the loot addon works without it.
 ## Version: 1.0.2

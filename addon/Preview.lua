@@ -437,7 +437,7 @@ end
 
 local function RaidCheck()
     if not ns.PreviewRaidCheck then
-        return ns.Say(L["The raid check is part of Noctis Loot Raid Tools, which is turned off in your AddOns list."])
+        return ns.Say(L["The raid check is part of Noctis Raid Tools, which is turned off in your AddOns list."])
     end
     Told(L["the raid check, as it opens on your ready check. Who is missing what, and under each buff who gives it. Tell the raid only shows you the line here, and the sample raiders see to it a few seconds later."])
     ns.PreviewRaidCheck()

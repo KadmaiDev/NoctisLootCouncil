@@ -6,7 +6,7 @@ r"""Builds what each kind of user downloads, into dist/:
     python tools/package.py all          all three
 
 The addon zip holds two folders: NoctisLootCouncil, with the two .toc files, the files they list,
-the LICENSE and the icon, and NoctisLootRaidTools (raidtools/), an addon of its own that players can
+the LICENSE and the icon, and NoctisRaidTools (raidtools/), an addon of its own that players can
 turn off in the AddOns list. CurseForge installs both. Its version is the .toc's `## Version:`.
 tools/release_addon.py builds the same zip and publishes it.
 
@@ -27,7 +27,7 @@ NAME = "NoctisLootCouncil"
 TOCS = [NAME + ".toc", NAME + "_Camelot.toc"]
 EXTRA = {"LICENSE": os.path.join(REPO, "LICENSE"),  # name in the addon -> source
          "media/icon.tga": os.path.join(ADDON, "media", "icon.tga")}  # the owl in the AddOns list
-TOOLS = "NoctisLootRaidTools"  # the raid tools' folder in the game; their source is raidtools/
+TOOLS = "NoctisRaidTools"  # the raid tools' folder in the game; their source is raidtools/
 TOOLS_SOURCE = os.path.join(REPO, "raidtools")
 TOOLS_TOCS = [TOOLS + ".toc", TOOLS + "_Camelot.toc"]
 BOT = "NoctisLootBot"
