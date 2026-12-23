@@ -20,7 +20,7 @@ local ROW_H = 22                           -- a line of the roll's table
 local frame
 local dropRows, rollRows = {}, {}
 local pickRows = {}                        -- the picker's names
-local picking                              -- nil, or { drop = drop|nil }: who disenchants is being picked
+local picking                              -- nil, or { drop = drop|nil }: who disenchants is being picked; { looter = true }: the master looter
 local tab = "drops"
 local tick = 0
 local CLOCKS = 24 * 3600                   -- the oldest award taken from another PC (Share.lua)
@@ -172,6 +172,11 @@ local PICK_COLS, PICK_H = 3, 25
 local PICK_W = floor((LEFT_W - 4 * (PICK_COLS - 1)) / PICK_COLS)
 
 local function Pick(name)
+    if picking and picking.looter then
+        picking = nil
+        ns.SetMasterLooter(name) -- straight from the click: the game takes it from nothing else
+        return Refresh()
+    end
     local drop = picking and picking.drop
     picking = nil
     ns.db.disenchanter = name
@@ -187,11 +192,21 @@ local function RefreshPicker()
     local name = ns.db.disenchanter
     local now = name and ns.GroupMember(name)
     frame.disenchanter:SetText(name and L["Disenchanter: %s"]:format(now and now.name or name) or L["Set a disenchanter"])
+    -- The group's leader also has who is master looter: the game's own interface has nowhere to set it.
+    local looter = picking and picking.looter
+    if looter and not ns.MaySetLoot() then picking, looter = nil, nil end -- no longer the leader
+    local leads = ns.MaySetLoot()
+    local on, master = ns.MasterLooter()
+    frame.looter:SetText(on and L["Master looter: %s"]:format(master or "?") or L["Set a master looter"])
+    frame.looter:SetStyle(on and "ghost" or nil)
+    frame.looter:SetShown(leads and not picking)
     frame.disenchanter:SetShown(not picking)
     frame.picker:SetShown(picking ~= nil)
-    frame.dropsHead:SetText(not picking and L["TONIGHT'S DROPS"] or L["WHO DISENCHANTS WHAT NOBODY WANTS?"])
+    frame.dropsHead:SetText(not picking and (leads and L["DROPS"] or L["TONIGHT'S DROPS"])
+        or looter and L["WHO IS MASTER LOOTER?"] or L["WHO DISENCHANTS WHAT NOBODY WANTS?"])
     if not picking then return end
-    frame.pickFor:SetText(picking.drop and L["%s goes to whoever you pick, and so does the next item nobody wants."]:format(ns.ItemText(picking.drop.link))
+    if looter then name, now = master, master and ns.GroupMember(master) end
+    frame.pickFor:SetText(looter and L["Items at or above the loot threshold go to them, to hand out."] or picking.drop and L["%s goes to whoever you pick, and so does the next item nobody wants."]:format(ns.ItemText(picking.drop.link))
         or L["Everyone in your group. Items go to them with the Disenchant button on a drop."])
     local list = ns.GroupMembers()
     for i = 1, max(#list, #pickRows) do
@@ -209,7 +224,8 @@ local function RefreshPicker()
             b:SetStyle(now and now.key == m.key and "primary" or nil)
         end
     end
-    frame.pickNobody:SetShown(name ~= nil)
+    frame.pickNobody:SetText(looter and L["Back to group loot"] or L["No disenchanter"])
+    frame.pickNobody:SetShown(looter and on or not looter and name ~= nil)
 end
 
 local function RefreshDrops()
@@ -407,6 +423,12 @@ local function CreateWindow()
     end, "ghost")
     f.disenchanter:SetHeight(20)
     f.disenchanter:SetPoint("TOPRIGHT", pane, "TOPLEFT", PAD + LEFT_W, -7)
+    f.looter = ns.Button(pane, "", 220, function()
+        picking = { looter = true }
+        Refresh()
+    end, "ghost")
+    f.looter:SetHeight(20)
+    f.looter:SetPoint("RIGHT", f.disenchanter, "LEFT", -6, 0)
     f.picker = CreateFrame("Frame", nil, pane)
     f.picker:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD, -32)
     f.picker:SetSize(LEFT_W, HEIGHT - ns.HEADER - 32 - 40)
@@ -419,7 +441,7 @@ local function CreateWindow()
         Refresh()
     end, "ghost")
     cancel:SetPoint("BOTTOMRIGHT", f.picker, "BOTTOMRIGHT", 0, 0)
-    f.pickNobody = ns.Button(f.picker, L["No disenchanter"], 120, function() Pick(nil) end, "ghost")
+    f.pickNobody = ns.Button(f.picker, L["No disenchanter"], 130, function() Pick(nil) end, "ghost")
     f.pickNobody:SetPoint("RIGHT", cancel, "LEFT", -6, 0)
     f.empty = ns.Label(pane, nil, ns.C.dim)
     f.empty:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD + 2, -38)

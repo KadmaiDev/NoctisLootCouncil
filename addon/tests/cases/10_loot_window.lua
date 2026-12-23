@@ -616,3 +616,61 @@ test("two drops of an item, given out by loot masters whose clocks disagree on t
     eq(ns.CopiesLeft(first), 0)
     eq(ns.CopiesLeft(second), 0)
 end)
+
+local function pickRow(name)
+    for _, f in ipairs(wow.frames) do
+        if f.who == name and f:IsVisible() and f.parent == window().picker then return f end
+    end
+end
+
+test("the raid's leader sets the master looter from the window, and goes back to group loot", function()
+    local ns = lootBoss()
+    eq(window().looter:GetText(), "Set a master looter")
+    window().looter:Click()
+    eq(window().dropsHead:GetText(), "WHO IS MASTER LOOTER?")
+    assert(not window().pickNobody:IsShown(), "it's group loot already")
+    clearPrinted()
+    pickRow("Vespera Ashward"):Click()
+    eq(#wow.lootAsked, 1)
+    eq(wow.lootAsked[1][1], Enum.LootMethod.Masterlooter)
+    eq(wow.lootAsked[1][2], "Vespera Ashward")
+    eq(ns.db.disenchanter, nil, "the other picker's business")
+    wow.wait(2)
+    assert(printed():find("Master looter: Vespera Ashward.", 1, true), printed())
+    eq(window().looter:GetText(), "Master looter: Vespera Ashward")
+    eq(ns.IsLootMaster(), false)
+    window().looter:Click()
+    window().pickNobody:Click()
+    wow.wait(2)
+    eq(wow.lootAsked[2][1], Enum.LootMethod.Group)
+    assert(printed():find("Back to group loot.", 1, true), printed())
+    eq(window().looter:GetText(), "Set a master looter")
+end)
+
+test("a loot method the game didn't change is told, with the script to type; nothing asks by itself", function()
+    lootBoss()
+    wow.lootRefused = true
+    clearPrinted()
+    wow.type("/nlc masterlooter me")
+    wow.wait(2)
+    assert(printed():find('/run C_PartyInfo.SetLootMethod(Enum.LootMethod.Masterlooter, "Kadmai Moonwhisper")', 1, true), printed())
+    wow.wait(600)
+    eq(#wow.lootAsked, 1)
+end)
+
+test("only the group's leader sets the master looter, and only someone in the group", function()
+    lootBoss()
+    wow.type("/nlc masterlooter Mira Away")
+    assert(printed():find("Mira Away isn't in your group.", 1, true), printed())
+    window().looter:Click()
+    wow.leader = false -- passed on while picking
+    wow.fire("PARTY_LEADER_CHANGED")
+    assert(not window().picker:IsShown() and not window().looter:IsShown() and window().disenchanter:IsShown())
+    eq(window().dropsHead:GetText(), "TONIGHT'S DROPS")
+    wow.type("/nlc masterlooter me")
+    assert(printed():find("Only the group's leader can set the master looter.", 1, true), printed())
+    eq(#wow.lootAsked, 0)
+    wow.masterLooter = { raid = 2 }
+    wow.type("/nlc masterlooter")
+    assert(printed():find("Master looter: Vespera Ashward.", 1, true), printed())
+end)

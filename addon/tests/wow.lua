@@ -197,7 +197,7 @@ function M.load(files, addonName)
     GetInventoryItemLink = function(unit, slot) if unit == "player" then return M.gear[slot] end end
     RANDOM_ROLL_RESULT = "%s rolls %d (%d-%d)"
     SlashCmdList = {}
-    Enum = { LootSlotType = { None = 0, Item = 1, Money = 2, Currency = 3 }, LootMethod = { Freeforall = 0, Masterlooter = 2 } }
+    Enum = { LootSlotType = { None = 0, Item = 1, Money = 2, Currency = 3 }, LootMethod = { Freeforall = 0, Masterlooter = 2, Group = 3 } }
     -- The master looter: M.masterLooter = { party = n } or { raid = n } (Forever's IDs).
     M.masterLooter = nil
     C_PartyInfo = { GetLootMethod = function()
@@ -205,6 +205,23 @@ function M.load(files, addonName)
         if not ml then return Enum.LootMethod.Freeforall end
         return Enum.LootMethod.Masterlooter, ml.party, ml.raid
     end }
+    -- Setting it, as the leader: the server changes it a moment later. M.lootRefused: it says nothing
+    -- and changes nothing. M.lootAsked: every call, { method, name }.
+    M.lootAsked, M.lootRefused = {}, nil
+    function C_PartyInfo.SetLootMethod(method, name)
+        M.lootAsked[#M.lootAsked + 1] = { method, name }
+        if M.lootRefused or not M.leader then return false end
+        C_Timer.After(0.5, function()
+            M.masterLooter = nil
+            if method == Enum.LootMethod.Masterlooter then
+                for i, m in ipairs(M.group) do
+                    if m[1] .. " " .. m[2] == name then M.masterLooter = M.inRaid and { raid = i } or { party = i - 1 } end
+                end
+            end
+            M.fire("PARTY_LOOT_METHOD_CHANGED")
+        end)
+        return true
+    end
     -- Invites the addon sent (names as given), and how often it asked for the party to be made a
     -- raid (M.converted), which the server does a moment later (M.convertTakes seconds; false: never).
     M.invited, M.converted, M.convertTakes = {}, 0, 0.5
