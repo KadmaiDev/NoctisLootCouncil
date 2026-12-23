@@ -29,11 +29,10 @@ ns.On("GROUP_ROSTER_UPDATE", function()
     if IsInGroup and not IsInGroup() then askedAt, due = nil, 0 end -- the next group hasn't been asked
 end)
 
--- Everyone is about to answer, or just did, without us asking.
+-- Everyone is about to answer, or just did, without us asking: a ready check, or someone asked both
+-- the newer libraries and the older ones, as another raid check does (either alone misses the others).
 ns.On("READY_CHECK", Later)
-function ns.DurabilityAsked(old)
-    if old then Later() end -- asked both ways, as another raid check does: DBM's question misses the older libraries
-end
+ns.DurabilityAsked = Later
 
 -- now = someone opened the raid check by hand: asked at once, unless we just did.
 function ns.AskDurability(now)

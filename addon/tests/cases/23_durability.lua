@@ -100,6 +100,21 @@ test("durability: a ready check is the question; the open window asks later, and
     eq(said(NEW), "50,1 50,1 R")
 end)
 
+test("durability: a question to only the newer or only the older libraries doesn't stand in for ours", function()
+    for _, prefix in ipairs({ NEW, OLD }) do
+        local ns = raid(mate("Ann"))
+        wow.type("/nlc raidcheck")
+        for _ = 1, 3 do
+            wow.wait(18)
+            hear(prefix, "R", "Ann Test")
+        end
+        local asked = 0
+        for _, m in ipairs(wow.addon) do if m.prefix == NEW and m.text == "R" then asked = asked + 1 end end
+        eq(asked, 2, prefix)
+        NoctisLootCouncilRaidCheck:Hide()
+    end
+end)
+
 test("durability: opened by hand it asks at once, after a ready check and in a new group too", function()
     raid(mate("Ann"))
     wow.fire("READY_CHECK", "Ann Test", 30)
@@ -174,7 +189,7 @@ test("durability in the raid check: only those with something broken, most broke
     wow.wait(2)
     eq(plain(row().names), "Nobody needs a repair\nNo answer from: Dee Test")
     assert(not row().tell:IsShown())
-    wow.wait(28)
+    wow.wait(24) -- the next question comes 30 to 50 seconds after the last
     eq(said(NEW), "R")
     wow.wait(24)
     eq(said(NEW), "R R")

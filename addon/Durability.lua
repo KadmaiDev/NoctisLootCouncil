@@ -73,7 +73,7 @@ local function Answer(prefix, channel)
 end
 
 -- Asks everyone. The answers go to ns.DurabilityHeard(member, percent, broken), and others'
--- questions to ns.DurabilityAsked(old), old = the older libraries were asked; the raid check has both.
+-- questions to ns.DurabilityAsked(), once both the newer and the older libraries were asked; the raid check has both.
 function ns.RequestDurability()
     local channel = Channel()
     Send(NEW, "R", channel)
@@ -95,7 +95,8 @@ ns.On("CHAT_MSG_ADDON", function(prefix, text, channel, sender)
         if key and not ours then
             asked[Where(prefix, channel)] = { by = key, at = GetTime() }
             Answer(prefix, channel)
-            if ns.DurabilityAsked then ns.DurabilityAsked(prefix == OLD) end
+            local new, old = asked[Where(NEW, channel)], asked[Where(OLD, channel)]
+            if ns.DurabilityAsked and channel == Channel() and new and old and math.abs(new.at - old.at) < HEARD then ns.DurabilityAsked() end
         end
         return
     end

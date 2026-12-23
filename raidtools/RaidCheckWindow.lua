@@ -13,7 +13,7 @@ local NAMES_X, TELL_W, FROM_W = 220, 90, 150
 local NAMES_W = WIDTH - NAMES_X - TELL_W - 2 * PAD - 12
 
 local frame, rows, last, tick = nil, {}, nil, 0
-local over -- the row under the mouse
+local over -- the row (or the notes at the bottom) under the mouse
 
 local function Left()
     if not over then return end
@@ -32,12 +32,7 @@ local WHY = { offline = L["offline"], dead = L["dead"], far = L["too far away"],
 
 local Tip -- (row): the line's names, one to a line, beside the window
 
-local function Row(i)
-    local row = rows[i]
-    if row then return row end
-    row = CreateFrame("Frame", nil, frame)
-    row:SetWidth(WIDTH - 2)
-    row.rule = ns.Rule(row, 0)
+local function Hover(row)
     row.lit = row:CreateTexture(nil, "BACKGROUND")
     row.lit:SetAllPoints(row)
     row.lit:SetColorTexture(1, 1, 1, 0.05)
@@ -51,6 +46,15 @@ local function Row(i)
         Tip(self)
     end)
     row:SetScript("OnLeave", function(self) if over == self then Left() end end)
+end
+
+local function Row(i)
+    local row = rows[i]
+    if row then return row end
+    row = CreateFrame("Frame", nil, frame)
+    row:SetWidth(WIDTH - 2)
+    row.rule = ns.Rule(row, 0)
+    Hover(row)
     row.label = ns.Label(row, "GameFontHighlight")
     row.label:SetPoint("TOPLEFT", row, "TOPLEFT", PAD, -9)
     row.label:SetWidth(FROM_W)
@@ -132,13 +136,13 @@ end
 
 function Tip(row)
     local tip, line = GameTooltip, row.line
-    if not tip or not line then return end
+    if not tip or not line and row ~= frame.notes then return end
     local gold, white, dim = ns.C.gold, ns.C.white, ns.C.dim
     tip:SetOwner(row, "ANCHOR_NONE")
     tip:ClearAllPoints()
     tip:SetPoint("TOPLEFT", row, "TOPRIGHT", 6, 0)
-    tip:AddDoubleLine(row.label:GetText(), ("%d/%d"):format(line.have, line.want), white[1], white[2], white[3], gold[1], gold[2], gold[3])
-    if line.from and #line.from > 0 then
+    if line then tip:AddDoubleLine(row.label:GetText(), ("%d/%d"):format(line.have, line.want), white[1], white[2], white[3], gold[1], gold[2], gold[3]) end
+    if line and line.from and #line.from > 0 then
         local from = {}
         for i, m in ipairs(line.from) do from[i] = First(m) end
         tip:AddLine(L["From %s"]:format(concat(from, ", ")), dim[1], dim[2], dim[3], true)
@@ -146,8 +150,8 @@ function Tip(row)
     local any
     local function List(head, list, write)
         if #list == 0 then return end
+        if any or line then tip:AddLine(" ") end
         any = true
-        tip:AddLine(" ")
         tip:AddLine(("%s (%d)"):format(head, #list), gold[1], gold[2], gold[3])
         for _, e in ipairs(list) do
             local name, more = write(e)
@@ -159,7 +163,10 @@ function Tip(row)
         end
     end
     local function Worn(m) return Name(m), line.detail[m] end
-    if line.key == "repair" then
+    if not line then
+        List(L["Not checked"], last and last.away or {}, function(m) return Name(m), WHY[m.why] or "?" end)
+        List(L["No assignments known"], last and last.silent or {}, Name)
+    elseif line.key == "repair" then
         List(L["Needs a repair"], line.missing, Worn)
         List(L["No answer"], line.unknown, Name)
         List(L["Fine"], line.fine, Worn)
@@ -217,18 +224,28 @@ local function Lay(now)
         if rows[i] == over then Left() end
         rows[i]:Hide()
     end
-    if over then Tip(over) end
     local away, silent, notes = last and last.away or {}, last and last.silent or {}, {}
-    if #away > 0 then
+    if most <= 0 then -- how many, on one line
+        local counts = {}
+        if #away > 0 then counts[1] = L["%d not checked"]:format(#away) end
+        if #silent > 0 then counts[#counts + 1] = L["no assignments known from %d"]:format(#silent) end
+        notes[1] = counts[1] and concat(counts, ", ")
+    elseif #away > 0 then
         notes[1] = L["Not checked: %s"]:format(Some(away, max(3, most), function(m) return ("%s (%s)"):format(Name(m), WHY[m.why] or "?") end))
     end
-    if #silent > 0 and most >= 0 then
+    if #silent > 0 and most > 0 then
         notes[#notes + 1] = L["No assignments known from: %s (PallyPower or Oathkeeper shares them)"]:format(Some(silent, max(3, most), Name))
     end
     f.away:SetText(concat(notes, "\n"))
     f.away:ClearAllPoints()
     f.away:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, y - 10)
-    return -y + 10 + (#notes > 0 and TextHeight(f.away, WIDTH - 2 * PAD) + (#notes - 1) * 13 + 12 or 4)
+    local h = #notes > 0 and TextHeight(f.away, WIDTH - 2 * PAD) + (#notes - 1) * 13 + 12 or 4
+    f.notes:ClearAllPoints()
+    f.notes:SetPoint("TOPLEFT", f, "TOPLEFT", 1, y - 4)
+    f.notes:SetHeight(h + 4)
+    if #notes == 0 and over == f.notes then Left() end
+    f.notes:SetShown(#notes > 0)
+    return -y + 10 + h
 end
 
 local function Fill()
@@ -243,6 +260,7 @@ local function Fill()
         if tall <= room then break end
     end
     frame:SetHeight(tall)
+    if over then Tip(over) end
 end
 
 local function Follow()
@@ -260,6 +278,9 @@ local function CreateWindow()
     f.state = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
     f.state:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -ns.HEADER - 12)
     f.state:SetWidth(WIDTH - 2 * PAD)
+    f.notes = CreateFrame("Frame", nil, f) -- the lines at the bottom, under the mouse: everyone on them
+    f.notes:SetWidth(WIDTH - 2)
+    Hover(f.notes)
     f.away = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
     f.away:SetWidth(WIDTH - 2 * PAD)
     f:HookScript("OnHide", function()

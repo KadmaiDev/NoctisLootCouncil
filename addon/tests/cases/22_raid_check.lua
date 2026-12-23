@@ -371,3 +371,34 @@ test("the raid check fits the screen at any mix of missing and running out, long
     assert(#GameTooltip.tipLines > 40, "everyone is under the mouse")
     UIParent.height = nil
 end)
+
+test("the notes at the bottom: whoever is left out for room is under the mouse, with why, also when there's only room for counts", function()
+    local members = { who("PRIEST", "Pia", {}), who("PALADIN", "Pal", {}) }
+    for i = 1, 9 do members[#members + 1] = who("PALADIN", "Quiet" .. string.char(96 + i), {}) end
+    for i = 1, 10 do members[#members + 1] = who("MAGE", "Off" .. string.char(96 + i), {}, { offline = true }) end
+    members[#members + 1] = who("ROGUE", "Zoe", {}, { dead = true })
+    raid({}, members)
+    wow.fire("CHAT_MSG_ADDON", "PLPWR", "SELF nn@333333333", "RAID", "Pal Test")
+    wow.type("/nlc raidcheck")
+    local text = window().away:GetText()
+    assert(text:find("Not checked: ", 1, true) and text:find("and 5 more", 1, true) and text:find("and 3 more", 1, true), text)
+    window().notes:Run("OnEnter")
+    local function everyone()
+        local out = {}
+        for _, l in ipairs(GameTooltip.tipLines) do out[#out + 1] = l[1] .. (l[2] and " | " .. l[2] or "") end
+        out = table.concat(out, "\n"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        for i = 1, 10 do assert(out:find("Off" .. string.char(96 + i) .. " Test | offline", 1, true), out) end
+        for i = 1, 9 do assert(out:find("Quiet" .. string.char(96 + i) .. " Test", 1, true), out) end
+        assert(out:find("^Not checked %(11%)") and out:find("Zoe Test | dead", 1, true) and out:find("No assignments known (9)", 1, true), out)
+    end
+    everyone()
+    UIParent.height = 300
+    wow.wait(2)
+    eq(window().away:GetText(), "11 not checked, no assignments known from 9")
+    assert(GameTooltip:IsShown())
+    everyone()
+    UIParent.height = nil
+    wow.raid({ who("MAGE", "Mia", {}) })
+    wow.wait(2)
+    assert(not window().notes:IsShown() and not GameTooltip:IsShown())
+end)
