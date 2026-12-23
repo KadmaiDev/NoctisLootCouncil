@@ -154,3 +154,57 @@ test("durability in the preview: sample gear, repaired once told, and nothing se
     assert(plain(row().names):find("Doran Pike 23%", 1, true))
     eq(#wow.addon, 0)
 end)
+
+-- The tooltip's lines, "left | right".
+local function tip()
+    if not GameTooltip:IsShown() then return nil end
+    local out = {}
+    for i, l in ipairs(GameTooltip.tipLines) do out[i] = (l[1] .. (l[2] and " | " .. l[2] or "")):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
+    return table.concat(out, "\n")
+end
+
+test("raid check: a line under the mouse lists everyone, one to a line, and follows the raid", function()
+    raid(mate("Ann"), mate("Bea"), mate("Cal"), mate("Pia", "PRIEST"))
+    wow.type("/nlc raidcheck")
+    hear(NEW, "41,0", "Ann Test")
+    hear(NEW, "23,1", "Bea Test")
+    hear(NEW, "77,0", "Cal Test")
+    wow.wait(2)
+    wow.durability = { [1] = { 96, 100 } }
+    wow.wait(2)
+    row():Run("OnEnter")
+    eq(tip(), "Durability | 2/4\n \nNeeds a repair (2)\nBea Test | 23% (1 broken)\nAnn Test | 41%\n \nNo answer (1)\nPia Test"
+        .. "\n \nFine (2)\nCal Test | 77%\nKadmai Moonwhisper | 96%")
+    hear(NEW, "100,0", "Bea Test")
+    wow.wait(2)
+    assert(tip():find("Needs a repair (1)\nAnn Test | 41%", 1, true), tip())
+    row():Run("OnLeave")
+    eq(tip(), nil)
+    wow.wait(4)
+    eq(tip(), nil, "it doesn't come back by itself")
+    row():Run("OnEnter")
+    NoctisLootCouncilRaidCheck:Hide()
+    eq(tip(), nil)
+end)
+
+test("raid check: a buff's list under the mouse, by paladin and what's running out", function()
+    raid(mate("Ann"), mate("Rolf", "ROGUE"), mate("Pal", "PALADIN"), mate("Pam", "PALADIN"))
+    for _, m in ipairs(wow.group) do
+        if m[1] == "Rolf" then m.buffs = { { "Elixir of the Mongoose", 17538, 130, 3600 } } end
+    end
+    hear("PLPWR", "SELF nn@030000000", "Pal Test")
+    hear("PLPWR", "SELF nn@000000300", "Pam Test")
+    wow.type("/nlc raidcheck")
+    local function over(label)
+        for _, f in ipairs(wow.frames) do
+            if f.label and f.tell and f:IsVisible() and f.label:GetText() == label then f:Run("OnEnter") return tip() end
+        end
+    end
+    eq(over("Blessing of Kings"), "Blessing of Kings | 0/2\n \nMissing, from Pal (1)\nRolf Test\n \nMissing, from Pam (1)\nAnn Test")
+    assert(over("Flask or elixir"):find("Running out (1)\nRolf Test | 2 min", 1, true), tip())
+    -- The row left says so only after the next one was entered.
+    for _, f in ipairs(wow.frames) do
+        if f.label and f.tell and f:IsVisible() and f.label:GetText() == "Blessing of Kings" then f:Run("OnLeave") end
+    end
+    assert(tip():find("Flask or elixir", 1, true))
+end)

@@ -104,7 +104,7 @@ end
 -- soon = { { member, minutes }, ... }, each = blessings a raider should have, from = { member, ... } (who can
 -- give it, or for an assigned blessing whose job it is), jobs = for those { { by = member, missing }, ... } }.
 -- The last line, durability: missing = who needs a repair, most worn first, detail[member] = "23% (1 broken)",
--- unknown = { member, ... }: whose addon hasn't said.
+-- unknown = { member, ... }: whose addon hasn't said, fine = the rest, with their detail.
 -- And silent = { member, ... }: paladins whose assignments we don't know, when we know others'.
 function ns.RaidCheck()
     if ns.BuffsHidden() then return nil end
@@ -227,7 +227,7 @@ function ns.RaidCheck()
     Line("flask", L["Flask or elixir"], nil, 1, Any(IsFlask))
     Line("food", L["Food"], nil, 1, Any(function(a) return FOODS[a.name] end))
     -- Durability comes from the raiders' own addons, so also from those dead or too far away.
-    local worn = { key = "repair", label = L["Durability"], have = 0, want = 0, each = 1, missing = {}, soon = {}, detail = {}, unknown = {} }
+    local worn = { key = "repair", label = L["Durability"], have = 0, want = 0, each = 1, missing = {}, soon = {}, detail = {}, unknown = {}, fine = {} }
     local left = {}
     for _, m in ipairs(list) do
         if (m.unit or ns.previewing) and m.why ~= "offline" then
@@ -236,20 +236,23 @@ function ns.RaidCheck()
                 worn.unknown[#worn.unknown + 1] = m
             else
                 worn.want = worn.want + 1
+                left[m] = percent
+                worn.detail[m] = broken > 0 and L["%d%% (%d broken)"]:format(percent, broken) or L["%d%%"]:format(percent)
                 if percent < WORN or broken > 0 then
-                    left[m] = percent
                     worn.missing[#worn.missing + 1] = m
-                    worn.detail[m] = broken > 0 and L["%d%% (%d broken)"]:format(percent, broken) or L["%d%%"]:format(percent)
                 else
                     worn.have = worn.have + 1
+                    worn.fine[#worn.fine + 1] = m
                 end
             end
         end
     end
-    table.sort(worn.missing, function(a, b)
+    local function MostWorn(a, b)
         if left[a] ~= left[b] then return left[a] < left[b] end
         return a.name < b.name
-    end)
+    end
+    table.sort(worn.missing, MostWorn)
+    table.sort(worn.fine, MostWorn)
     lines[#lines + 1] = worn
     return { at = time(), checked = #people, lines = lines, away = away, silent = silent }
 end

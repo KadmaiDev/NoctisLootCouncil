@@ -102,6 +102,30 @@ for _, step in ipairs(steps) do
             if told then wow.fire("CHAT_MSG_ADDON", "LibDRBLT", worn, "RAID", m[1] .. " " .. m[2]) end
         end
         wow.wait(2)
+    elseif step:match("^hover:") then -- the raid check's line of that name under the mouse, its tooltip drawn as a panel
+        for _, f in ipairs(wow.frames) do
+            if f.label and f.tell and f:IsVisible() and f.label:GetText() == step:sub(7) then
+                f:Run("OnEnter")
+                local lines = GameTooltip.tipLines
+                local p = ns.Panel(UIParent)
+                p:SetPoint("BOTTOMLEFT", f, "BOTTOMRIGHT", 6, 0) -- the game keeps a tooltip on the screen itself
+                p:SetSize(260, #lines * 14 + 16)
+                for i, l in ipairs(lines) do
+                    local left = ns.Label(p, "GameFontHighlightSmall")
+                    left:SetPoint("TOPLEFT", p, "TOPLEFT", 10, 6 - i * 14)
+                    left:SetWidth(130)
+                    left:SetText(l[1])
+                    if l[2] then
+                        local right = ns.Label(p, "GameFontHighlightSmall", ns.C.dim)
+                        right:SetPoint("TOPRIGHT", p, "TOPRIGHT", -10, 6 - i * 14)
+                        right:SetWidth(110)
+                        right:SetJustifyH("RIGHT")
+                        right:SetText(l[2])
+                    end
+                end
+                break
+            end
+        end
     elseif step == "endpreview" then
         wow.type("/nlc preview off")
     elseif step == "raid" then -- a real raid, and officer notes with [LC]

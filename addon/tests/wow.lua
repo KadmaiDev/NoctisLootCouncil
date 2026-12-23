@@ -451,7 +451,10 @@ function M.load(files, addonName)
         assert(type(link) == "string" and link:match("^item:%d"), "not an item link: " .. tostring(link))
         self.link = link
     end
-    function frameMethods:SetOwner(owner) self.owner = owner end
+    function frameMethods:SetOwner(owner) self.owner, self.tipLines = owner, {} end
+    -- A tooltip's own lines: { text } or { left, right }.
+    function frameMethods:AddLine(text) self.tipLines[#self.tipLines + 1] = { text } end
+    function frameMethods:AddDoubleLine(left, right) self.tipLines[#self.tipLines + 1] = { left, right } end
     GameTooltip = newObject("GameTooltip", "GameTooltip")
     GameTooltip.shown = false
     UISpecialFrames = {}

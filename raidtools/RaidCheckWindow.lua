@@ -13,6 +13,14 @@ local NAMES_X, TELL_W, FROM_W = 220, 90, 150
 local NAMES_W = WIDTH - NAMES_X - TELL_W - 2 * PAD - 12
 
 local frame, rows, last, tick = nil, {}, nil, 0
+local over -- the row under the mouse
+
+local function Left()
+    if not over then return end
+    over.lit:Hide()
+    over = nil
+    ns.HideTip()
+end
 
 local function TextHeight(fs, width)
     local h = fs.GetStringHeight and fs:GetStringHeight()
@@ -22,12 +30,27 @@ end
 
 local WHY = { offline = L["offline"], dead = L["dead"], far = L["too far away"], hidden = L["hidden by the game"] }
 
+local Tip -- (row): the line's names, one to a line, beside the window
+
 local function Row(i)
     local row = rows[i]
     if row then return row end
     row = CreateFrame("Frame", nil, frame)
     row:SetWidth(WIDTH - 2)
     row.rule = ns.Rule(row, 0)
+    row.lit = row:CreateTexture(nil, "BACKGROUND")
+    row.lit:SetAllPoints(row)
+    row.lit:SetColorTexture(1, 1, 1, 0.05)
+    row.lit:Hide()
+    row:EnableMouse(true)
+    if row.SetMouseClickEnabled then row:SetMouseClickEnabled(false) end -- clicks go through, to drag the window
+    row:SetScript("OnEnter", function(self)
+        Left() -- the row before, should its OnLeave come later
+        over = self
+        self.lit:Show()
+        Tip(self)
+    end)
+    row:SetScript("OnLeave", function(self) if over == self then Left() end end)
     row.label = ns.Label(row, "GameFontHighlight")
     row.label:SetPoint("TOPLEFT", row, "TOPLEFT", PAD, -9)
     row.label:SetWidth(FROM_W)
@@ -89,11 +112,50 @@ local function Names(line)
     return out and out .. "\n" .. text or text, out ~= nil
 end
 
+function Tip(row)
+    local tip, line = GameTooltip, row.line
+    if not tip or not line then return end
+    local gold, white, dim = ns.C.gold, ns.C.white, ns.C.dim
+    tip:SetOwner(row, "ANCHOR_NONE")
+    tip:ClearAllPoints()
+    tip:SetPoint("TOPLEFT", row, "TOPRIGHT", 6, 0)
+    tip:AddDoubleLine(row.label:GetText(), ("%d/%d"):format(line.have, line.want), white[1], white[2], white[3], gold[1], gold[2], gold[3])
+    local any
+    local function List(head, list, write)
+        if #list == 0 then return end
+        any = true
+        tip:AddLine(" ")
+        tip:AddLine(("%s (%d)"):format(head, #list), gold[1], gold[2], gold[3])
+        for _, e in ipairs(list) do
+            local name, more = write(e)
+            if more then
+                tip:AddDoubleLine(name, more, 1, 1, 1, dim[1], dim[2], dim[3])
+            else
+                tip:AddLine(name, 1, 1, 1)
+            end
+        end
+    end
+    local function Worn(m) return Name(m), line.detail[m] end
+    if line.key == "repair" then
+        List(L["Needs a repair"], line.missing, Worn)
+        List(L["No answer"], line.unknown, Name)
+        List(L["Fine"], line.fine, Worn)
+    else
+        if line.jobs then -- by whose job it is
+            for _, job in ipairs(line.jobs) do List(L["Missing, from %s"]:format(First(job.by)), job.missing, Name) end
+        else
+            List(line.each > 1 and L["Fewer than %d"]:format(line.each) or L["Missing"], line.missing, Name)
+        end
+        List(L["Running out"], line.soon, function(s) return Name(s[1]), L["%d min"]:format(s[2]) end)
+    end
+    if not any then tip:AddLine(L["Everyone has it"], dim[1], dim[2], dim[3]) end
+    tip:Show()
+end
+
 local function Fill()
     local f = frame
     local now = ns.RaidCheck()
     if now then last = now end
-    for _, row in ipairs(rows) do row:Hide() end
     local y = -ns.HEADER - 34
     if not last then
         f.state:SetText(L["Buffs can't be read during a fight. This fills in when it ends."])
@@ -124,6 +186,12 @@ local function Fill()
         row:Show()
         y = y - h
     end
+    -- Only those left over are hidden: hiding the one under the mouse would lose its names.
+    for i = (last and #last.lines or 0) + 1, #rows do
+        if rows[i] == over then Left() end
+        rows[i]:Hide()
+    end
+    if over then Tip(over) end
     local away = {}
     for i, m in ipairs(last and last.away or {}) do
         away[i] = ("%s (%s)"):format(ns.ClassName(m.unit, m.name, m.class), WHY[m.why] or "?")
@@ -158,7 +226,10 @@ local function CreateWindow()
     f.state:SetWidth(WIDTH - 2 * PAD)
     f.away = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
     f.away:SetWidth(WIDTH - 2 * PAD)
-    f:HookScript("OnHide", function() tick = tick + 1 end)
+    f:HookScript("OnHide", function()
+        tick = tick + 1
+        Left()
+    end)
 end
 
 function ns.ShowRaidCheck()
