@@ -2,8 +2,8 @@
 
 ## Noctis Loot Council 1.2.0
 
-- **Who needs a repair, in the raid check.** Anyone under 50% durability or with something broken, most worn first, with **Tell the raid** as for the other lines. The game tells an addon only its own player's durability, so each raider's addon says it: this one does (percent left and broken items) when someone asks or a ready check starts, in the messages DBM and other addons already use, so raiders with either are covered and a leader using DBM's check sees yours. Raiders with none of them are listed as not having answered.
-- **The raid check fits the screen with a whole raid unbuffed.** A line with more than eight names shows the first few and how many more; **Tell the raid** still names everyone. Point at a line to see everyone on it, one to a line, and for durability the whole raid's.
+- **Who needs a repair, in the raid check.** Anyone with a broken item, most broken first, with **Tell the raid** as for the other lines. The game tells an addon only its own player's durability, so each raider's addon says it: this one does (percent left and broken items) when someone asks or a ready check starts, in the messages DBM and other addons already use, so raiders with either are covered and a leader using DBM's check sees yours. Raiders with none of them are listed as not having answered.
+- **The raid check fits the screen with a whole raid unbuffed.** A line with more than eight names shows the first few and how many more; **Tell the raid** still names everyone. Point at a line to see everyone on it, one to a line, with which flask or elixirs each raider has, and for durability the whole raid's.
 
 ## Noctis Loot Council 1.1.0
 

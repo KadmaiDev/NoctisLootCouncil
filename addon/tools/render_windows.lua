@@ -85,7 +85,9 @@ for _, step in ipairs(steps) do
             local melee = class == "WARRIOR" or class == "ROGUE" or class == "HUNTER"
             local buffs = {}
             local function Has(b, lacks) if (bad and i % 4 == 0) or (not bad and not lacks) then buffs[#buffs + 1] = b end end
-            Has(F, i == 7) Has(M, i == 12 or i == 18) Has(W, i == 5 or i == 14 or i == 16) Has(E, i == 4 or i == 12) Has(I, i == 11)
+            Has(F, i == 7) Has(M, i == 12 or i == 18) Has(W, i == 5 or i == 14 or i == 16) Has(({ E, { "Flask of the Titans", 17626, 5000, 7200 }, { "Supreme Power", 17628, 5000, 7200 }, { "Greater Agility", 11334, 2000, 3600 } })[i % 4 + 1], i == 4 or i == 12)
+            if i == 7 and not bad then Has({ "Greater Armor", 11348, 2000, 3600 }) end
+            Has(I, i == 11)
             Has(melee and K or V, i == 15)
             people[i] = { first, last, class = class, buffs = buffs }
         end
@@ -109,16 +111,16 @@ for _, step in ipairs(steps) do
                 local lines = GameTooltip.tipLines
                 local p = ns.Panel(UIParent)
                 p:SetPoint("BOTTOMLEFT", f, "BOTTOMRIGHT", 6, 0) -- the game keeps a tooltip on the screen itself
-                p:SetSize(260, #lines * 14 + 16)
+                p:SetSize(330, #lines * 14 + 16)
                 for i, l in ipairs(lines) do
                     local left = ns.Label(p, "GameFontHighlightSmall")
                     left:SetPoint("TOPLEFT", p, "TOPLEFT", 10, 6 - i * 14)
-                    left:SetWidth(130)
+                    left:SetWidth(120)
                     left:SetText(l[1])
                     if l[2] then
                         local right = ns.Label(p, "GameFontHighlightSmall", ns.C.dim)
                         right:SetPoint("TOPRIGHT", p, "TOPRIGHT", -10, 6 - i * 14)
-                        right:SetWidth(110)
+                        right:SetWidth(200)
                         right:SetJustifyH("RIGHT")
                         right:SetText(l[2])
                     end

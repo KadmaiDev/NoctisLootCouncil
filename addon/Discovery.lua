@@ -223,11 +223,12 @@ ns.On("ENCOUNTER_END", function(id, name, _, _, success)
 end)
 ns.On("BOSS_KILL", Killed)
 
--- The boss killed in the last RECENT seconds, unless we're in another raid instance by now.
+-- The boss killed in the last RECENT seconds, unless we're in another instance by now, recorded
+-- or not. Outside any (loot handed out in the city) it's still the last one.
 local function RecentKill()
     if not kill or GetTime() - kill.at >= RECENT then return nil end
-    local inst = Here()
-    if not inst or inst == kill.inst then return kill end
+    local _, instanceType, _, _, _, _, _, inst = GetInstanceInfo()
+    if not Plain(instanceType) or not Plain(inst) or instanceType == "none" or inst == kill.inst then return kill end
 end
 
 -- The name of the boss killed in the last RECENT seconds, for the loot log.
@@ -269,17 +270,17 @@ local function Source(guid)
     return "e" .. boss, guid -- a boss opened long after its kill: the corpse is the kill
 end
 
--- The open loot window: { key, at, provisional = { [itemID] = { drops = { db.drops entries }, row } },
+-- The open loot window: { key, at, inst, provisional = { [itemID] = { drops = { db.drops entries }, row } },
 -- known = { [itemID] = { src, killKey } } }. A slot whose source the game doesn't give is kept
 -- under one key while the window is open (LOOT_READY and LOOT_OPENED may come on different
 -- frames); if a later look gives its source, what was noted is moved to it, and a later look
 -- that loses it again uses the one given before, so it's still one drop. A new window: LOOT_CLOSED, or should
--- that not come, a read more than WINDOW_SAME seconds after the last.
+-- that not come, a read more than WINDOW_SAME seconds after the last or in another instance.
 local WINDOW_SAME = 10
 local window
-local function Window()
-    if not window or GetTime() - window.at > WINDOW_SAME then
-        window = { key = "window@" .. GetTime(), provisional = {}, known = {} }
+local function Window(inst)
+    if not window or window.inst ~= inst or GetTime() - window.at > WINDOW_SAME then
+        window = { key = "window" .. inst .. "@" .. GetTime(), inst = inst, provisional = {}, known = {} }
     end
     window.at = GetTime()
     return window
@@ -372,7 +373,7 @@ local function ReadLootWindow()
             end
         end
     end
-    local w = Window()
+    local w = Window(inst)
     for guid, list in pairs(found) do
         local src, killKey = Source(guid ~= "?" and guid or nil)
         killKey = killKey or w.key

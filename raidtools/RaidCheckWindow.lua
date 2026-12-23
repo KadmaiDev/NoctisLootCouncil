@@ -76,11 +76,15 @@ end
 -- A giver by first name, in their class's colour.
 local function First(m) return ns.ClassName(m.unit, m.name:match("^%S+") or m.name, m.class) end
 
--- Names, each by `write`: all of them up to `most`, else the first few and how many more, so the window
--- fits the screen with a whole raid missing everything ("Tell the raid" names everyone).
-local MOST = 8
+-- How many names a list shows, so the window fits the screen: as many of these as it takes, from the
+-- first (Fill). 0 = only how many, on one line; -1 = without who gives it, too. A line under the mouse
+-- and "Tell the raid" always have everyone.
+local LEVELS = { 8, 5, 3, 0, -1 }
+local most = LEVELS[1]
+
+-- Names, each by `write`: all of them up to `most`, else the first few and how many more.
 local function Some(list, most, write)
-    local shown, out = #list > most and most - 2 or #list, {}
+    local shown, out = #list > most and max(1, most - 2) or #list, {}
     for i = 1, shown do out[i] = write(list[i]) end
     local text = concat(out, ", ")
     return shown < #list and L["%s and %d more"]:format(text, #list - shown) or text
@@ -90,25 +94,39 @@ local function Name(m) return ns.ClassName(m.unit, m.name, m.class) end
 
 -- Who needs a repair, and whose addon hasn't said.
 local function Worn(line)
-    local names = #line.missing > 0 and Some(line.missing, MOST, function(m) return ("%s %s"):format(Name(m), line.detail[m]) end)
+    local names = #line.missing > 0 and Some(line.missing, most, function(m) return ("%s %s"):format(Name(m), line.detail[m]) end)
     if #line.unknown == 0 then return names or nil, false end
-    return (names or L["Nobody needs a repair"]) .. "\n" .. L["No answer from: %s"]:format(Some(line.unknown, MOST, Name)), true
+    return (names or L["Nobody needs a repair"]) .. "\n" .. L["No answer from: %s"]:format(Some(line.unknown, most, Name)), true
+end
+
+local function Count(line)
+    local out = {}
+    local function Add(text, list) if #list > 0 then out[#out + 1] = text:format(#list) end end
+    if line.key == "repair" then
+        Add(L["%d need a repair"], line.missing)
+        Add(L["%d haven't answered"], line.unknown)
+    else
+        Add(L["%d missing"], line.missing)
+        Add(L["%d running out"], line.soon)
+    end
+    return out[1] and concat(out, ", ") or nil, false
 end
 
 local function Names(line)
+    if most <= 0 then return Count(line) end
     if line.key == "repair" then return Worn(line) end
-    local out = #line.missing > 0 and Some(line.missing, MOST, Name) or nil
+    local out = #line.missing > 0 and Some(line.missing, most, Name) or nil
     if out and line.jobs and #line.jobs > 1 then -- several paladins give it: whose each one is
         local names = {}
         for _, job in ipairs(line.jobs) do
             if #job.missing > 0 then
-                names[#names + 1] = L["%s: %s"]:format(First(job.by), Some(job.missing, max(3, floor(MOST / #line.jobs)), Name))
+                names[#names + 1] = L["%s: %s"]:format(First(job.by), Some(job.missing, max(1, floor(most / #line.jobs)), Name))
             end
         end
         out = concat(names, "; ")
     end
     if #line.soon == 0 then return out, false end
-    local text = L["Running out: %s"]:format(Some(line.soon, MOST, function(s) return L["%s (%d min)"]:format(Name(s[1]), s[2]) end))
+    local text = L["Running out: %s"]:format(Some(line.soon, most, function(s) return L["%s (%d min)"]:format(Name(s[1]), s[2]) end))
     return out and out .. "\n" .. text or text, out ~= nil
 end
 
@@ -120,6 +138,11 @@ function Tip(row)
     tip:ClearAllPoints()
     tip:SetPoint("TOPLEFT", row, "TOPRIGHT", 6, 0)
     tip:AddDoubleLine(row.label:GetText(), ("%d/%d"):format(line.have, line.want), white[1], white[2], white[3], gold[1], gold[2], gold[3])
+    if line.from and #line.from > 0 then
+        local from = {}
+        for i, m in ipairs(line.from) do from[i] = First(m) end
+        tip:AddLine(L["From %s"]:format(concat(from, ", ")), dim[1], dim[2], dim[3], true)
+    end
     local any
     local function List(head, list, write)
         if #list == 0 then return end
@@ -146,16 +169,20 @@ function Tip(row)
         else
             List(line.each > 1 and L["Fewer than %d"]:format(line.each) or L["Missing"], line.missing, Name)
         end
-        List(L["Running out"], line.soon, function(s) return Name(s[1]), L["%d min"]:format(s[2]) end)
+        local using = line.using or {}
+        List(L["Running out"], line.soon, function(s)
+            local left = L["%d min"]:format(s[2])
+            return Name(s[1]), using[s[1]] and using[s[1]] .. ", " .. left or left
+        end)
+        if line.has then List(L["Has one"], line.has, function(m) return Name(m), using[m] end) end
     end
     if not any then tip:AddLine(L["Everyone has it"], dim[1], dim[2], dim[3]) end
     tip:Show()
 end
 
-local function Fill()
+-- Writes the lines, with as many names as `most` says, and returns how tall that makes the window.
+local function Lay(now)
     local f = frame
-    local now = ns.RaidCheck()
-    if now then last = now end
     local y = -ns.HEADER - 34
     if not last then
         f.state:SetText(L["Buffs can't be read during a fight. This fills in when it ends."])
@@ -176,12 +203,11 @@ local function Fill()
         c = names and ns.C.white or ns.C.dim
         row.names:SetTextColor(c[1], c[2], c[3])
         row.tell:SetShown(#line.missing > 0)
-        local from = {}
-        for n, m in ipairs(line.from or {}) do from[n] = First(m) end
-        row.from:SetText(concat(from, ", "))
+        local from = most >= 0 and line.from and #line.from > 0 and Some(line.from, max(3, most), First) or ""
+        row.from:SetText(from)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", f, "TOPLEFT", 1, y)
-        local h = max(32, TextHeight(row.names, NAMES_W) + (both and 13 or 0) + 20, #from > 0 and 26 + TextHeight(row.from, FROM_W) + 7 or 0)
+        local h = max(32, TextHeight(row.names, NAMES_W) + (both and 13 or 0) + 20, from ~= "" and 26 + TextHeight(row.from, FROM_W) + 7 or 0)
         row:SetHeight(h)
         row:Show()
         y = y - h
@@ -192,21 +218,31 @@ local function Fill()
         rows[i]:Hide()
     end
     if over then Tip(over) end
-    local away = {}
-    for i, m in ipairs(last and last.away or {}) do
-        away[i] = ("%s (%s)"):format(ns.ClassName(m.unit, m.name, m.class), WHY[m.why] or "?")
+    local away, silent, notes = last and last.away or {}, last and last.silent or {}, {}
+    if #away > 0 then
+        notes[1] = L["Not checked: %s"]:format(Some(away, max(3, most), function(m) return ("%s (%s)"):format(Name(m), WHY[m.why] or "?") end))
     end
-    local notes = {}
-    if #away > 0 then notes[1] = L["Not checked: %s"]:format(concat(away, ", ")) end
-    local silent = {}
-    for i, m in ipairs(last and last.silent or {}) do silent[i] = ns.ClassName(m.unit, m.name, m.class) end
-    if #silent > 0 then
-        notes[#notes + 1] = L["No assignments known from: %s (PallyPower or Oathkeeper shares them)"]:format(concat(silent, ", "))
+    if #silent > 0 and most >= 0 then
+        notes[#notes + 1] = L["No assignments known from: %s (PallyPower or Oathkeeper shares them)"]:format(Some(silent, max(3, most), Name))
     end
     f.away:SetText(concat(notes, "\n"))
     f.away:ClearAllPoints()
     f.away:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, y - 10)
-    f:SetHeight(-y + 10 + (#notes > 0 and TextHeight(f.away, WIDTH - 2 * PAD) + (#notes - 1) * 13 + 12 or 4))
+    return -y + 10 + (#notes > 0 and TextHeight(f.away, WIDTH - 2 * PAD) + (#notes - 1) * 13 + 12 or 4)
+end
+
+local function Fill()
+    local now = ns.RaidCheck()
+    if now then last = now end
+    local screen = UIParent and UIParent.GetHeight and UIParent:GetHeight()
+    local room = (type(screen) == "number" and screen > 0 and screen or 768) / (frame:GetScale() or 1) - 20
+    local tall
+    for _, level in ipairs(LEVELS) do
+        most = level
+        tall = Lay(now)
+        if tall <= room then break end
+    end
+    frame:SetHeight(tall)
 end
 
 local function Follow()
@@ -232,11 +268,13 @@ local function CreateWindow()
     end)
 end
 
-function ns.ShowRaidCheck()
+-- byItself = a ready check opened it, which everyone answers with their durability anyway.
+function ns.ShowRaidCheck(byItself)
     if not frame then CreateWindow() end
     if not frame:IsShown() then last = nil end -- an old check says nothing about now
     if not ns.previewing then ns.AskBlessings() end
     frame:Show()
+    if not byItself and not ns.BuffsHidden() then ns.AskDurability(true) end
     Follow()
 end
 
@@ -244,5 +282,5 @@ end
 ns.On("READY_CHECK", function(who)
     if ns.previewing or ns.db.raidCheckOff or ns.BuffsHidden() then return end
     local me = ns.NameKey(ns.PlayerName())
-    if ns.db.raidCheckAny or me and ns.NameKey(who) == me then ns.ShowRaidCheck() end
+    if ns.db.raidCheckAny or me and ns.NameKey(who) == me then ns.ShowRaidCheck(true) end
 end)

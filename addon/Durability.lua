@@ -4,7 +4,7 @@
 --
 -- The messages, raid-wide: "R" asks everyone, "<percent>,<broken items>" is an answer, and everyone
 -- answers a ready check unasked. The library's newer versions say it under LibDRBLT, its older ones
--- under Durability; each is answered where it was asked. If an addon with the library has answered
+-- under Durability; each is answered where it was asked (raid, party or instance group). If an addon with the library has answered
 -- for us by the time we would, we don't say it again.
 local ADDON, ns = ...
 if ns.disabled then return end
@@ -17,9 +17,14 @@ local WAIT = 1   -- seconds before we answer, and up to one more, so 40 answers 
 local HEARD = 4  -- seconds in which an answer of ours is still the answer
 local SLOTS = 18
 
-local waiting = {}  -- [prefix] = true while an answer is on its way
-local answered = {} -- [prefix] = when our own answer was last seen in the raid
-local asked = {}    -- [prefix] = { by = name key, at }: who asked last
+local INSTANCE = LE_PARTY_CATEGORY_INSTANCE or 2
+
+-- Each by prefix and channel (Where): an answer in one isn't heard in another.
+local waiting = {}  -- true while an answer is on its way
+local answered = {} -- when our own answer was last seen
+local asked = {}    -- { by = name key, at }: who asked last
+
+local function Where(prefix, channel) return prefix .. " " .. channel end
 
 if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
     pcall(C_ChatInfo.RegisterAddonMessagePrefix, NEW)
@@ -27,6 +32,7 @@ if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
 end
 
 local function Channel()
+    if IsInGroup and IsInGroup(INSTANCE) then return "INSTANCE_CHAT" end -- as the library picks it
     return IsInRaid and IsInRaid() and "RAID" or IsInGroup and IsInGroup() and "PARTY" or nil
 end
 
@@ -52,21 +58,22 @@ function ns.MyDurability()
 end
 
 local function Answer(prefix, channel)
-    if waiting[prefix] or not (C_Timer and C_Timer.After) then return end
-    waiting[prefix] = true
+    local where = Where(prefix, channel)
+    if waiting[where] or not (C_Timer and C_Timer.After) then return end
+    waiting[where] = true
     C_Timer.After(WAIT + random(), function()
-        waiting[prefix] = nil
-        local now = GetTime()
-        if answered[prefix] and now - answered[prefix] < HEARD then return end
+        waiting[where] = nil
+        if answered[where] and GetTime() - answered[where] < HEARD then return end
         -- Asked both ways by the same player (as we ask): once is enough.
-        local new, old = asked[NEW], asked[OLD]
+        local new, old = asked[Where(NEW, channel)], asked[Where(OLD, channel)]
         if prefix == OLD and new and old and new.by == old.by and old.at - new.at < HEARD then return end
         local percent, broken = ns.MyDurability()
         if percent and Channel() then Send(prefix, ("%d,%d"):format(percent, broken), channel) end
     end)
 end
 
--- Asks everyone. The answers go to ns.DurabilityHeard(member, percent, broken), which the raid check has.
+-- Asks everyone. The answers go to ns.DurabilityHeard(member, percent, broken), and others'
+-- questions to ns.DurabilityAsked(old), old = the older libraries were asked; the raid check has both.
 function ns.RequestDurability()
     local channel = Channel()
     Send(NEW, "R", channel)
@@ -86,8 +93,9 @@ ns.On("CHAT_MSG_ADDON", function(prefix, text, channel, sender)
     local ours = key ~= nil and key == ns.NameKey(ns.PlayerName())
     if text == "R" then
         if key and not ours then
-            asked[prefix] = { by = key, at = GetTime() }
+            asked[Where(prefix, channel)] = { by = key, at = GetTime() }
             Answer(prefix, channel)
+            if ns.DurabilityAsked then ns.DurabilityAsked(prefix == OLD) end
         end
         return
     end
@@ -95,7 +103,7 @@ ns.On("CHAT_MSG_ADDON", function(prefix, text, channel, sender)
     percent, broken = tonumber(percent), tonumber(broken)
     if not percent or percent > 100 or broken > SLOTS then return end
     if ours then
-        answered[prefix] = GetTime()
+        answered[Where(prefix, channel)] = GetTime()
     elseif ns.DurabilityHeard then
         local m = ns.GroupMember(sender)
         if m then ns.DurabilityHeard(m, percent, broken) end

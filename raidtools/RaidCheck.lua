@@ -17,7 +17,6 @@ local Plain = ns.Plain
 local MOST = 60          -- buffs looked at on one raider
 local LONG = 600         -- seconds: only buffs lasting longer than this are ever "running out" ...
 local SOON = 300         -- ... which is with less than this left
-local WORN = 50          -- percent of durability left, below which someone needs a repair
 local MOST_BLESSINGS = 3 -- however many paladins
 
 local function Set(...)
@@ -103,7 +102,9 @@ end
 -- away = { member, ... } }. A line: { key, label, have, want, missing = { member, ... },
 -- soon = { { member, minutes }, ... }, each = blessings a raider should have, from = { member, ... } (who can
 -- give it, or for an assigned blessing whose job it is), jobs = for those { { by = member, missing }, ... } }.
--- The last line, durability: missing = who needs a repair, most worn first, detail[member] = "23% (1 broken)",
+-- Flasks: using[member] = "Elixir of the Mongoose, Greater Armor", has = { member, ... }: those with one that isn't
+-- running out.
+-- The last line, durability: missing = who needs a repair (something broken), most broken first, detail[member] = "23% (1 broken)",
 -- unknown = { member, ... }: whose addon hasn't said, fine = the rest, with their detail.
 -- And silent = { member, ... }: paladins whose assignments we don't know, when we know others'.
 function ns.RaidCheck()
@@ -224,11 +225,24 @@ function ns.RaidCheck()
             return n
         end).from = givers.PALADIN
     end
-    Line("flask", L["Flask or elixir"], nil, 1, Any(IsFlask))
+    local flasks = Line("flask", L["Flask or elixir"], nil, 1, Any(IsFlask))
+    flasks.has, flasks.using = {}, {}
+    local ending = {}
+    for _, s in ipairs(flasks.soon) do ending[s[1]] = true end
+    for _, m in ipairs(people) do
+        local names = {}
+        for _, a in ipairs(m.buffs) do
+            if IsFlask(a) then names[#names + 1] = a.name end
+        end
+        if #names > 0 then
+            flasks.using[m] = table.concat(names, ", ")
+            if not ending[m] then flasks.has[#flasks.has + 1] = m end
+        end
+    end
     Line("food", L["Food"], nil, 1, Any(function(a) return FOODS[a.name] end))
     -- Durability comes from the raiders' own addons, so also from those dead or too far away.
     local worn = { key = "repair", label = L["Durability"], have = 0, want = 0, each = 1, missing = {}, soon = {}, detail = {}, unknown = {}, fine = {} }
-    local left = {}
+    local left, gone = {}, {}
     for _, m in ipairs(list) do
         if (m.unit or ns.previewing) and m.why ~= "offline" then
             local percent, broken = ns.DurabilityOf(m)
@@ -236,9 +250,9 @@ function ns.RaidCheck()
                 worn.unknown[#worn.unknown + 1] = m
             else
                 worn.want = worn.want + 1
-                left[m] = percent
+                left[m], gone[m] = percent, broken
                 worn.detail[m] = broken > 0 and L["%d%% (%d broken)"]:format(percent, broken) or L["%d%%"]:format(percent)
-                if percent < WORN or broken > 0 then
+                if broken > 0 then
                     worn.missing[#worn.missing + 1] = m
                 else
                     worn.have = worn.have + 1
@@ -248,6 +262,7 @@ function ns.RaidCheck()
         end
     end
     local function MostWorn(a, b)
+        if gone[a] ~= gone[b] then return gone[a] > gone[b] end
         if left[a] ~= left[b] then return left[a] < left[b] end
         return a.name < b.name
     end

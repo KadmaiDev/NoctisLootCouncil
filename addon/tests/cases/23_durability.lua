@@ -53,6 +53,68 @@ test("durability: another loot addon asking both ways gets one answer", function
     eq(said(OLD), "")
 end)
 
+test("durability: an instance group is spoken to in its own chat, and each chat is answered by itself", function()
+    local ns = raid(mate("Ann"))
+    local function where(prefix)
+        local out = {}
+        for _, m in ipairs(wow.addon) do if m.prefix == prefix then out[#out + 1] = m.channel .. " " .. m.text end end
+        table.sort(out)
+        return table.concat(out, ", ")
+    end
+    wow.fire("READY_CHECK", "Ann Test", 30)
+    hear(NEW, "R", "Ann Test", "INSTANCE_CHAT") -- while the first answer is on its way
+    hear(NEW, "R", "Ann Test", "RAID")
+    wow.wait(3)
+    eq(where(NEW), "INSTANCE_CHAT 50,1, RAID 50,1")
+    wow.wait(10)
+    hear(NEW, "R", "Ann Test", "INSTANCE_CHAT")
+    hear(OLD, "R", "Ann Test", "RAID")
+    hear(NEW, "50,1", "Kadmai Moonwhisper", "RAID") -- DBM's answer, somewhere else
+    wow.wait(3)
+    eq(where(NEW), "INSTANCE_CHAT 50,1, INSTANCE_CHAT 50,1, RAID 50,1")
+    eq(where(OLD), "RAID 50,1")
+    wow.instanceGroup = true
+    ns.RequestDurability()
+    eq(wow.addon[#wow.addon].channel, "INSTANCE_CHAT")
+    wow.instanceGroup = nil
+end)
+
+-- A raid of raid checks and library users: how many questions one ready check brings.
+test("durability: a ready check is the question; the open window asks later, and one asks for all", function()
+    raid(mate("Ann"), mate("Bea"))
+    wow.type("/nlc raidcheck ready any")
+    wow.fire("READY_CHECK", "Ann Test", 30)
+    assert(row(), "it opened")
+    wow.wait(1)
+    hear(NEW, "80,0", "Ann Test")
+    hear(NEW, "70,1", "Bea Test")
+    wow.wait(2)
+    eq(said(NEW), "50,1", "our own answer, no question")
+    eq(plain(row().names), "Kadmai Moonwhisper 50% (1 broken), Bea Test 70% (1 broken)")
+    wow.wait(24)
+    hear(NEW, "R", "Bea Test") -- Bea's window asked first
+    hear(OLD, "R", "Bea Test")
+    wow.wait(28)
+    eq(said(NEW), "50,1 50,1", "ours needn't")
+    wow.wait(26)
+    eq(said(NEW), "50,1 50,1 R")
+end)
+
+test("durability: opened by hand it asks at once, after a ready check and in a new group too", function()
+    raid(mate("Ann"))
+    wow.fire("READY_CHECK", "Ann Test", 30)
+    wow.wait(5)
+    wow.type("/nlc raidcheck")
+    eq(said(NEW), "50,1 R")
+    NoctisLootCouncilRaidCheck:Hide()
+    wow.group, wow.inRaid = {}, false
+    wow.fire("GROUP_ROSTER_UPDATE")
+    wow.raid({ mate("Cal") })
+    wow.fire("GROUP_ROSTER_UPDATE")
+    wow.type("/nlc raidcheck")
+    eq(said(NEW), "50,1 R R")
+end)
+
 test("durability: with DBM answering for us, we don't", function()
     raid(mate("Ann"))
     hear(NEW, "R", "Ann Test")
@@ -84,7 +146,7 @@ test("durability: nothing said on our own, to our own question, or when nothing 
     eq(ns.MyDurability(), nil)
 end)
 
-test("durability in the raid check: worst first, broken items, who hasn't answered; the dead and the far too", function()
+test("durability in the raid check: only those with something broken, most broken first, and who hasn't answered; the dead and the far too", function()
     local ns = raid(mate("Ann"), mate("Bea", "ROGUE", { dead = true }), mate("Cal", "PRIEST", { far = true }), mate("Dee"),
         mate("Eve", "MAGE", { offline = true }), mate("Fay"))
     wow.durability = { [1] = { 90, 100 } }
@@ -99,10 +161,10 @@ test("durability in the raid check: worst first, broken items, who hasn't answer
     hear(NEW, "junk", "Fay Test")
     hear(NEW, "900,0", "Fay Test")
     wow.wait(2)
-    eq(plain(row().names), "Bea Test 23% (2 broken), Ann Test 41%, Cal Test 88% (1 broken)\nNo answer from: Fay Test")
-    eq(row().count:GetText(), "2/5")
+    eq(plain(row().names), "Bea Test 23% (2 broken), Cal Test 88% (1 broken)\nNo answer from: Fay Test")
+    eq(row().count:GetText(), "3/5")
     row().tell:Click()
-    eq(wow.sent[1][1], "Needs a repair: Bea Test 23% (2 broken), Ann Test 41%, Cal Test 88% (1 broken)")
+    eq(wow.sent[1][1], "Needs a repair: Bea Test 23% (2 broken), Cal Test 88% (1 broken)")
     -- Asked again while it's open, so a repair shows.
     hear(NEW, "100,0", "Ann Test")
     hear(NEW, "100,0", "Bea Test")
@@ -112,7 +174,9 @@ test("durability in the raid check: worst first, broken items, who hasn't answer
     wow.wait(2)
     eq(plain(row().names), "Nobody needs a repair\nNo answer from: Dee Test")
     assert(not row().tell:IsShown())
-    wow.wait(30)
+    wow.wait(28)
+    eq(said(NEW), "R")
+    wow.wait(24)
     eq(said(NEW), "R R")
     -- An old answer says nothing about now.
     wow.wait(300)
@@ -146,7 +210,7 @@ end)
 test("durability in the preview: sample gear, repaired once told, and nothing sent", function()
     start()
     wow.type("/nlc preview raidcheck")
-    eq(plain(row().names), "Doran Pike 23% (1 broken), Ilsa Marrow 41%\nNo answer from: Mira Thornfield")
+    eq(plain(row().names), "Doran Pike 23% (1 broken)\nNo answer from: Mira Thornfield")
     row().tell:Click()
     wow.wait(6)
     eq(plain(row().names), "Nobody needs a repair\nNo answer from: Mira Thornfield")
@@ -173,11 +237,11 @@ test("raid check: a line under the mouse lists everyone, one to a line, and foll
     wow.durability = { [1] = { 96, 100 } }
     wow.wait(2)
     row():Run("OnEnter")
-    eq(tip(), "Durability | 2/4\n \nNeeds a repair (2)\nBea Test | 23% (1 broken)\nAnn Test | 41%\n \nNo answer (1)\nPia Test"
-        .. "\n \nFine (2)\nCal Test | 77%\nKadmai Moonwhisper | 96%")
-    hear(NEW, "100,0", "Bea Test")
+    eq(tip(), "Durability | 3/4\n \nNeeds a repair (1)\nBea Test | 23% (1 broken)\n \nNo answer (1)\nPia Test"
+        .. "\n \nFine (3)\nAnn Test | 41%\nCal Test | 77%\nKadmai Moonwhisper | 96%")
+    hear(NEW, "38,2", "Ann Test")
     wow.wait(2)
-    assert(tip():find("Needs a repair (1)\nAnn Test | 41%", 1, true), tip())
+    assert(tip():find("Needs a repair (2)\nAnn Test | 38% (2 broken)\nBea Test", 1, true), tip())
     row():Run("OnLeave")
     eq(tip(), nil)
     wow.wait(4)
@@ -200,8 +264,14 @@ test("raid check: a buff's list under the mouse, by paladin and what's running o
             if f.label and f.tell and f:IsVisible() and f.label:GetText() == label then f:Run("OnEnter") return tip() end
         end
     end
-    eq(over("Blessing of Kings"), "Blessing of Kings | 0/2\n \nMissing, from Pal (1)\nRolf Test\n \nMissing, from Pam (1)\nAnn Test")
-    assert(over("Flask or elixir"):find("Running out (1)\nRolf Test | 2 min", 1, true), tip())
+    eq(over("Blessing of Kings"), "Blessing of Kings | 0/2\nFrom Pal, Pam\n \nMissing, from Pal (1)\nRolf Test\n \nMissing, from Pam (1)\nAnn Test")
+    for _, m in ipairs(wow.group) do
+        if m[1] == "Ann" then m.buffs = { { "Flask of the Titans", 17626, 5000, 7200 } } end
+        if m[1] == "Pal" then m.buffs = { { "Elixir of the Mongoose", 17538, 3000, 3600 }, { "Well Fed", 1, 800, 900 }, { "Greater Armor", 11348, 3000, 3600 } } end
+    end
+    wow.wait(2)
+    eq(over("Flask or elixir"), "Flask or elixir | 3/5\n \nMissing (2)\nKadmai Moonwhisper\nPam Test\n \nRunning out (1)\nRolf Test | Elixir of the Mongoose, 2 min"
+        .. "\n \nHas one (2)\nAnn Test | Flask of the Titans\nPal Test | Elixir of the Mongoose, Greater Armor")
     -- The row left says so only after the next one was entered.
     for _, f in ipairs(wow.frames) do
         if f.label and f.tell and f:IsVisible() and f.label:GetText() == "Blessing of Kings" then f:Run("OnLeave") end

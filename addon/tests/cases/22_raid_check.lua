@@ -343,3 +343,31 @@ test("a whole raid of 40 without anything still fits the screen; telling the rai
     said = table.concat(said, "\n")
     for _, m in ipairs(members) do assert(said:find(m[1] .. " Test", 1, true), m[1]) end
 end)
+
+test("the raid check fits the screen at any mix of missing and running out, long names and a bigger window", function()
+    local function long(i, class, buffs) return { "Bartholomew" .. string.char(64 + i % 26 + 1) .. string.char(97 + math.floor(i / 26)), "Test", class = class, buffs = buffs } end
+    local SOON = { { "Power Word: Fortitude", 1, 60, 1800 }, { "Mark of the Wild", 2, 60, 1800 }, { "Arcane Intellect", 5, 60, 1800 },
+        { "Elixir of the Mongoose", 17538, 60, 3600 }, { "Well Fed", 3, 60, 900 } }
+    local members = {}
+    for i = 1, 39 do
+        members[i] = long(i, i == 1 and "PRIEST" or i == 2 and "DRUID" or i <= 5 and "PALADIN" or "MAGE", i <= 31 and SOON or {})
+    end
+    local ns = raid({}, members)
+    for i = 3, 5 do wow.fire("CHAT_MSG_ADDON", "PLPWR", "SELF nn@" .. ("333333333"):gsub("3", tostring(i - 3)), "RAID", members[i][1] .. " Test") end
+    wow.type("/nlc raidcheck")
+    for _, m in ipairs(members) do wow.fire("CHAT_MSG_ADDON", "LibDRBLT", "12,3", "RAID", m[1] .. " Test") end
+    for _, case in ipairs({ { 1, 768 }, { 1.4, 768 }, { 1, 600 }, { 1, 1400 } }) do
+        UIParent.height = case[2]
+        ns.db.scale = case[1]
+        window():SetScale(case[1])
+        wow.wait(2)
+        assert(window():GetHeight() * case[1] <= case[2], ("%d at %s on %d"):format(window():GetHeight(), case[1], case[2]))
+        assert(#row("Fortitude").names:GetText() > 0)
+    end
+    assert(row("Fortitude").names:GetText():find("Running out: Bartholomew", 1, true), "with room, names again")
+    UIParent.height = 600
+    wow.wait(2)
+    row("Fortitude"):Run("OnEnter")
+    assert(#GameTooltip.tipLines > 40, "everyone is under the mouse")
+    UIParent.height = nil
+end)

@@ -55,7 +55,7 @@ function M.load(files, addonName)
     M.requested = {} -- item IDs the addon asked the client to load
     M.player = { "Kadmai", "Moonwhisper", guild = "Noctis", rank = "Officer", class = "HUNTER" }
     M.group = {}     -- the group, the player first (raid1 / player, then raid2 / party1, ...); empty = solo
-    M.inRaid = false
+    M.inRaid, M.instanceGroup = false, nil
     M.timers = {}    -- { at, fn }, run by M.wait
     M.sent = {}      -- chat lines the addon sent: { text, chatType }
     M.lockdown = false
@@ -165,7 +165,8 @@ function M.load(files, addonName)
         return u and u.assist or false
     end
     IsInRaid = function() return M.inRaid end
-    IsInGroup = function() return #M.group > 0 end
+    -- category 2 = a group the game made for an instance (M.instanceGroup), whose chat is INSTANCE_CHAT
+    IsInGroup = function(category) return #M.group > 0 and (category ~= 2 or M.instanceGroup == true) end
     GetNumGroupMembers = function() return #M.group end
     C_Timer = { After = function(seconds, fn) M.timers[#M.timers + 1] = { at = M.now + seconds, fn = fn } end }
     C_ChatInfo = {

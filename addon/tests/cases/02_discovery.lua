@@ -549,3 +549,34 @@ test("a boss killed in one raid instance isn't where the next one's drops come f
     eq(ns.db.bossSources.n250070, nil, "nor is a corpse there the boss's")
     eq(ns.db.items[278519].from.n250070, 1)
 end)
+
+test("a loot window never closed isn't carried into another instance", function()
+    local CH = wow.link(17109, "Choker of Enlightenment", 4)
+    local CORPSE = wow.npc(250070)
+    for _, sources in ipairs({ { nil, CORPSE }, { CORPSE, nil }, { nil, nil } }) do
+        local ns = start()
+        wow.raid({ { "Ann", "Mate", class = "MAGE", guild = "Noctis" } })
+        wow.open({ { CH, 4, sources[1] } })
+        wow.instance = { "Hyjal Summit", "raid", 9, "20 Player", 20, 0, false, 2981 }
+        wow.open({ { CH, 4, sources[2] } }) -- LOOT_CLOSED never came, seconds later
+        eq(#ns.db.drops, 2)
+        assert(ns.db.drops[1].inst ~= 2981)
+        eq(ns.db.drops[2].inst, 2981)
+        eq(ns.db.items[17109].seen, 2)
+        eq(#ns.tonight, 2)
+    end
+end)
+
+test("an award in a dungeon isn't the raid boss's, though dungeons aren't recorded; in the city it is", function()
+    local ns = start()
+    local CH = wow.link(17109, "Choker of Enlightenment", 4)
+    wow.raid({ { "Ann", "Mate", class = "MAGE", guild = "Noctis" } })
+    wow.kill(663, "Lucifron")
+    wow.instance = { "Zul'Farrak", "party", 1, "Normal", 5, 0, false, 209 }
+    ns.LogAward({ id = 17109, link = CH, who = "Ann Mate", how = "ms" }, "raid2")
+    eq(ns.db.log[1].inst, "Zul'Farrak")
+    eq(ns.db.log[1].boss, nil)
+    wow.instance = { "Orgrimmar", "none", 0, "", 5, 0, false, 1 }
+    ns.LogAward({ id = 17109, link = CH, who = "Ann Mate", how = "ms" }, "raid2")
+    eq(ns.db.log[2].boss, "Lucifron")
+end)

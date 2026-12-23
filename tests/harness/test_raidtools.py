@@ -17,7 +17,7 @@ def test_the_raid_check_shows_the_durability_everyones_addon_tells(realm):
     r.wait(5)
     lines = r.lm.query("(function() local out = {} for _, l in ipairs(ns.RaidCheck().lines) do "
                        "if l.key == 'repair' then for i, m in ipairs(l.missing) do out[i] = m.name .. ' ' .. l.detail[m] end end end return out end)()")
-    assert lines == ["Ilsa Marrow 0% (1 broken)", "Seren Vale 30%"]
+    assert lines == ["Ilsa Marrow 0% (1 broken)"]  # Seren's is worn, not broken
     # One question, each way it's asked, and one answer from each of the others.
     texts = [m for m in r.addon_traffic if m[3] == "R" or "," in m[3] and m[3].replace(",", "").isdigit()]
     assert [m[0] for m in texts if m[3] == "R"] == [r.lm.name] * 2
