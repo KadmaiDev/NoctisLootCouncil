@@ -41,8 +41,8 @@ Fields the companion uses (others may exist; ignore them):
 | `decisionsAt` | number / nil | the `at` of the newest decisions the addon has applied (section 4) |
 | `encounters` | `{ [encounterID] = { name, inst } }` | bosses |
 | `instances` | `{ [instanceID] = name }` | raids |
-| `drops` | list of `{ id, at, src, inst, n }` | each sighting that added to `seen`: item ID, unix time, source (as in `from`, may be missing), instance, copies |
-| `got` | list of `{ id, who, class, at, inst }` | who the game's loot chat said received a raid drop: item ID, "First Last", class file name (may be missing), unix time, instance (missing in files from before addon 0.1.7) |
+| `drops` | list of `{ id, at, src, inst, n, guild }` | each sighting that added to `seen`: item ID, unix time, source (as in `from`, may be missing), instance, copies, and whose raid it was (`guild`, see below; may be missing) |
+| `got` | list of `{ id, who, class, at, inst, guild }` | who the game's loot chat said received a raid drop: item ID, "First Last", class file name (may be missing), unix time, instance (missing in files from before addon 0.1.7) |
 | `log` | list of awards, oldest first | see below |
 | `undone` | list of `{ id, who, at }` | awards taken back with `/nlc undo`: the item ID, winner and time of the award as it was in `log` (missing in files from before 2026-10-29) |
 
@@ -64,6 +64,7 @@ An award (`log` entry):
 | `nms`, `nos` | number / nil | how many wanted it main spec / off spec |
 | `by` | string / nil | whose addon made the award, if not this one's (the companion doesn't send it) |
 | `drop` | number / nil | the time of the drop in the loot master's window it was given from (addon 1.0 on; the companion doesn't send it) |
+| `guild` | string / nil | whose raid it was, by guild name: the guild more than half the group was in, else its leader's (addon 1.0.2 on; missing when the game didn't say, and on awards another addon made) |
 | `heard` | number / nil | when this addon heard of an award another one made, by its own clock (addon 1.0.1 on; the companion doesn't send it) |
 
 Since addon 0.1.8 the addons in a raid share their awards and `undone` entries (`addon/Share.lua`), so
@@ -117,6 +118,11 @@ the whole file each time; the bot de-duplicates:
 - **Who received what** (`got`, sent since companion 0.2.6, may be missing): one per (`who`
   lower-cased, `id`) within 15 minutes. It's only used for the loot history, where an award says
   more: under master loot the receiver is whoever was handed the item, even if it's traded on.
+- **Raids with another guild:** a `drops`, `got` or `awards` entry whose `guild` isn't the bot's own (the
+  one set with `/milestones settings`; none set, nothing is left out) doesn't count: it's left out like
+  a night marked with `/loot otherguild`. An entry without a `guild` goes with the others of that raid
+  and night in the same upload, if those all name other guilds; else it's ours. An officer's
+  `/loot otherguild` (or `ours: True`) for the night goes over all of it.
 - **Items:** name, link, quality, sources and first/last are merged (union of sources, min
   first, max last). An item the bot has never seen with `seen > 0` is **new in our raids**:
   the bot posts it for a vote (and shows how many wanted it, from the awards).

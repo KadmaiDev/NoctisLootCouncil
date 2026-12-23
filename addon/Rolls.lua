@@ -233,6 +233,7 @@ function ns.LogAward(award, unit, drop)
     end
     local name, instanceType = GetInstanceInfo()
     if Plain(name) and Plain(instanceType) and instanceType ~= "none" and type(name) == "string" then award.inst = name end
+    award.guild = ns.RaidGuild()
     if drop then
         award.boss, award.drop = drop.boss, drop.at
     else

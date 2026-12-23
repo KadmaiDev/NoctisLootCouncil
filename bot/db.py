@@ -62,6 +62,21 @@ CREATE TABLE IF NOT EXISTS other_raids (
     PRIMARY KEY (inst, night)
 );
 
+-- Raid nights an addon said were another guild's (1.0.2 on), left out without anyone marking them.
+CREATE TABLE IF NOT EXISTS guild_raids (
+    inst  INTEGER NOT NULL,
+    night TEXT NOT NULL,
+    guild TEXT NOT NULL,                         -- whose
+    PRIMARY KEY (inst, night)
+);
+
+-- Those an officer said were ours after all (/loot otherguild ours).
+CREATE TABLE IF NOT EXISTS our_raids (
+    inst  INTEGER NOT NULL,
+    night TEXT NOT NULL,
+    PRIMARY KEY (inst, night)
+);
+
 CREATE TABLE IF NOT EXISTS item_sources (
     item_id INTEGER NOT NULL REFERENCES items(id),
     src     TEXT NOT NULL,                       -- e663 boss, n1234 trash, o5678 chest

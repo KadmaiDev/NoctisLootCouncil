@@ -65,8 +65,8 @@ def test_awards_taken_back_go_up_for_the_bot_to_remove():
 
 def test_who_received_a_drop_goes_along():
     assert savedfile.build_upload({})["got"] == []  # a file from before addon 0.1.7
-    body = savedfile.build_upload({"got": [{"id": 1, "who": "Ilsa Marrow", "class": "WARLOCK", "at": 5, "inst": 409, "x": 1}, "junk"]})
-    assert body["got"] == [{"id": 1, "who": "Ilsa Marrow", "class": "WARLOCK", "at": 5, "inst": 409}]
+    body = savedfile.build_upload({"got": [{"id": 1, "who": "Ilsa Marrow", "class": "WARLOCK", "at": 5, "inst": 409, "guild": "Noctis", "x": 1}, "junk"]})
+    assert body["got"] == [{"id": 1, "who": "Ilsa Marrow", "class": "WARLOCK", "at": 5, "inst": 409, "guild": "Noctis"}]
     assert [(g.who, g.cls, g.inst) for g in parse_upload(body).receipts] == [("Ilsa Marrow", "WARLOCK", 409)]
 
 
@@ -79,3 +79,9 @@ def test_missing_db_variable(tmp_path):
         assert "NoctisLootCouncilDB" in str(exc)
     else:
         raise AssertionError("expected ValueError")
+
+
+def test_whose_raid_it_was_goes_with_each_drop_and_award():
+    body = savedfile.build_upload({"drops": [{"id": 1, "at": 5, "n": 1, "guild": "Discouraged"}],
+                                   "log": [{"id": 1, "who": "Ilsa Marrow", "at": 9, "how": "ms", "guild": "Discouraged"}]})
+    assert body["drops"][0]["guild"] == body["awards"][0]["guild"] == "Discouraged"

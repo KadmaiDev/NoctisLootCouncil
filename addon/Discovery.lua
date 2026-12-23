@@ -137,7 +137,7 @@ local function Record(itemID, link, q, inst, src, killKey, kind, n)
             local add = most - c.counted
             c.counted = most
             item.seen = item.seen + add
-            added = { id = itemID, at = time(), src = src, inst = inst, n = add }
+            added = { id = itemID, at = time(), src = src, inst = inst, n = add, guild = ns.RaidGuild() }
             db.drops[#db.drops + 1] = added
             if src then
                 item.from = item.from or {}
@@ -429,7 +429,7 @@ local function Got(itemID, inst, who)
         class = Plain(c) and type(c) == "string" and c or nil
     end
     local got = ns.db.got
-    got[#got + 1] = { id = itemID, who = m.name, class = class, at = time(), inst = inst }
+    got[#got + 1] = { id = itemID, who = m.name, class = class, at = time(), inst = inst, guild = ns.RaidGuild() }
 end
 
 ns.On("CHAT_MSG_LOOT", function(text)

@@ -46,6 +46,7 @@ class UploadDrop:
     src: str | None
     inst: int | None
     n: int
+    guild: str | None = None  # whose raid it was (addon 1.0.2 on)
 
 
 @dataclass
@@ -63,6 +64,7 @@ class UploadAward:
     nms: int | None = None
     nos: int | None = None
     tags: str | None = None
+    guild: str | None = None
 
 
 @dataclass
@@ -73,6 +75,7 @@ class UploadReceipt:
     at: int
     cls: str | None = None
     inst: int | None = None
+    guild: str | None = None
 
 
 @dataclass
@@ -133,6 +136,11 @@ def _when(v: Any) -> int | None:
 def _str(v: Any) -> str | None:
     # Half a surrogate pair is text to JSON, but not to the database.
     return v.encode("utf-8", "replace").decode("utf-8") if isinstance(v, str) and v != "" else None
+
+
+def _guild(v: Any) -> str | None:
+    v = (_str(v) or "").strip()
+    return v if 0 < len(v) <= 80 else None
 
 
 def _source(v: Any) -> str | None:
@@ -213,7 +221,8 @@ def parse_upload(body: Any) -> Upload:
         if iid is None or at is None or n is None:
             skipped += 1
             continue
-        drops.append(UploadDrop(id=iid, at=at, src=_source(raw.get("src")), inst=_place(raw.get("inst")), n=max(n, 1)))
+        drops.append(UploadDrop(id=iid, at=at, src=_source(raw.get("src")), inst=_place(raw.get("inst")), n=max(n, 1),
+                                guild=_guild(raw.get("guild"))))
 
     receipts: list[UploadReceipt] = []
     for raw in _container(body, "got", list):
@@ -221,7 +230,8 @@ def parse_upload(body: Any) -> Upload:
         if iid is None or at is None or who is None or not who.strip() or len(who) > 80:
             skipped += 1
             continue
-        receipts.append(UploadReceipt(id=iid, who=who, at=at, cls=_str(raw.get("class")), inst=_place(raw.get("inst"))))
+        receipts.append(UploadReceipt(id=iid, who=who, at=at, cls=_str(raw.get("class")), inst=_place(raw.get("inst")),
+                                      guild=_guild(raw.get("guild"))))
 
     awards: list[UploadAward] = []
     for raw in _container(body, "awards", list):
@@ -236,7 +246,7 @@ def parse_upload(body: Any) -> Upload:
             id=iid, who=who, at=at, how=how, link=_str(raw.get("link")), cls=_str(raw.get("class")),
             roll=_int(raw.get("roll")), note=_str(raw.get("note")), inst=_str(raw.get("inst")),
             boss=_str(raw.get("boss")), nms=_int(raw.get("nms")), nos=_int(raw.get("nos")),
-            tags=_str(raw.get("tags")),
+            tags=_str(raw.get("tags")), guild=_guild(raw.get("guild")),
         ))
 
     undone: list[UploadUndone] = []

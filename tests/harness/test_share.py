@@ -2,11 +2,12 @@
 Discord's decisions, over the raid (addon/Share.lua)."""
 from __future__ import annotations
 
+import asyncio
 import time
 
 import pytest
 
-from harness.realm import find_luajit
+from harness.realm import Realm, find_luajit
 
 from .helpers import COUNCIL, HELM, SASH, companion_pass, decide, token_for
 
@@ -57,9 +58,9 @@ async def test_only_another_officer_runs_the_companion(guild, running, realm):
     own = r.lm.query("ns.db.log")
     assert len(own) == 2 and all("by" not in a for a in own)
     for p in (r.seren, r.doran, r.ilsa):
-        # Which drop of the loot master's window it was for stays with the loot master, and when
+        # Which drop of the loot master's window it was for, and whose raid, stay with the loot master, and when
         # it was heard of with whoever heard it.
-        shared = [{**{k: v for k, v in a.items() if k != "drop"}, "by": "Kadmai Moonwhisper"} for a in own]
+        shared = [{**{k: v for k, v in a.items() if k not in ("drop", "guild")}, "by": "Kadmai Moonwhisper"} for a in own]
         assert [{k: v for k, v in a.items() if k != "heard"} for a in p.query("ns.db.log")] == shared, p.name
     r.logout()
 
@@ -105,3 +106,43 @@ async def test_an_officer_who_was_away_catches_up_and_so_does_the_loot_master(gu
     log = r.lm.query("ns.db.log")
     assert [a["who"] for a in log] == ["Ilsa Marrow", "Vespera Ashward"] and all("by" not in a for a in log)
     assert r.seren.query("ns.WonTonight('ilsa marrow')") is True
+
+
+async def test_a_noctis_officer_raiding_with_another_guild_leaves_noctis_loot_alone(guild, running, tmp_path):
+    """She rolls and votes in their raid; her companion sends the night to Noctis's bot, which leaves it out."""
+    running.bot.store.set_milestone_settings(guild="Noctis")
+    r = Realm(tmp_path / "theirs")
+    try:
+        lm = r.add_player("Tarn", "Oakley", "WARRIOR", rank="Officer", guild="Discouraged", leader=True)
+        r.add_player("Mira", "Dell", "MAGE", guild="Discouraged")
+        her = r.add_player("Seren", "Vale", "HUNTER", rank="Officer")
+        r.login()
+        r.wait(20)
+        lm.type("/nlc councillors Tarn Oakley, Seren Vale")
+        r.kill(663, "Lucifron")
+        r.loot(lm, [(SASH, 4), (HELM, 4)])
+        lm.type(f"/nlc start {SASH} council")
+        lm.click("Main spec")
+        r.player("Mira Dell").click("Main spec")
+        r.wait(31)
+        her.check("Biggest upgrade")
+        her.click("Vote", near="Mira Dell")  # her vote counts, though she's in another guild
+        assert lm.query("ns.CouncilSession().votes['seren vale']") == "mira dell"
+        r.wait(301)
+        assert [a["who"] for a in lm.query("ns.db.log")] == ["Mira Dell"]
+        r.give(SASH, r.player("Mira Dell"))
+        r.set_rolls(her, 90)
+        lm.type(f"/nlc start {HELM} roll")
+        her.click("Main spec")
+        r.wait(31)
+        assert lm.query("ns.db.log")[1]["who"] == "Seren Vale"
+        r.give(HELM, her)
+        assert {g["guild"] for g in her.query("ns.db.got")} == {"Discouraged"}
+        r.logout()
+        await companion_pass(her, running.api_url, await token_for(guild, guild.officers[0]))
+    finally:
+        r.close()
+    store = running.bot.store
+    assert store.item_state(18000).origin == "other_raid" and not store.has_dropped(18000) and store.history_nights() == []
+    await asyncio.sleep(0.5)
+    assert guild.channel("loot-log").posts == []

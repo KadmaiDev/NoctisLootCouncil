@@ -72,7 +72,8 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --         note = council reason or the winner's bid|nil, inst = raid name|nil, boss = boss name|nil,
 --         nms, nos = how many wanted it main spec / off spec|nil,
 --         by = "First Last"|nil: whose addon awarded it, if not ours (Share.lua),
---         heard = time()|nil: when we heard of one that isn't ours, by our own clock (at is by theirs) }
+--         heard = time()|nil: when we heard of one that isn't ours, by our own clock (at is by theirs),
+--         guild = "Noctis"|nil: whose raid it was, for our own awards (ns.RaidGuild; also in drops and got) }
 --   undone = { { id = itemID, who, at } }, -- awards taken back with /nlc undo, so the bot removes them too
 --   drops = { { id = itemID, at = time(), src|nil, inst|nil, n = copies } }, -- each sighting that added to an item's count, for the bot to merge officers' uploads
 --   got = { { id = itemID, who = "First Last", class|nil, at = time(), inst = instanceID } }, -- who loot chat said received a raid drop, oldest first
@@ -115,10 +116,10 @@ ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "numb
 local ENCOUNTER_FIELDS = { name = "string", inst = "number", src = "string" }
 local LOG_FIELDS = { id = "number", link = "string", who = "string", class = "string", at = "number",
     how = "string", roll = "number", note = "string", inst = "string", boss = "string", nms = "number", nos = "number",
-    tags = "string", by = "string", drop = "number", heard = "number" }
+    tags = "string", by = "string", drop = "number", heard = "number", guild = "string" }
 ns.LOG_FIELDS = LOG_FIELDS
-local DROP_FIELDS = { id = "number", at = "number", src = "string", inst = "number", n = "number" }
-local GOT_FIELDS = { id = "number", who = "string", class = "string", at = "number", inst = "number" }
+local DROP_FIELDS = { id = "number", at = "number", src = "string", inst = "number", n = "number", guild = "string" }
+local GOT_FIELDS = { id = "number", who = "string", class = "string", at = "number", inst = "number", guild = "string" }
 local UNDONE_FIELDS = { id = "number", who = "string", at = "number" }
 local MS_FIELDS = { on = "boolean", tell = "boolean", sound = "boolean", levels = "table", guilds = "table" }
 local MS_GUILD_FIELDS = { name = "string", realm = "string", scanned = "number", members = "table", levels = "table" }
@@ -334,6 +335,25 @@ function ns.GroupMembers()
     end
     table.sort(out, function(a, b) return a.name < b.name end)
     return out
+end
+
+-- Whose raid this is, by guild name: the guild more than half the group is in (so a guest may lead,
+-- and we may be the guest), else its leader's. nil if the game doesn't say, or on our own. It's
+-- noted with what drops and who gets it, so a raid with another guild isn't taken for ours.
+function ns.RaidGuild()
+    if not (GetGuildInfo and IsInGroup and IsInGroup()) then return nil end
+    local count, units, leads = {}, Units(), nil
+    for _, unit in ipairs(units) do
+        local guild = GetGuildInfo(unit)
+        if ns.Plain(guild) and type(guild) == "string" and guild ~= "" then
+            count[guild] = (count[guild] or 0) + 1
+            if UnitIsGroupLeader and UnitIsGroupLeader(unit) then leads = guild end
+        end
+    end
+    for guild, n in pairs(count) do
+        if n * 2 > #units then return guild end
+    end
+    return leads
 end
 
 -- Posts a line in raid (or party) chat. Solo, or when the game won't let addons send chat,

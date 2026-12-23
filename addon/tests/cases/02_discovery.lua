@@ -377,3 +377,35 @@ test("one copy in chat, two in a window resolved late, is two drops", function()
     eq(#ns.tonight, 1)
     eq(ns.tonight[1].n, 2)
 end)
+
+test("whose raid it was goes with each drop, receipt and award: most of the raid's guild, else its leader's", function()
+    local LINK = wow.link(18000, "Sash of the Unseen", 4)
+    -- guilds: the others' (the player's own is Noctis); leads: which of them leads, 0 for us.
+    local function raidOf(guilds, leads)
+        local ns = start()
+        local others = {}
+        for i, guild in ipairs(guilds) do
+            others[i] = { "Raider", "Number" .. string.char(96 + i), class = "MAGE", guild = guild, leader = i == leads }
+        end
+        wow.raid(others)
+        wow.leader = leads == 0
+        return ns
+    end
+    local D = "Discouraged"
+    eq(raidOf({ D, D, D }, 1).RaidGuild(), D)
+    eq(raidOf({ D, D, D }, 0).RaidGuild(), D, "we lead, in their raid")
+    eq(raidOf({ "Noctis", "Noctis", D }, 3).RaidGuild(), "Noctis", "a guest leads")
+    eq(raidOf({ D, "Third", D }, 2).RaidGuild(), "Third", "no guild has most of it")
+    eq(raidOf({ D, false, false }, 2).RaidGuild(), nil, "nor has its leader a guild")
+    eq(start().RaidGuild(), nil, "on our own")
+
+    local ns = raidOf({ D, D, D }, 0)
+    wow.kill(663, "Lucifron")
+    wow.open({ { LINK, 4, wow.npc(12118) } })
+    wow.close()
+    wow.fire("CHAT_MSG_LOOT", "Raider Numbera receives loot: " .. LINK .. ".")
+    ns.LogAward({ id = 18000, link = LINK, who = "Raider Numbera", how = "ms" }, "raid2")
+    eq(ns.db.drops[1].guild, D)
+    eq(ns.db.got[1].guild, D)
+    eq(ns.db.log[1].guild, D)
+end)

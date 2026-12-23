@@ -443,11 +443,17 @@ class Store:
     def _other_raids(self) -> set[tuple[int, str]]:
         return {(r["inst"], r["night"]) for r in self.conn.execute("SELECT inst, night FROM other_raids")}
 
+    def _our_raids(self) -> set[tuple[int, str]]:
+        return {(r["inst"], r["night"]) for r in self.conn.execute("SELECT inst, night FROM our_raids")}
+
     def raid_nights(self, limit: int = 25) -> list[tuple[int, str, str, bool]]:
         """(instance ID, its name, night, whether it's marked as another guild's) for the raid nights
-        that have drops, or loot seen in chat alone, and those marked, newest first."""
+        that have drops, or loot seen in chat alone, and those marked or left out, newest first."""
         nights = {(r["inst"], self._night(r["at"])): False for r in self.conn.execute(
             "SELECT inst, at FROM drops WHERE inst IS NOT NULL UNION SELECT inst, at FROM receipts WHERE inst IS NOT NULL")}
+        ours = self._our_raids()
+        for r in self.conn.execute("SELECT inst, night FROM guild_raids").fetchall():
+            nights.setdefault((r["inst"], r["night"]), (r["inst"], r["night"]) not in ours)
         nights.update({key: True for key in self._other_raids()})
         newest = sorted(nights, key=lambda k: (k[1], k[0]), reverse=True)[:limit]
         return [(inst, self._instance_name(inst) or f"Instance {inst}", night, nights[(inst, night)])
@@ -469,6 +475,7 @@ class Store:
         with self.conn:
             self.conn.execute("INSERT OR REPLACE INTO other_raids(inst, night, marked_at, marked_by) "
                               "VALUES(?, ?, ?, ?)", (inst, night, self.now(), by))
+            self.conn.execute("DELETE FROM our_raids WHERE inst = ? AND night = ?", (inst, night))
             theirs: dict[int, int] = {}
             for r in self.conn.execute("SELECT id, item_id, src, at, last_at, n FROM drops WHERE inst = ?", (inst,)).fetchall():
                 if self._night(r["at"]) == night:
@@ -501,10 +508,13 @@ class Store:
         return sum(theirs.values()), len({*theirs, *awarded, *noted})
 
     def clear_other_raid(self, inst: int, night: str) -> bool:
-        """It was our raid after all: its drops count again from the next upload that has them."""
+        """It was our raid after all, whether an officer marked it or an addon said it was another guild's:
+        its drops count again from the next upload that has them. False if it was neither."""
         with self.conn:
-            return self.conn.execute("DELETE FROM other_raids WHERE inst = ? AND night = ?",
-                                     (inst, night)).rowcount > 0
+            marked = self.conn.execute("DELETE FROM other_raids WHERE inst = ? AND night = ?", (inst, night)).rowcount > 0
+            said = self.conn.execute("INSERT OR IGNORE INTO our_raids(inst, night) SELECT inst, night FROM guild_raids "
+                                     "WHERE inst = ? AND night = ?", (inst, night)).rowcount > 0
+            return marked or said
 
     def _remember_elsewhere(self, item_id: int, inst: int, at: int, who_key: str = "") -> None:
         """Seen in another guild's raid (who_key: received by them). It leaves our loot, but not what we
@@ -559,34 +569,58 @@ class Store:
             receipts.append(g)
         return dataclasses.replace(up, receipts=receipts)
 
+    def _whose(self, up: Upload) -> Callable[[int | str | None, int, str | None], bool]:
+        """Whether something in the upload is from another guild's raid, by its raid (the instance's ID, or its
+        name for an award), time and the guild its addon noted. One without a guild goes with the rest of that
+        raid and night, when all of those are other guilds'."""
+        mine, marked, kept = self.milestone_settings().guild, self._other_raids(), self._our_raids()
+        theirs: dict[tuple[int | str | None, str], bool] = {}
+        for inst, at, guild in [*((d.inst, d.at, d.guild) for d in (*up.drops, *up.receipts)),
+                                *((aw.inst, aw.at, aw.guild) for aw in up.awards)]:
+            if mine and guild:
+                other, night = not milestones.same_guild(guild, mine), self._night(at)
+                for place in {inst, self._instance_name(inst) if isinstance(inst, int) else inst}:
+                    if place is not None:
+                        theirs[(place, night)] = theirs.get((place, night), True) and other
+                if other and isinstance(inst, int):
+                    self.conn.execute("INSERT OR IGNORE INTO guild_raids(inst, night, guild) VALUES(?, ?, ?)", (inst, night, guild))
+        marked |= {(name, night) for inst, night in marked if (name := self._instance_name(inst))}
+        kept |= {(name, night) for inst, night in kept if (name := self._instance_name(inst))}
+
+        def another(inst: int | str | None, at: int, guild: str | None) -> bool:
+            key = (inst, self._night(at))
+            if key in marked or key in kept or not mine:
+                return key in marked
+            return not milestones.same_guild(guild, mine) if guild else theirs.get(key, False)
+        return another
+
     def _without_other_raids(self, up: Upload) -> tuple[Upload, set[int]]:
-        """The upload without what dropped in raids marked as another guild's, and the items seen there:
-        an item's count goes down by its drops there, and awards made there are left out."""
-        others = self._other_raids()
-        if not others:
-            return up, set()
-        named = {(self._instance_name(inst), night) for inst, night in others}
+        """The upload without what dropped in another guild's raids (marked, or by the addon's word), and the
+        items seen there: an item's count goes down by its drops there, and awards made there are left out."""
+        another = self._whose(up)
         theirs: dict[int, int] = {}
         drops = []
         for d in up.drops:
-            if (d.inst, self._night(d.at)) in others:
+            if another(d.inst, d.at, d.guild):
                 theirs[d.id] = theirs.get(d.id, 0) + d.n
-                self._remember_elsewhere(d.id, d.inst, d.at)
+                if d.inst is not None:
+                    self._remember_elsewhere(d.id, d.inst, d.at)
             else:
                 drops.append(d)
         items = []
         for it in up.items:
             if it.id in theirs:
                 it = dataclasses.replace(it, seen=max(it.seen - theirs[it.id], 0))
-            elif it.seen == 0 and it.first is not None and (it.inst, self._night(it.first)) in others:
+            elif it.seen == 0 and it.first is not None and it.inst is not None and another(it.inst, it.first, None):
                 theirs[it.id] = 0  # only noted there
                 self._remember_elsewhere(it.id, it.inst, it.first)
             items.append(it)
-        awards = [aw for aw in up.awards if (aw.inst, self._night(aw.at)) not in named]
+        awards = [aw for aw in up.awards if not another(aw.inst, aw.at, aw.guild)]
         receipts = []
         for g in up.receipts:
-            if (g.inst, self._night(g.at)) in others:
-                self._remember_elsewhere(g.id, g.inst, g.at, g.who.strip().lower())
+            if another(g.inst, g.at, g.guild):
+                if g.inst is not None:
+                    self._remember_elsewhere(g.id, g.inst, g.at, g.who.strip().lower())
             else:
                 receipts.append(g)
         return dataclasses.replace(up, items=items, drops=drops, awards=awards, receipts=receipts), set(theirs)

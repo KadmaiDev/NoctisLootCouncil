@@ -14,9 +14,10 @@ FORMAT_VERSION = 1
 _LINK_NAME = re.compile(r"\|h\[(.*?)\]\|h")
 
 ITEM_FIELDS = ("link", "q", "first", "last", "seen", "inst", "handling", "note", "slot", "sub")
-DROP_FIELDS = ("id", "at", "src", "inst", "n")
-GOT_FIELDS = ("id", "who", "class", "at", "inst")  # who loot chat said received a drop
-AWARD_FIELDS = ("id", "link", "who", "class", "at", "how", "roll", "note", "inst", "boss", "nms", "nos", "tags")
+DROP_FIELDS = ("id", "at", "src", "inst", "n", "guild")  # guild: whose raid it was
+GOT_FIELDS = ("id", "who", "class", "at", "inst", "guild")  # who loot chat said received a drop
+AWARD_FIELDS = ("id", "link", "who", "class", "at", "how", "roll", "note", "inst", "boss", "nms", "nos", "tags",
+                "guild")
 UNDONE_FIELDS = ("id", "who", "at")  # an award taken back with /nlc undo: which one it was
 
 

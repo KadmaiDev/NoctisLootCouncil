@@ -552,3 +552,69 @@ def test_a_growing_saved_file_is_kept_once(store):
         upload(store, body)
         assert store.item_state(16805).drops == n
     assert store.conn.execute("SELECT COUNT(*) FROM drop_reports WHERE item_id = 16805").fetchone()[0] == 5
+
+
+def _guild_raid(guild, *, at=1_793_070_000, item=18000, who="Ilsa Marrow", some=False):
+    """An upload of one drop, who got it and its award, in a raid of `guild`; some: only the drop says so."""
+    said = {"guild": guild} if guild else {}
+    rest = {} if some else said
+    return {"uploader": "Kadmai Aetherveil", "instances": {"409": "Molten Core"}, "encounters": {"663": {"name": "Lucifron", "inst": 409}},
+            "items": {str(item): {"name": f"Item {item}", "q": 4, "seen": 1, "first": at, "last": at, "inst": 409, "from": {"e663": 1}}},
+            "drops": [{"id": item, "at": at, "src": "e663", "inst": 409, "n": 1, **said}],
+            "got": [{"id": item, "who": who, "at": at + 60, "inst": 409, **rest}],
+            "awards": [{"id": item, "who": who, "at": at + 50, "how": "ms", "inst": "Molten Core", **rest}]}
+
+
+def _both(a, b):
+    return {**a, "items": {**a["items"], **b["items"]}, **{k: a[k] + b[k] for k in ("drops", "got", "awards")}}
+
+
+def _counted(store):
+    return tuple(store.conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("drops", "receipts", "awards"))
+
+
+@pytest.mark.parametrize("some", [False, True])
+def test_a_raid_the_addon_says_was_another_guilds_isnt_ours(store, some):
+    store.set_milestone_settings(guild="Noctis")
+    for _ in range(2):  # the game sends its whole file each time
+        store.apply_upload(parse_upload(_guild_raid("Discouraged", some=some)), "discord:1", "Kadmai")
+        assert _counted(store) == (0, 0, 0)
+        state = store.item_state(18000)
+        assert state.origin == "other_raid" and not state.dropped
+    [(inst, _, night, theirs)] = store.raid_nights()
+    assert theirs
+    # An officer says it was ours: the next upload counts, and goes on counting.
+    assert store.clear_other_raid(inst, night) and not store.clear_other_raid(inst, night)
+    for _ in range(2):
+        store.apply_upload(parse_upload(_guild_raid("Discouraged", some=some)), "discord:1", "Kadmai")
+        assert _counted(store) == (1, 1, 1)
+    # And takes that back.
+    store.set_other_raid(inst, night)
+    store.apply_upload(parse_upload(_guild_raid("Discouraged", some=some)), "discord:1", "Kadmai")
+    assert _counted(store) == (0, 0, 0)
+
+
+def test_both_guilds_in_one_raid_on_one_night_are_told_apart(store):
+    store.set_milestone_settings(guild="Noctis")
+    ours = _guild_raid("noctis", item=16805, who="Doran Pike")
+    for body in (_both(_guild_raid("Discouraged"), ours), _guild_raid("Discouraged"), ours):
+        store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+        assert not store.has_dropped(18000)
+    assert store.has_dropped(16805) and _counted(store) == (1, 1, 1)
+    # What doesn't say whose it is counts as ours on such a night, as it always has.
+    store.apply_upload(parse_upload(_both(_both(_guild_raid("Discouraged"), ours), _guild_raid(None, item=17109))), "discord:1", "Kadmai")
+    assert store.has_dropped(17109)
+
+
+def test_without_a_guild_of_our_own_or_from_an_older_addon_everything_counts(store):
+    store.apply_upload(parse_upload(_guild_raid("Discouraged")), "discord:1", "Kadmai")
+    assert _counted(store) == (1, 1, 1)
+    store.set_milestone_settings(guild="Noctis")
+    store.apply_upload(parse_upload(_guild_raid(None, item=16805)), "discord:1", "Kadmai")
+    assert _counted(store) == (2, 2, 2)
+
+
+def test_a_guild_that_isnt_a_name_is_no_guild():
+    for junk in (7, "", "  ", "x" * 81, ["Noctis"]):
+        up = parse_upload(_guild_raid(junk))
+        assert up.drops[0].guild is up.receipts[0].guild is up.awards[0].guild is None and up.skipped == 0

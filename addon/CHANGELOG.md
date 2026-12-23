@@ -1,5 +1,9 @@
 # Changelog
 
+## Noctis Loot Council 1.0.2
+
+- **Raids with another guild are told apart.** Each drop, who received it and each award you make now say whose raid it was: the guild more than half the raid is in, or else the raid leader's. With companion 0.2.8, the guild's bot leaves another guild's raid out by itself, with nothing to mark afterwards.
+
 ## Noctis Loot Council 1.0.1
 
 - **Auto-invite.** `/nlc autoinvite on` and whoever whispers you "inv" or "invite" (on its own or in a sentence, "can I get an inv pls") gets a group invite. On for that character only, with a reminder at each login while it's on; `/nlc autoinvite off` stops it. `/nlc autoinvite words inv, invite, raid inv` changes the words (whole words only, so "inventory" doesn't count), `/nlc autoinvite guild` limits it to guild members (`anyone` puts it back). A full party becomes a raid first. Only while you lead the group, or assist in a raid; nothing is whispered back. **Post in guild chat** (or `/nlc autoinvite advertise`) puts "Raid invites: whisper me inv" in guild chat and turns auto-invite on; `/nlc autoinvite message <text>` changes the line. All of it is on the settings window's new Invites tab (and the first three on a raider's page).
