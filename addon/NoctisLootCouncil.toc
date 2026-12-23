@@ -34,6 +34,9 @@ LootWindow.lua
 MasterLooter.lua
 Options.lua
 DisenchantPrompt.lua
+Blessings.lua
+RaidCheck.lua
+RaidCheckWindow.lua
 Milestones.lua
 MilestonesChat.lua
 Logging.lua

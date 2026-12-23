@@ -67,6 +67,11 @@ function M.load(files, addonName)
     geterrorhandler = function() return function(err) M.errors[#M.errors + 1] = debug.traceback(tostring(err), 2) end end
     issecretvalue = function(x) return x == nil and false or rawequal(x, M.SECRET) end
     GetTime = function() return M.now end
+    -- Buffs: { name, id, seconds left, seconds it lasts } on a group member's table (`buffs`), who may
+    -- also be `offline`, `dead` or `far`. In a fight (M.combat) reading them throws, as on Forever.
+    M.combat = nil
+    InCombatLockdown = nil
+    C_Secrets = { ShouldAurasBeSecret = function() return M.combat == true end }
     time = function() return M.clock + math.floor(M.now) end
     local function Unit(unit)
         if unit == "player" then return M.player end
@@ -75,6 +80,16 @@ function M.load(files, addonName)
         if kind == "raid" and M.inRaid then return M.group[i] end
         if kind == "party" and not M.inRaid then return M.group[i + 1] end
     end
+    UnitIsConnected = function(unit) local u = Unit(unit) return u ~= nil and not u.offline end
+    UnitIsDeadOrGhost = function(unit) local u = Unit(unit) return u ~= nil and u.dead == true end
+    UnitIsVisible = function(unit) local u = Unit(unit) return u ~= nil and not u.far and not u.offline end
+    C_UnitAuras = { GetAuraDataByIndex = function(unit, i, filter)
+        if M.combat then error("Auras cannot be accessed when secret while tainted") end
+        local u = Unit(unit)
+        local b = u and filter == "HELPFUL" and u.buffs and u.buffs[i]
+        if not b then return nil end
+        return { name = b[1], spellId = b[2] or 1, expirationTime = b[3] and M.now + b[3] or 0, duration = b[4] or b[3] or 0 }
+    end }
     UnitName = function(unit)
         local u = Unit(unit)
         if u then return u[1], u[2] end

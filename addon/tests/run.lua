@@ -30,7 +30,7 @@ function printed() return table.concat(wow.printed, "\n") end
 
 function clearPrinted() wow.printed = {} end
 
-CASES = { "01_files.lua", "02_discovery.lua", "03_commands.lua", "04_rolls.lua", "05_sync.lua", "06_export.lua", "07_popup.lua", "08_council.lua", "09_council_window.lua", "10_loot_window.lua", "11_milestones.lua", "12_milestones_chat.lua", "13_preview.lua", "14_look.lua", "15_logging.lua", "16_share.lua", "17_options.lua", "18_disenchant_prompt.lua", "19_other_councils.lua", "20_invite.lua", "21_master_looter.lua" }
+CASES = { "01_files.lua", "02_discovery.lua", "03_commands.lua", "04_rolls.lua", "05_sync.lua", "06_export.lua", "07_popup.lua", "08_council.lua", "09_council_window.lua", "10_loot_window.lua", "11_milestones.lua", "12_milestones_chat.lua", "13_preview.lua", "14_look.lua", "15_logging.lua", "16_share.lua", "17_options.lua", "18_disenchant_prompt.lua", "19_other_councils.lua", "20_invite.lua", "21_master_looter.lua", "22_raid_check.lua" }
 for _, file in ipairs(CASES) do assert(loadfile("tests/cases/" .. file))() end
 
 for _, t in ipairs(tests) do

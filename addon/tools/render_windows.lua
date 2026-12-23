@@ -60,6 +60,18 @@ for _, step in ipairs(steps) do
         wow.inRaid = true
         wow.fire("GROUP_ROSTER_UPDATE")
         wow.wait(1)
+    elseif step == "raidcheck" then -- the raid's buffs, some missing
+        local F, M, W = { "Power Word: Fortitude", 1, 1500, 1800 }, { "Mark of the Wild", 2, 1500, 1800 }, { "Well Fed", 3, 700, 900 }
+        local K, E, I = { "Blessing of Kings", 4, 200, 300 }, { "Elixir of the Mongoose", 17538, 130, 3600 }, { "Arcane Intellect", 5, 1500, 1800 }
+        wow.player.buffs = { F, M, W, K, E, I }
+        wow.group[2].buffs, wow.group[3].buffs = { F, K, W, I }, { M, { "Flask of the Titans", 17626, 5000, 7200 } }
+        wow.group[4].buffs, wow.group[5].buffs, wow.group[6].offline = { F, M, K, I }, { M }, true
+        wow.group[#wow.group + 1] = { "Aldric", "Stone", class = "PALADIN", buffs = { F, M, K, W, E } }
+        wow.group[#wow.group + 1] = { "Pam", "Oakes", class = "PALADIN", buffs = { F, M, K, W, E } }
+        wow.group[#wow.group + 1] = { "Rolf", "Ember", class = "ROGUE", buffs = { F } }
+        wow.fire("CHAT_MSG_ADDON", "PLPWR", "SELF nn@333333333", "RAID", "Aldric Stone")
+        wow.fire("CHAT_MSG_ADDON", "PLPWR", "SELF nn@221222111", "RAID", "Pam Oakes")
+        wow.type("/nlc raidcheck")
     elseif step == "endpreview" then
         wow.type("/nlc preview off")
     elseif step == "raid" then -- a real raid, and officer notes with [LC]

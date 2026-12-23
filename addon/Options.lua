@@ -472,11 +472,16 @@ local function BuildWindows()
         p.sizeText:SetText(("%d%%"):format(floor(ns.WindowScale() * 100 + 0.5)))
         p.sizeDefault:SetShown(ns.db.scale ~= nil)
     end
-    p.widgets = { p.popup, p.auto, p.size }
+    p.check = Choice(p, { { "on", L["On my ready check"] }, { "off", L["When I ask"] } },
+        function() return ns.db.raidCheckOff and "off" or "on" end,
+        function(v) ns.RunQuietly("raidcheck", "ready " .. v) end)
+    p.widgets = { p.popup, p.auto, p.check, p.size }
     p.Fill = function(lay)
         lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
         lay.Next()
         lay.Setting(L["Loot master's window"], L["Opens when you loot a boss as loot master. /nlc show opens it any time."], p.auto)
+        lay.Next()
+        lay.Setting(L["Raid check"], L["Who is missing raid buffs, a flask or food. Opens when you start a ready check; /nlc raidcheck opens it any time."], p.check)
         lay.Next()
         lay.Setting(L["Window size"], L["The size of this addon's windows. Default: EllesmereUI's window scale if you use it, else 100%."], p.size)
     end
