@@ -211,3 +211,19 @@ test("our own assignments are read from PallyPower on this computer", function()
     eq(names(line(c, "bless3")), "Rolf Test")
     eq(names(line(c, "bless1")), "Kadmai Moonwhisper")
 end)
+
+test("on any ready check, when that's chosen, from the settings too", function()
+    local ns = raid({}, { who("PRIEST", "Pia", {}) })
+    wow.type("/nlc raidcheck ready any")
+    assert(printed():find("opens on any ready check, whoever starts it.", 1, true), printed())
+    wow.fire("READY_CHECK", "Pia Test", 30)
+    assert(window():IsShown())
+    window():Hide()
+    ns.ShowOptions("windows")
+    for _, f in ipairs(wow.frames) do
+        if f.kind == "Button" and f:IsVisible() and f:GetText() == "My ready check" then f:Click() break end
+    end
+    eq(ns.db.raidCheckAny, nil)
+    wow.fire("READY_CHECK", "Pia Test", 30)
+    assert(not window():IsShown())
+end)

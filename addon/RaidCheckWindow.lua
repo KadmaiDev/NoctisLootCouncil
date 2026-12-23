@@ -1,7 +1,7 @@
 -- The raid check's window: a line for each buff, flasks and food, with who is missing it. It
 -- follows the raid while it's open (every 2 seconds), and keeps what it last saw during a fight,
 -- when the game hides buffs. Opens with /nlc raidcheck, the button in the loot master's window, or
--- a ready check we started.
+-- a ready check: ours, or anyone's if that's chosen.
 local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
@@ -156,9 +156,9 @@ function ns.ShowRaidCheck()
     Follow()
 end
 
--- Our own ready check: the moment to look.
+-- A ready check: the moment to look. Ours alone, unless any is chosen.
 ns.On("READY_CHECK", function(who)
     if ns.previewing or ns.db.raidCheckOff or ns.BuffsHidden() then return end
     local me = ns.NameKey(ns.PlayerName())
-    if me and ns.NameKey(who) == me then ns.ShowRaidCheck() end
+    if ns.db.raidCheckAny or me and ns.NameKey(who) == me then ns.ShowRaidCheck() end
 end)

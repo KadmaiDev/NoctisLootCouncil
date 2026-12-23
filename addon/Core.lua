@@ -110,7 +110,7 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     milestones = "table", logging = "boolean", loggingOurs = "boolean", got = "table", secondMainOff = "boolean",
     councils = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
     inviteGuildOnly = "boolean", inviteAdvert = "string",
-    raidCheckOff = "boolean" }
+    raidCheckOff = "boolean", raidCheckAny = "boolean" }
 ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "number", seen = "number",
     from = "table", inst = "number", handling = "string", note = "string",
     slot = "string", sub = "string" }

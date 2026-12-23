@@ -55,7 +55,7 @@ Tiers are worked out when the time is up, from the loot log as it is then: a win
 | `/nlc secondms on\|off` | the second main spec rule (on: the guild's rule) |
 | `/nlc undo` | remove your last award (from Discord's #loot-log too, after the next upload) |
 | `/nlc disenchanter [First Last\|none]` | who items nobody wants go to (the Disenchant button) |
-| `/nlc raidcheck [First Last\|ready on\|ready off]` | who is missing raid buffs, a flask or food (or one raider's buffs with their numbers; or whether it opens on your ready checks) |
+| `/nlc raidcheck [First Last\|ready on\|ready any\|ready off]` | who is missing raid buffs, a flask or food (or one raider's buffs with their numbers; or whether it opens on your ready checks, or anyone's) |
 | `/nlc masterlooter [me\|First Last\|off]` | as the group's leader, make someone master looter (`off`: group loot). The game has no menu for it; the button is over the drops in the loot master's window |
 | `/nlc trials [rank, rank]` | the guild ranks that are trials (default: any rank with "trial" in its name) |
 | `/nlc popup on\|off` | the Main spec / Off spec / Pass pop-up |

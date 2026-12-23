@@ -252,9 +252,13 @@ end
 ns.Command("raidcheck", function(text)
     text = (text or ""):match("^%s*(.-)%s*$")
     local word, rest = text:lower():match("^(%S*)%s*(.-)$")
-    if word == "ready" and (rest == "on" or rest == "off" or rest == "") then
-        if rest ~= "" then ns.db.raidCheckOff = rest == "off" or nil end
-        ns.Say(ns.db.raidCheckOff and L["The raid check won't open by itself."] or L["The raid check opens when you start a ready check."])
+    if word == "ready" and (rest == "on" or rest == "any" or rest == "off" or rest == "") then
+        if rest ~= "" then
+            ns.db.raidCheckOff = rest == "off" or nil
+            ns.db.raidCheckAny = rest == "any" or nil
+        end
+        ns.Say(ns.db.raidCheckOff and L["The raid check won't open by itself."] or ns.db.raidCheckAny and L["The raid check opens on any ready check, whoever starts it."]
+            or L["The raid check opens when you start a ready check."])
     elseif text == "" then
         ns.ShowRaidCheck()
     else -- one raider's buffs, with their numbers: for one the check doesn't know
@@ -266,4 +270,4 @@ ns.Command("raidcheck", function(text)
         for i, a in ipairs(buffs) do names[i] = a.id and ("%s (%d)"):format(a.name, a.id) or a.name end
         ns.Say(L["%s has: %s"]:format(m.name, #names > 0 and table.concat(names, ", ") or L["no buffs"]))
     end
-end, L["[First Last|ready on|off]: who is missing raid buffs, a flask or food (or one raider's buffs; or open on your ready checks)"])
+end, L["[First Last|ready on|any|off]: who is missing raid buffs, a flask or food (or one raider's buffs; or open on your ready checks, or anyone's)"])
