@@ -101,9 +101,14 @@ end
 local promised = {}
 function ns.PromisedAwards() return ns.previewing and {} or promised end
 
+-- Returns when we first heard of it, if we had.
 local function Settled(key)
     for i = #promised, 1, -1 do
-        if promised[i].key == key then table.remove(promised, i) Refresh() end
+        if promised[i].key == key then
+            local p = table.remove(promised, i)
+            Refresh()
+            return p.at
+        end
     end
 end
 
@@ -115,7 +120,7 @@ ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note,
     if not id or not who or not HOW[how] or not InTime(at, OLDEST) then return end
     local key = Key(id, who, at)
     heard["LA" .. key] = time()
-    Settled(key)
+    local since = Settled(key)
     if m.unit ~= "player" then ns.DropLater("LA" .. key) end
     local log = ns.db.log
     if Find(log, key) or Find(ns.db.undone, key) then return end
@@ -125,7 +130,7 @@ ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note,
     while n > 0 and log[n].at > at do n = n - 1 end -- the log is in time order
     table.insert(log, n + 1, { id = id, link = Text(link), who = who, class = Text(class), at = at, how = how,
         roll = tonumber(roll), note = Text(note), inst = Text(inst), boss = Text(boss), nms = tonumber(nms),
-        nos = tonumber(nos), tags = Text(tags), by = by })
+        nos = tonumber(nos), tags = Text(tags), by = by, heard = by and since })
     Refresh()
 end)
 
@@ -149,7 +154,13 @@ ns.OnMessage("E", function(m, _, winner, id, at)
     if ns.previewing or not ns.db or not winner or not id or not at then return end -- called off, or an older addon
     if m.unit == "player" or m.key == ns.NameKey(ns.PlayerName()) or not ns.MayRunLoot(m.unit) then return end
     local key = Key(id, winner, at)
-    if Find(ns.db.log, key) or Find(ns.db.undone, key) then return end -- the award was here first
+    local i = Find(ns.db.log, key)
+    if i then -- the award was here first
+        local e = ns.db.log[i]
+        if e.by and not e.heard then e.heard = time() Refresh() end
+        return
+    end
+    if Find(ns.db.undone, key) then return end
     for _, p in ipairs(promised) do if p.key == key then return end end
     promised[#promised + 1] = { id = id, who = winner, at = time(), key = key }
     Refresh()

@@ -71,7 +71,8 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --         class = "WARLOCK"|nil, at = time(), how = "ms"|"ms2"|"os"|"council"|"de" (disenchant), roll|nil,
 --         note = council reason or the winner's bid|nil, inst = raid name|nil, boss = boss name|nil,
 --         nms, nos = how many wanted it main spec / off spec|nil,
---         by = "First Last"|nil: whose addon awarded it, if not ours (Share.lua) }
+--         by = "First Last"|nil: whose addon awarded it, if not ours (Share.lua),
+--         heard = time()|nil: when we heard of one that isn't ours, by our own clock (at is by theirs) }
 --   undone = { { id = itemID, who, at } }, -- awards taken back with /nlc undo, so the bot removes them too
 --   drops = { { id = itemID, at = time(), src|nil, inst|nil, n = copies } }, -- each sighting that added to an item's count, for the bot to merge officers' uploads
 --   got = { { id = itemID, who = "First Last", class|nil, at = time(), inst = instanceID } }, -- who loot chat said received a raid drop, oldest first
@@ -114,7 +115,7 @@ ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "numb
 local ENCOUNTER_FIELDS = { name = "string", inst = "number", src = "string" }
 local LOG_FIELDS = { id = "number", link = "string", who = "string", class = "string", at = "number",
     how = "string", roll = "number", note = "string", inst = "string", boss = "string", nms = "number", nos = "number",
-    tags = "string", by = "string", drop = "number" }
+    tags = "string", by = "string", drop = "number", heard = "number" }
 ns.LOG_FIELDS = LOG_FIELDS
 local DROP_FIELDS = { id = "number", at = "number", src = "string", inst = "number", n = "number" }
 local GOT_FIELDS = { id = "number", who = "string", class = "string", at = "number", inst = "number" }

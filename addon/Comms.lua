@@ -9,7 +9,7 @@
 -- A message is a kind and its fields, separated by tabs: "B\t12\tms\tBIS,Sidegrade\tnote".
 -- Tabs and line breaks inside a field are escaped. Under 255 bytes, the game's limit.
 --
--- Raid-wide (RAID or PARTY): the session start, the vote starting, and the end. Bids and
+-- Raid-wide (RAID or PARTY): the session start, the vote starting, that it's still going, and the end. Bids and
 -- votes go by WHISPER to the loot master and each council member only, so other raiders'
 -- addons never see them. They never go raid-wide: if a whisper can't be sent (the name format
 -- Forever wants for a whisper isn't known yet), the sender is told, and a bid becomes a roll.

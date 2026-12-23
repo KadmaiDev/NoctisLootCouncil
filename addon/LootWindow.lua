@@ -23,6 +23,7 @@ local pickRows = {}                        -- the picker's names
 local picking                              -- nil, or { drop = drop|nil }: who disenchants is being picked
 local tab = "drops"
 local tick = 0
+local CLOCKS = 24 * 3600                   -- the oldest award taken from another PC (Share.lua)
 
 -- Is the player the one handing out loot? Master looter if the game says so, else the
 -- group's leader. Forever's Master Loot API is to be checked on launch night.
@@ -49,13 +50,14 @@ end
 -- goes to that drop (award.drop is its time); any other (a command, or another loot master's,
 -- shared) to the oldest drop of that item, looted before it, with a copy left, from the boss
 -- it names if one has. So a drop of two copies stays open after the first is handed out.
+-- Before it by our clock: a shared award's own time is by its loot master's, which may be behind.
 -- drop -> { award, ... }
 local function Handed()
     local out, list, log = {}, ns.tonight, ns.db.log
     for _, drop in ipairs(list) do out[drop] = {} end
     if #list == 0 then return out end
     local first, start = list[1].at, #log + 1
-    while start > 1 and log[start - 1].at >= first do start = start - 1 end
+    while start > 1 and log[start - 1].at >= first - CLOCKS do start = start - 1 end
     local loose = {}
     for i = start, #log do
         local e, placed = log[i], false
@@ -75,7 +77,7 @@ local function Handed()
     for _, e in ipairs(loose) do
         local best
         for _, drop in ipairs(list) do
-            if drop.id == e.id and drop.at <= e.at and #out[drop] < drop.n then
+            if drop.id == e.id and drop.at <= (e.heard or e.at) and #out[drop] < drop.n then
                 if e.boss and drop.boss == e.boss then best = drop break end
                 best = best or drop
             end

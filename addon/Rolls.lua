@@ -40,7 +40,7 @@ local CHAT_MAX = 255     -- the longest line raid chat takes
 -- The roll running now: { link, id, sid, round, tied = { [key] = true }|nil, rolls = { [key] = entry },
 -- only = { [key] = true }|nil (a roll-off: only these count, all as equals), onAward = fn|nil }
 local current
-local others     -- another loot master's item (below)
+local others = {} -- other loot masters' items (below)
 local token = 0  -- each round's timer checks it's still the round it was started for
 local sessions = 0
 
@@ -423,7 +423,7 @@ function ns.CurrentRoll() return current end
 
 -- Forgets the running roll without a word (the preview ending).
 function ns.DropRoll()
-    current, token, others = nil, token + 1, nil
+    current, token, others = nil, token + 1, {}
     Changed()
 end
 
@@ -481,9 +481,11 @@ end
 ---------------------------------------------------------------------------
 -- Another loot master's item
 ---------------------------------------------------------------------------
--- What another leader or assistant has running, from their messages, so two never take the same
--- rolls for different items: { sid, key, name, id, link, untilAt }. Ends with their E, by a time
--- limit (a lost E), or with them leaving the group.
+-- What other leaders and assistants have running, from their messages, so two never take the same
+-- rolls for different items: [name key] = { sid, name, id, link, untilAt }. One ends with its
+-- loot master's E, by a time limit (a lost E), or with them leaving the group. A council that
+-- waits for its loot master with no clock says so every STILL seconds (H, Council.lua), and so
+-- does whatever is running when someone comes in or reloads.
 local HOLD_ROLL = 180          -- a roll with a tie or two
 local HOLD_BIDS = 60           -- after a council's bids should have closed
 local HOLD_VOTE = 60           -- after a vote should have ended
@@ -508,11 +510,12 @@ local function Hold(m, sid, seconds, link, id)
     if ns.previewing or m.unit == "player" or m.key == ns.NameKey(ns.PlayerName()) or not ns.MayRunLoot(m.unit) then return end
     sid = tonumber(sid)
     if not sid then return end
-    if others and others.key == m.key and others.sid == sid then
-        others.untilAt = time() + seconds
+    local o = others[m.key]
+    if o and o.sid == sid then
+        o.untilAt = time() + seconds
     elseif link then
-        others = { sid = sid, key = m.key, name = m.name, id = id, link = link, untilAt = time() + seconds }
-        Clash(m, link)
+        others[m.key] = { sid = sid, name = m.name, id = id, link = link, untilAt = time() + seconds }
+        return true
     end
 end
 
@@ -521,10 +524,10 @@ ns.OnMessage("S", function(m, sid, a, kind, seconds, _, _, link)
     local item = tonumber(a) and ns.db.items[tonumber(a)]
     if kind == "roll" then
         link = a
-        Hold(m, sid, seconds + HOLD_ROLL, link, ns.ItemID(link))
+        if Hold(m, sid, seconds + HOLD_ROLL, link, ns.ItemID(link)) then Clash(m, link) end
     elseif kind == "council" then
         link = (link and link ~= "" and link) or (item and item.link) or ("item:" .. tostring(a))
-        Hold(m, sid, seconds + HOLD_BIDS, link, tonumber(a))
+        if Hold(m, sid, seconds + HOLD_BIDS, link, tonumber(a)) then Clash(m, link) end
     end
 end)
 
@@ -534,15 +537,50 @@ ns.OnMessage("P", function(m, sid, phase, seconds)
     elseif phase == "rolloff" or phase == "tie" then Hold(m, sid, (seconds or 30) + HOLD_ROLLOFF) end
 end)
 
-ns.OnMessage("E", function(m, sid)
-    if others and others.key == m.key and others.sid == tonumber(sid) then others = nil end
+-- Still on it: H sid, itemID. News to us if we came in, or reloaded, since it started.
+ns.OnMessage("H", function(m, sid, id)
+    id = tonumber(id)
+    if not id then return end
+    local item = ns.db.items[id]
+    Hold(m, sid, HOLD_ROLL, item and item.link or "item:" .. id, id)
 end)
 
--- What another loot master is running now, if anything.
-function ns.OtherLoot()
-    if others and (time() > others.untilAt or not ns.GroupMember(others.name)) then others = nil end
-    return others
+ns.OnMessage("E", function(m, sid)
+    local o = others[m.key]
+    if o and o.sid == tonumber(sid) then others[m.key] = nil end
+end)
+
+-- What another loot master is running now, if anything: this item, if one is given.
+function ns.OtherLoot(id)
+    local found
+    for key, o in pairs(others) do
+        if time() > o.untilAt or not ns.GroupMember(o.name) then
+            others[key] = nil
+        elseif id == nil or o.id == id then
+            found = o
+        end
+    end
+    return found
 end
+
+-- Tells the group what we're running. Its item goes along, for whoever missed the start.
+function ns.StillOn()
+    local s = ns.CouncilSession and ns.CouncilSession()
+    if not (s and s.mine and s.phase ~= "done") then s = nil end
+    local sid, id = s and s.sid or current and current.sid, s and s.id or current and current.id
+    if sid and id and not ns.previewing then ns.Broadcast("H", sid, id) end
+end
+
+-- Someone's addon has just loaded (its hello, Share.lua): told once for all who come in together.
+local telling
+ns.OnMessage("LH", function(m)
+    if telling or m.unit == "player" or not (C_Timer and C_Timer.After) then return end
+    telling = true
+    C_Timer.After(2, function()
+        telling = nil
+        ns.StillOn()
+    end)
+end)
 
 -- Starts the item's lane: the council for a council item (unless `how` is "roll"), else a
 -- roll. Returns false if something is already running: a roll, or a council (whose bids are
@@ -667,8 +705,8 @@ function ns.Disenchant(id, link, drop)
         ns.Say(L["%s is still being decided: call it off first."]:format(link))
         return
     end
-    local o = ns.OtherLoot()
-    if o and o.id == id then
+    local o = ns.OtherLoot(id)
+    if o then
         ns.Say(L["%s is running %s: wait for it to end."]:format(o.name, link))
         return
     end
@@ -682,7 +720,9 @@ function ns.Disenchant(id, link, drop)
         ns.Say(L["%s isn't in the group: set another disenchanter with /nlc disenchanter."]:format(name))
         return
     end
-    ns.LogAward({ id = id, link = link, who = m.name, how = "de" }, m.unit, drop)
+    local award = ns.LogAward({ id = id, link = link, who = m.name, how = "de" }, m.unit, drop)
+    -- At once, as a roll's end does: the award itself may be queued. (No session: 0.)
+    ns.Broadcast("E", 0, award.who, award.id, award.at)
     ns.Announce(L["%s goes to %s to disenchant."]:format(link, m.name))
     if ns.RollChanged then ns.RollChanged() end
     return true

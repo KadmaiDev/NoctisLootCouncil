@@ -64,6 +64,7 @@ An award (`log` entry):
 | `nms`, `nos` | number / nil | how many wanted it main spec / off spec |
 | `by` | string / nil | whose addon made the award, if not this one's (the companion doesn't send it) |
 | `drop` | number / nil | the time of the drop in the loot master's window it was given from (addon 1.0 on; the companion doesn't send it) |
+| `heard` | number / nil | when this addon heard of an award another one made, by its own clock (addon 1.0.1 on; the companion doesn't send it) |
 
 Since addon 0.1.8 the addons in a raid share their awards and `undone` entries (`addon/Share.lua`), so
 `log` holds the whole guild's awards of the night on every PC that was there, each with the winner, item

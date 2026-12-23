@@ -39,6 +39,7 @@ local WARN = 10
 local CONFIRM = 5      -- seconds to wait for the loot master's addon to take a bid or vote
 local LATE = 60        -- how long past its time a council member's copy of a step waits for the next
 local ROLLOFF_HOLD = 180
+local STILL = 120      -- how often a council with no clock says it's still going
 ns.CONFIRM = CONFIRM
 ns.BID_TAGS = { L["BIS"], L["Big upgrade"], L["Sidegrade"], L["Situational"] }
 ns.NOTE_MAX = 60
@@ -390,9 +391,16 @@ end
 -- off-spec roll-off's roll goes in the log too, as a roll item's does.
 -- Back to the vote with no clock, for the loot master to award it from the window (or /nlc
 -- award), roll off again, or call it off. Council members' windows follow.
+-- It may take the loot master a while: the others' addons are told it's still going, or they'd
+-- take it for over (and hand the item out).
 local function BackToVote(s)
     Phase(s, "vote")
     ns.Broadcast("P", s.sid, "vote", "", s.pool or "ms")
+    local function Still()
+        ns.StillOn()
+        After(STILL, Still)
+    end
+    After(STILL, Still)
 end
 
 function ns.CouncilAward(candKey, reason, roll)
@@ -741,6 +749,13 @@ ns.OnMessage("P", function(m, sid, phase, seconds, pool)
         Expires(s, ROLLOFF_HOLD)
         Phase(s, "rolloff")
     end
+end)
+
+-- Still on it (a council waiting for its loot master, with no clock).
+ns.OnMessage("H", function(m, sid)
+    local s = session
+    if not s or s.mine or s.phase == "done" or tonumber(sid) ~= s.sid or m.key ~= ns.NameKey(s.lm) then return end
+    if time() + ROLLOFF_HOLD > (s.expires or 0) then Expires(s, ROLLOFF_HOLD) end
 end)
 
 -- The loot master's addon has taken our vote message with this number.

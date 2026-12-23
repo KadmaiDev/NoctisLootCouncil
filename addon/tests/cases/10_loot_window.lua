@@ -471,3 +471,81 @@ test("the end of our own roll names the award, and a roll called off names none"
     eq(e[4], "17109")
     eq(e[5], tostring(award.at))
 end)
+
+test("an award heard of first stays on its drop when it comes, though its loot master's clock is behind ours", function()
+    local SEREN = { "Seren", "Vale", rank = "Officer", class = "PRIEST", assist = true }
+    -- The end first, as it should be, or the award first; a minute behind, or two hours.
+    for _, behind in ipairs({ 60, 7200 }) do
+        for _, awardFirst in ipairs({ false, true }) do
+            local ns = lootBoss()
+            wow.raid({ VESPERA, ODO, BRAN, SEREN })
+            wow.type("/nlc disenchanter Bran Holloway")
+            local drop = dropRow(GLOVES).drop
+            wow.wait(30)
+            local at = time() - behind -- before the drop, by our clock
+            local function ended() wow.message("Seren Vale", "RAID", "E", 4242, "Vespera Ashward", 16805, at) end
+            local function award()
+                wow.message("Seren Vale", "RAID", "LA", "Noctis", 16805, GLOVES, "Vespera Ashward", "WARLOCK", at, "ms", 90)
+            end
+            if awardFirst then award() ended() else ended() award() end
+            eq(#ns.PromisedAwards(), 0)
+            eq(ns.CopiesLeft(drop), 0)
+            ns.Disenchant(16805, GLOVES, drop)
+            eq(#ns.db.log, 1)
+            eq(ns.db.log[1].at, at, "the award keeps its own time: it's how the bot knows it")
+        end
+    end
+end)
+
+test("a shared award from before the drop, never heard of here, isn't taken for the new drop's", function()
+    local ns = lootBoss()
+    wow.raid({ VESPERA, { "Seren", "Vale", rank = "Officer", class = "PRIEST", assist = true } })
+    wow.message("Seren Vale", "RAID", "LA", "Noctis", 16805, GLOVES, "Vespera Ashward", "WARLOCK", time() - 3000, "ms", 90)
+    eq(ns.CopiesLeft(dropRow(GLOVES).drop), 1)
+end)
+
+test("Disenchant tells the other loot masters at once which copy is gone", function()
+    local ns = lootBoss()
+    wow.type("/nlc disenchanter Bran Holloway")
+    ns.Disenchant(16805, GLOVES, dropRow(GLOVES).drop)
+    local e = wow.messages("E")[1]
+    eq(e[3], "Bran Holloway")
+    eq(e[4], "16805")
+    eq(e[5], tostring(ns.db.log[1].at))
+end)
+
+test("Disenchant waits for a council that waits for its loot master, however long, and one we came in on", function()
+    local SEREN = { "Seren", "Vale", rank = "Officer", class = "PRIEST", assist = true }
+    local DORAN = { "Doran", "Pike", rank = "Officer", class = "WARRIOR", assist = true }
+    local ns = lootBoss()
+    wow.raid({ VESPERA, ODO, BRAN, SEREN, DORAN })
+    wow.type("/nlc disenchanter Bran Holloway")
+    local drop = dropRow(GLOVES).drop
+    wow.message("Seren Vale", "RAID", "S", 4242, 16805, "council", 30, "Seren Vale", "Seren Vale", GLOVES, "k")
+    wow.message("Seren Vale", "RAID", "P", 4242, "vote", "", "ms")
+    for _ = 1, 10 do -- twenty minutes
+        wow.wait(120)
+        wow.message("Seren Vale", "RAID", "H", 4242, 16805)
+    end
+    -- A third loot master's item, started and ended meanwhile, doesn't make us forget it.
+    wow.message("Doran Pike", "RAID", "S", 77, CHOKER, "roll", 30)
+    ns.Disenchant(16805, GLOVES, drop)
+    eq(#ns.db.log, 0)
+    wow.message("Doran Pike", "RAID", "E", 77, "")
+    ns.Disenchant(16805, GLOVES, drop)
+    eq(#ns.db.log, 0)
+    wow.message("Seren Vale", "RAID", "E", 4242, "")
+    assert(ns.Disenchant(16805, GLOVES, drop))
+
+    -- We never heard it start (a reload): H names the item.
+    ns = lootBoss()
+    wow.raid({ VESPERA, ODO, BRAN, SEREN })
+    wow.type("/nlc disenchanter Bran Holloway")
+    wow.message("Vespera Ashward", "RAID", "H", 1, 16805) -- doesn't run the loot
+    eq(ns.OtherLoot(), nil)
+    wow.message("Seren Vale", "RAID", "H", 4242, 16805)
+    ns.Disenchant(16805, GLOVES, dropRow(GLOVES).drop)
+    eq(#ns.db.log, 0)
+    wow.wait(181) -- they went quiet (a crash): free again
+    assert(ns.Disenchant(16805, GLOVES, dropRow(GLOVES).drop))
+end)
