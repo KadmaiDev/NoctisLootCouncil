@@ -6,7 +6,7 @@ local ns = NoctisLootCouncilNS -- the loot addon's, which this one needs
 if not ns then return end
 local L = ns.L
 
-local ipairs, type, concat, max, ceil = ipairs, type, table.concat, math.max, math.ceil
+local ipairs, type, concat, max, ceil, floor = ipairs, type, table.concat, math.max, math.ceil, math.floor
 
 local WIDTH, PAD, EVERY = 660, 16, 2
 local NAMES_X, TELL_W, FROM_W = 220, 90, 150
@@ -53,43 +53,40 @@ end
 -- A giver by first name, in their class's colour.
 local function First(m) return ns.ClassName(m.unit, m.name:match("^%S+") or m.name, m.class) end
 
--- Who needs a repair, and whose addon hasn't said (the first few by name).
-local MOST_UNKNOWN = 8
+-- Names, each by `write`: all of them up to `most`, else the first few and how many more, so the window
+-- fits the screen with a whole raid missing everything ("Tell the raid" names everyone).
+local MOST = 8
+local function Some(list, most, write)
+    local shown, out = #list > most and most - 2 or #list, {}
+    for i = 1, shown do out[i] = write(list[i]) end
+    local text = concat(out, ", ")
+    return shown < #list and L["%s and %d more"]:format(text, #list - shown) or text
+end
+
+local function Name(m) return ns.ClassName(m.unit, m.name, m.class) end
+
+-- Who needs a repair, and whose addon hasn't said.
 local function Worn(line)
-    local names, unknown = {}, {}
-    for i, m in ipairs(line.missing) do names[i] = ("%s %s"):format(ns.ClassName(m.unit, m.name, m.class), line.detail[m]) end
-    for i, m in ipairs(line.unknown) do
-        if i <= MOST_UNKNOWN then unknown[i] = ns.ClassName(m.unit, m.name, m.class) end
-    end
-    local out = #names > 0 and concat(names, ", ") or L["Nobody needs a repair"]
-    if #unknown == 0 then return #names > 0 and out or nil, false end
-    local text = concat(unknown, ", ")
-    if #line.unknown > MOST_UNKNOWN then text = L["%s and %d more"]:format(text, #line.unknown - MOST_UNKNOWN) end
-    return out .. "\n" .. L["No answer from: %s"]:format(text), true
+    local names = #line.missing > 0 and Some(line.missing, MOST, function(m) return ("%s %s"):format(Name(m), line.detail[m]) end)
+    if #line.unknown == 0 then return names or nil, false end
+    return (names or L["Nobody needs a repair"]) .. "\n" .. L["No answer from: %s"]:format(Some(line.unknown, MOST, Name)), true
 end
 
 local function Names(line)
     if line.key == "repair" then return Worn(line) end
-    local names, soon = {}, {}
-    for i, m in ipairs(line.missing) do names[i] = ns.ClassName(m.unit, m.name, m.class) end
-    if line.jobs and #line.jobs > 1 then -- several paladins give it: whose each one is
-        names = {}
+    local out = #line.missing > 0 and Some(line.missing, MOST, Name) or nil
+    if out and line.jobs and #line.jobs > 1 then -- several paladins give it: whose each one is
+        local names = {}
         for _, job in ipairs(line.jobs) do
-            local theirs = {}
-            for i, m in ipairs(job.missing) do theirs[i] = ns.ClassName(m.unit, m.name, m.class) end
-            if #theirs > 0 then names[#names + 1] = L["%s: %s"]:format(First(job.by), concat(theirs, ", ")) end
+            if #job.missing > 0 then
+                names[#names + 1] = L["%s: %s"]:format(First(job.by), Some(job.missing, max(3, floor(MOST / #line.jobs)), Name))
+            end
         end
-        names = { concat(names, "; ") ~= "" and concat(names, "; ") or nil }
+        out = concat(names, "; ")
     end
-    for i, s in ipairs(line.soon) do
-        soon[i] = L["%s (%d min)"]:format(ns.ClassName(s[1].unit, s[1].name, s[1].class), s[2])
-    end
-    local out = #names > 0 and concat(names, ", ") or nil
-    if #soon > 0 then
-        local text = L["Running out: %s"]:format(concat(soon, ", "))
-        out = out and out .. "\n" .. text or text
-    end
-    return out, #soon > 0 and #names > 0
+    if #line.soon == 0 then return out, false end
+    local text = L["Running out: %s"]:format(Some(line.soon, MOST, function(s) return L["%s (%d min)"]:format(Name(s[1]), s[2]) end))
+    return out and out .. "\n" .. text or text, out ~= nil
 end
 
 local function Fill()

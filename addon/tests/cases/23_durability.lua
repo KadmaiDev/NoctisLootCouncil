@@ -124,7 +124,7 @@ test("durability: not asked during a fight, and a long list of no answers is cut
     for i = 1, 12 do mates[i] = mate("R" .. string.char(96 + i)) end
     raid(unpack(mates))
     wow.type("/nlc raidcheck")
-    assert(plain(row().names):find("No answer from: Ra Test, Rb Test, .*, Rh Test and 4 more$"), plain(row().names))
+    assert(plain(row().names):find("No answer from: Ra Test, Rb Test, Rc Test, Rd Test, Re Test, Rf Test and 6 more$"), plain(row().names))
     wow.combat = true
     wow.wait(60)
     eq(said(NEW), "R")

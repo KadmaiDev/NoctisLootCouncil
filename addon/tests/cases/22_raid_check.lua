@@ -323,3 +323,23 @@ test("in the preview: what was told before it started over doesn't put the new s
     wow.wait(6)
     eq(row("Fortitude").count:GetText(), "7/8")
 end)
+
+test("a whole raid of 40 without anything still fits the screen; telling the raid names everyone", function()
+    local members = { who("PRIEST", "Pia", {}), who("DRUID", "Dru", {}), who("MAGE", "Mia", {}), who("PALADIN", "Pal", {}), who("PALADIN", "Pam", {}) }
+    for i = 6, 39 do members[i] = who("WARRIOR", "W" .. string.char(64 + i % 26 + 1) .. string.char(97 + math.floor(i / 26)), {}) end
+    raid({}, members)
+    wow.fire("CHAT_MSG_ADDON", "PLPWR", "SELF nn@300000000", "RAID", "Pal Test")
+    wow.fire("CHAT_MSG_ADDON", "PLPWR", "SELF nn@033333333", "RAID", "Pam Test")
+    wow.type("/nlc raidcheck")
+    for _, m in ipairs(members) do wow.fire("CHAT_MSG_ADDON", "LibDRBLT", "12,3", "RAID", m[1] .. " Test") end
+    wow.wait(2)
+    eq(row("Fortitude").count:GetText(), "0/40")
+    assert(row("Fortitude").names:GetText():find("and 34 more", 1, true), row("Fortitude").names:GetText())
+    assert(row("Blessing of Kings").names:GetText():find("; ", 1, true))
+    assert(window():GetHeight() < 768, "as tall as " .. window():GetHeight())
+    row("Fortitude").tell:Click()
+    local said = {}
+    for _, m in ipairs(wow.sent) do said[#said + 1] = m[1] end
+    said = table.concat(said, "\n")
+    for _, m in ipairs(members) do assert(said:find(m[1] .. " Test", 1, true), m[1]) end
+end)

@@ -72,6 +72,36 @@ for _, step in ipairs(steps) do
         wow.fire("CHAT_MSG_ADDON", "PLPWR", "SELF nn@333333333", "RAID", "Aldric Stone")
         wow.fire("CHAT_MSG_ADDON", "PLPWR", "SELF nn@221222111", "RAID", "Pam Oakes")
         wow.type("/nlc raidcheck")
+    elseif step == "raidcheck20" or step == "raidcheck20bad" then -- 20 people: a usual night, or hardly anyone ready
+        local bad = step == "raidcheck20bad"
+        local F, M, W = { "Prayer of Fortitude", 1, 1500, 1800 }, { "Gift of the Wild", 2, 1500, 1800 }, { "Well Fed", 3, 700, 900 }
+        local K, V, E, I = { "Blessing of Kings", 4, 700, 900 }, { "Blessing of Wisdom", 7, 700, 900 }, { "Elixir of the Mongoose", 17538, 3000, 3600 }, { "Arcane Brilliance", 5, 1500, 1800 }
+        local people = {}
+        for i, who in ipairs({ "Seren Vale PRIEST", "Odo Fenwick MAGE", "Doran Pike WARRIOR", "Ilsa Marrow WARLOCK", "Corvin Dusk ROGUE",
+            "Bran Holloway PALADIN", "Mira Thornfield SHAMAN", "Tobin Ashgrove WARRIOR", "Vespera Ashward MAGE", "Aldric Stone PALADIN",
+            "Hesper Quill PRIEST", "Rolf Ember ROGUE", "Wren Hollowell DRUID", "Garrick Thane WARRIOR", "Lysa Brightwater HUNTER",
+            "Percival Oakes WARLOCK", "Nadia Frostmere MAGE", "Jorah Blackwood HUNTER", "Tamsin Redfern SHAMAN" }) do
+            local first, last, class = who:match("(%S+) (%S+) (%S+)")
+            local melee = class == "WARRIOR" or class == "ROGUE" or class == "HUNTER"
+            local buffs = {}
+            local function Has(b, lacks) if (bad and i % 4 == 0) or (not bad and not lacks) then buffs[#buffs + 1] = b end end
+            Has(F, i == 7) Has(M, i == 12 or i == 18) Has(W, i == 5 or i == 14 or i == 16) Has(E, i == 4 or i == 12) Has(I, i == 11)
+            Has(melee and K or V, i == 15)
+            people[i] = { first, last, class = class, buffs = buffs }
+        end
+        wow.player.buffs = bad and {} or { F, M, W, K, E, I }
+        wow.durability = { [1] = { 84, 100 } }
+        wow.raid(people)
+        wow.fire("GROUP_ROSTER_UPDATE")
+        wow.fire("CHAT_MSG_ADDON", "PLPWR", "SELF nn@330003000", "RAID", "Bran Holloway")
+        wow.fire("CHAT_MSG_ADDON", "PLPWR", "SELF nn@001110111", "RAID", "Aldric Stone")
+        wow.type("/nlc raidcheck")
+        for i, m in ipairs(people) do
+            local told = (bad and i <= 14) or (not bad and i ~= 9 and i ~= 17)
+            local worn = bad and ("%d,%d"):format(12 + i * 2, i % 5 == 0 and 1 or 0) or i == 3 and "23,1" or i == 12 and "44,0" or "82,0"
+            if told then wow.fire("CHAT_MSG_ADDON", "LibDRBLT", worn, "RAID", m[1] .. " " .. m[2]) end
+        end
+        wow.wait(2)
     elseif step == "endpreview" then
         wow.type("/nlc preview off")
     elseif step == "raid" then -- a real raid, and officer notes with [LC]
