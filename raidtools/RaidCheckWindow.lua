@@ -1,4 +1,4 @@
--- The raid check's window: a line for each buff, flasks and food, with who is missing it. It
+-- The raid check's window: a line for each buff, flasks, food and durability, with who is missing it. It
 -- follows the raid while it's open (every 2 seconds), and keeps what it last saw during a fight,
 -- when the game hides buffs. Opens with /nlc raidcheck, the button in the loot master's window, or
 -- a ready check: ours, or anyone's if that's chosen.
@@ -53,7 +53,23 @@ end
 -- A giver by first name, in their class's colour.
 local function First(m) return ns.ClassName(m.unit, m.name:match("^%S+") or m.name, m.class) end
 
+-- Who needs a repair, and whose addon hasn't said (the first few by name).
+local MOST_UNKNOWN = 8
+local function Worn(line)
+    local names, unknown = {}, {}
+    for i, m in ipairs(line.missing) do names[i] = ("%s %s"):format(ns.ClassName(m.unit, m.name, m.class), line.detail[m]) end
+    for i, m in ipairs(line.unknown) do
+        if i <= MOST_UNKNOWN then unknown[i] = ns.ClassName(m.unit, m.name, m.class) end
+    end
+    local out = #names > 0 and concat(names, ", ") or L["Nobody needs a repair"]
+    if #unknown == 0 then return #names > 0 and out or nil, false end
+    local text = concat(unknown, ", ")
+    if #line.unknown > MOST_UNKNOWN then text = L["%s and %d more"]:format(text, #line.unknown - MOST_UNKNOWN) end
+    return out .. "\n" .. L["No answer from: %s"]:format(text), true
+end
+
 local function Names(line)
+    if line.key == "repair" then return Worn(line) end
     local names, soon = {}, {}
     for i, m in ipairs(line.missing) do names[i] = ns.ClassName(m.unit, m.name, m.class) end
     if line.jobs and #line.jobs > 1 then -- several paladins give it: whose each one is
@@ -97,7 +113,7 @@ local function Fill()
         local c = #line.missing == 0 and ns.C.green or ns.C.gold
         row.count:SetTextColor(c[1], c[2], c[3])
         local names, both = Names(line)
-        row.names:SetText(names or L["Everyone has it"])
+        row.names:SetText(names or line.key == "repair" and L["Nobody needs a repair"] or L["Everyone has it"])
         c = names and ns.C.white or ns.C.dim
         row.names:SetTextColor(c[1], c[2], c[3])
         row.tell:SetShown(#line.missing > 0)
@@ -130,6 +146,7 @@ end
 
 local function Follow()
     if not frame:IsShown() then return end
+    if not ns.BuffsHidden() then ns.AskDurability() end
     Fill()
     tick = tick + 1
     local mine = tick

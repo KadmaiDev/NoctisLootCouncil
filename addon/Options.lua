@@ -485,7 +485,7 @@ local function BuildWindows()
         lay.Setting(L["Loot master's window"], L["Opens when you loot a boss as loot master. /nlc show opens it any time."], p.auto)
         lay.Next()
         if p.check then
-            lay.Setting(L["Raid check"], L["Who is missing raid buffs, a flask or food. Opens by itself on a ready check, yours or anyone's; /nlc raidcheck opens it any time."], p.check)
+            lay.Setting(L["Raid check"], L["Who is missing raid buffs, a flask or food, or needs a repair. Opens by itself on a ready check, yours or anyone's; /nlc raidcheck opens it any time."], p.check)
             lay.Next()
         end
         lay.Setting(L["Window size"], L["The size of this addon's windows. Default: EllesmereUI's window scale if you use it, else 100%."], p.size)

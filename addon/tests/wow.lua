@@ -210,6 +210,12 @@ function M.load(files, addonName)
     PlaySound = function(id, channel) M.sounds[#M.sounds + 1] = { id, channel } end
     M.gear = {}        -- [slot] = item link the player wears
     M.stats = {}       -- [itemID] = { ITEM_MOD_..._SHORT = value }
+    -- [slot] = { left, whole }: how worn the player's gear is.
+    M.durability = {}
+    GetInventoryItemDurability = function(slot)
+        local d = M.durability[slot]
+        if d then return d[1], d[2] end
+    end
     GetInventoryItemLink = function(unit, slot) if unit == "player" then return M.gear[slot] end end
     RANDOM_ROLL_RESULT = "%s rolls %d (%d-%d)"
     SlashCmdList = {}

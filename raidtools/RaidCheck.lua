@@ -1,4 +1,4 @@
--- Raid tools, the first of them: who is missing a raid buff, a flask or elixir, or food.
+-- Raid tools, the first of them: who is missing a raid buff, a flask or elixir, or food, or needs a repair.
 --
 -- A buff is only asked for when someone in the group can give it: Fortitude with a priest, Mark of
 -- the Wild with a druid. Blessings go by what the paladins have been assigned in PallyPower or
@@ -17,6 +17,7 @@ local Plain = ns.Plain
 local MOST = 60          -- buffs looked at on one raider
 local LONG = 600         -- seconds: only buffs lasting longer than this are ever "running out" ...
 local SOON = 300         -- ... which is with less than this left
+local WORN = 50          -- percent of durability left, below which someone needs a repair
 local MOST_BLESSINGS = 3 -- however many paladins
 
 local function Set(...)
@@ -102,6 +103,8 @@ end
 -- away = { member, ... } }. A line: { key, label, have, want, missing = { member, ... },
 -- soon = { { member, minutes }, ... }, each = blessings a raider should have, from = { member, ... } (who can
 -- give it, or for an assigned blessing whose job it is), jobs = for those { { by = member, missing }, ... } }.
+-- The last line, durability: missing = who needs a repair, most worn first, detail[member] = "23% (1 broken)",
+-- unknown = { member, ... }: whose addon hasn't said.
 -- And silent = { member, ... }: paladins whose assignments we don't know, when we know others'.
 function ns.RaidCheck()
     if ns.BuffsHidden() then return nil end
@@ -223,6 +226,31 @@ function ns.RaidCheck()
     end
     Line("flask", L["Flask or elixir"], nil, 1, Any(IsFlask))
     Line("food", L["Food"], nil, 1, Any(function(a) return FOODS[a.name] end))
+    -- Durability comes from the raiders' own addons, so also from those dead or too far away.
+    local worn = { key = "repair", label = L["Durability"], have = 0, want = 0, each = 1, missing = {}, soon = {}, detail = {}, unknown = {} }
+    local left = {}
+    for _, m in ipairs(list) do
+        if (m.unit or ns.previewing) and m.why ~= "offline" then
+            local percent, broken = ns.DurabilityOf(m)
+            if not percent then
+                worn.unknown[#worn.unknown + 1] = m
+            else
+                worn.want = worn.want + 1
+                if percent < WORN or broken > 0 then
+                    left[m] = percent
+                    worn.missing[#worn.missing + 1] = m
+                    worn.detail[m] = broken > 0 and L["%d%% (%d broken)"]:format(percent, broken) or L["%d%%"]:format(percent)
+                else
+                    worn.have = worn.have + 1
+                end
+            end
+        end
+    end
+    table.sort(worn.missing, function(a, b)
+        if left[a] ~= left[b] then return left[a] < left[b] end
+        return a.name < b.name
+    end)
+    lines[#lines + 1] = worn
     return { at = time(), checked = #people, lines = lines, away = away, silent = silent }
 end
 
@@ -230,17 +258,19 @@ end
 local MESSAGE = 240
 function ns.RaidCheckText(line)
     local head = line.key == "flask" and L["No flask or elixir"] or line.key == "food" and L["No food buff"]
+        or line.key == "repair" and L["Needs a repair"]
         or line.key == "bless" and line.each > 1 and L["Fewer than %d blessings"]:format(line.each)
         or L["Missing %s"]:format(line.key == "bless" and L["a blessing"] or line.label)
     local out = {}
     local function Add(start, members)
         local text
         for _, m in ipairs(members) do
-            if text and #text + #m.name + 2 > MESSAGE then
+            local name = line.detail and m.name .. " " .. line.detail[m] or m.name
+            if text and #text + #name + 2 > MESSAGE then
                 out[#out + 1] = text
                 text = nil
             end
-            text = text and text .. ", " .. m.name or start .. ": " .. m.name
+            text = text and text .. ", " .. name or start .. ": " .. name
         end
         out[#out + 1] = text
     end
@@ -280,4 +310,4 @@ ns.Command("raidcheck", function(text)
         for i, a in ipairs(buffs) do names[i] = a.id and ("%s (%d)"):format(a.name, a.id) or a.name end
         ns.Say(L["%s has: %s"]:format(m.name, #names > 0 and table.concat(names, ", ") or L["no buffs"]))
     end
-end, L["[First Last|ready on|any|off]: who is missing raid buffs, a flask or food (or one raider's buffs; or open on your ready checks, or anyone's)"])
+end, L["[First Last|ready on|any|off]: who is missing raid buffs, a flask or food, or needs a repair (or one raider's buffs; or open on your ready checks, or anyone's)"])

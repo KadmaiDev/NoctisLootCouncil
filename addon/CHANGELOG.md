@@ -1,5 +1,9 @@
 # Changelog
 
+## Noctis Loot Council 1.2.0
+
+- **Who needs a repair, in the raid check.** Anyone under 50% durability or with something broken, most worn first, with **Tell the raid** as for the other lines. The game tells an addon only its own player's durability, so each raider's addon says it: this one does (percent left and broken items) when someone asks or a ready check starts, in the messages DBM and other addons already use, so raiders with either are covered and a leader using DBM's check sees yours. Raiders with none of them are listed as not having answered.
+
 ## Noctis Loot Council 1.1.0
 
 - **Raid check: who is missing a buff, a flask or food.** `/nlc raidcheck`, the button in the loot master's window, or by itself when you start a ready check. A line for each raid buff someone in the group can give (Fortitude with a priest, Mark of the Wild with a druid...), for flasks and elixirs and for food, with who is missing it, whose is about to run out, and who gives it. Blessings follow what each paladin is assigned in PallyPower or Oathkeeper, even if you have neither. **Tell the raid** posts a line in raid chat when you click it. Buffs can't be read during a fight, so it then keeps what it last saw. It's an addon of its own in the AddOns list, **Noctis Raid Tools**, installed along with this one: turn it off there if you don't want it. `/nlc preview raidcheck` shows it on a sample raid. It can open on anyone's ready check instead (`/nlc raidcheck ready any`), or never by itself (`ready off`); both are on the settings' Windows tab.

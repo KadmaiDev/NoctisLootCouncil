@@ -27,9 +27,12 @@ local AWAY = { ["Tobin Ashgrove"] = "far" }
 local MINE = { FORT, INT, KINGS, FED } -- you: no flask
 -- What fixes each line, when the raid is told.
 local FIXES = { fort = FORT, int = INT, bless1 = WISDOM, bless3 = KINGS, flask = MONGOOSE, food = FED }
+-- Percent of durability left and broken items; false: an addon that doesn't say.
+local WORN = { ["Doran Pike"] = { 23, 1 }, ["Ilsa Marrow"] = { 41, 0 }, ["Mira Thornfield"] = false }
 local PALADIN = "bran holloway"
 local MELEE = { WARRIOR = true, ROGUE = true, PALADIN = true, HUNTER = true }
 
+local repaired = {} -- [name key] = true
 local given = {} -- [name key] = the buffs they have now
 
 local function Buff(b)
@@ -37,6 +40,7 @@ local function Buff(b)
 end
 
 function ns.FreshRaidCheckSample()
+    repaired = {}
     given = {} -- a new one, so what was told before goes to the old
 end
 
@@ -52,6 +56,13 @@ function ns.SampleBuffs(m)
     return list
 end
 
+function ns.SampleDurability(m)
+    local d = WORN[m.name]
+    if d == false then return nil end
+    if not d or repaired[m.key] then return 96, 0 end
+    return d[1], d[2]
+end
+
 -- Kings for melee and hunters, Wisdom for the rest: what the sample paladin is assigned.
 function ns.SampleBlessing(paladin, raider)
     if paladin.key ~= PALADIN then return nil end
@@ -60,13 +71,15 @@ end
 
 function ns.SampleTold(line)
     local fix = FIXES[line.key]
-    if not fix then return end
+    if not fix and line.key ~= "repair" then return end
     local missing, told = line.missing, given
     C_Timer.After(ANSWER, function()
         if told ~= given then return end -- the preview started over, or ended
         for _, m in ipairs(missing) do
             local list = told[m.key]
-            if list then list[#list + 1] = Buff(fix) end
+            if not fix then
+                repaired[m.key] = true
+            elseif list then list[#list + 1] = Buff(fix) end
         end
     end)
 end
