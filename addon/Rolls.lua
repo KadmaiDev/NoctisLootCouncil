@@ -247,6 +247,9 @@ function ns.LogAward(award, unit, drop)
     for _, u in ipairs(ns.db.undone) do
         if u.at and u.at >= at then at = u.at + 1 end
     end
+    -- Nor another loot master's, still on its way (their clock may be ahead): the same item to the
+    -- same player, two copies to one disenchanter.
+    while ns.AwardPromised(award.id, award.who, at) do at = at + 1 end
     award.at = at
     log[#log + 1] = award
     ns.ShareAward(award)
@@ -506,13 +509,15 @@ local function Clash(m, link)
     ns.CallOffRoll()
 end
 
-local function Hold(m, sid, seconds, link, id)
+-- atLeast: never sooner than it was to end already.
+local function Hold(m, sid, seconds, link, id, atLeast)
     if ns.previewing or m.unit == "player" or m.key == ns.NameKey(ns.PlayerName()) or not ns.MayRunLoot(m.unit) then return end
     sid = tonumber(sid)
     if not sid then return end
     local o = others[m.key]
     if o and o.sid == sid then
-        o.untilAt = time() + seconds
+        local untilAt = time() + seconds
+        if not atLeast or untilAt > o.untilAt then o.untilAt = untilAt end
     elseif link then
         others[m.key] = { sid = sid, name = m.name, id = id, link = link, untilAt = time() + seconds }
         return true
@@ -537,12 +542,13 @@ ns.OnMessage("P", function(m, sid, phase, seconds)
     elseif phase == "rolloff" or phase == "tie" then Hold(m, sid, (seconds or 30) + HOLD_ROLLOFF) end
 end)
 
--- Still on it: H sid, itemID. News to us if we came in, or reloaded, since it started.
-ns.OnMessage("H", function(m, sid, id)
+-- Still on it: H sid, itemID, the seconds its step has left ("" with no clock). News to us if we
+-- came in, or reloaded, since it started.
+ns.OnMessage("H", function(m, sid, id, left)
     id = tonumber(id)
     if not id then return end
     local item = ns.db.items[id]
-    Hold(m, sid, HOLD_ROLL, item and item.link or "item:" .. id, id)
+    Hold(m, sid, (tonumber(left) or 0) + HOLD_ROLL, item and item.link or "item:" .. id, id, true)
 end)
 
 ns.OnMessage("E", function(m, sid)
@@ -568,7 +574,9 @@ function ns.StillOn()
     local s = ns.CouncilSession and ns.CouncilSession()
     if not (s and s.mine and s.phase ~= "done") then s = nil end
     local sid, id = s and s.sid or current and current.sid, s and s.id or current and current.id
-    if sid and id and not ns.previewing then ns.Broadcast("H", sid, id) end
+    if not sid or not id or ns.previewing then return end
+    local ends = (s or current).ends
+    ns.Broadcast("H", sid, id, ends and ends > time() and ends - time() or "")
 end
 
 -- Someone's addon has just loaded (its hello, Share.lua): told once for all who come in together.

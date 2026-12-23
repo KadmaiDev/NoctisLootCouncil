@@ -74,6 +74,15 @@ local function Handed()
     end
     -- And what another loot master has just given out, its award still on the way.
     for _, e in ipairs(ns.PromisedAwards()) do loose[#loose + 1] = e end
+    -- In the order they were made by our clock (the log is in order of their own times): the first
+    -- may only fit the oldest drop, so a later one mustn't take it.
+    local order = {}
+    for i, e in ipairs(loose) do order[e] = i end
+    table.sort(loose, function(a, b)
+        local x, y = a.heard or a.at, b.heard or b.at
+        if x ~= y then return x < y end
+        return order[a] < order[b]
+    end)
     for _, e in ipairs(loose) do
         local best
         for _, drop in ipairs(list) do

@@ -831,3 +831,45 @@ test("a council member's copy stays while its loot master's addon says it's stil
     wow.wait(400)
     eq(ns.CouncilSession().phase, "done")
 end)
+
+-- A council of two at its vote: Ilsa and Vespera bid main spec.
+local function atVote()
+    local ns = lootMaster()
+    wow.type("/nlc start " .. SASH)
+    bid("Ilsa Marrow", "ms")
+    bid("Vespera Ashward", "ms")
+    wow.wait(30)
+    eq(ns.CouncilSession().phase, "vote")
+    return ns
+end
+
+test("a vote's winner who left before time ran out leaves it to the loot master, and the others hear it goes on", function()
+    local ns = atVote()
+    vote("Seren Vale", "ilsa marrow", "upgrade")
+    for i, m in ipairs(wow.group) do
+        if m[1] == "Ilsa" then table.remove(wow.group, i) break end
+    end
+    wow.wait(300)
+    eq(ns.CouncilSession().phase, "vote")
+    local p = wow.messages("P")
+    eq(p[#p][3], "vote")
+    eq(p[#p][4], "", "no clock any more")
+    local n = #wow.messages("H")
+    wow.wait(360)
+    eq(#wow.messages("H"), n + 3)
+    eq(#ns.db.log, 0)
+    assert(ns.CouncilAward("vespera ashward", "next best"))
+    n = #wow.messages("H")
+    wow.wait(360)
+    eq(#wow.messages("H"), n)
+end)
+
+test("whoever comes in during a vote hears how long it has left", function()
+    atVote()
+    wow.wait(8)
+    wow.message("Seren Vale", "RAID", "LH", "Noctis", "", "", "", "1.0.1")
+    wow.wait(2)
+    local h = wow.messages("H")[1]
+    eq(h[3], "18000")
+    eq(h[4], "290")
+end)

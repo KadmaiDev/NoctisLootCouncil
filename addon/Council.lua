@@ -486,13 +486,16 @@ Tally = function(timeUp)
         if c > best then top, best, tied = key, c, { key } elseif c == best then tied[#tied + 1] = key end
     end
     if top and #tied == 1 then
-        return ns.CouncilAward(top, VoteReason(s, top, best, n))
+        -- They've left, and the vote's clock has run out: the loot master decides.
+        if not ns.CouncilAward(top, VoteReason(s, top, best, n)) and timeUp then BackToVote(s) end
+        return
     end
     if not timeUp and n < Eligible(s) then return end
     if #tied == 0 then tied = PoolKeys(s) end -- nobody voted: every candidate rolls
     sort(tied)
     if #tied > 1 then ns.Announce(L["The council is split on %s."]:format(s.link)) end
     RollOff(s, tied, L["roll-off after a split vote, %d"], L["the only candidate"])
+    if timeUp and s.phase == "vote" then BackToVote(s) end -- the only candidate has left
 end
 
 local function CloseBids()
@@ -752,10 +755,11 @@ ns.OnMessage("P", function(m, sid, phase, seconds, pool)
 end)
 
 -- Still on it (a council waiting for its loot master, with no clock).
-ns.OnMessage("H", function(m, sid)
+ns.OnMessage("H", function(m, sid, _, left)
     local s = session
     if not s or s.mine or s.phase == "done" or tonumber(sid) ~= s.sid or m.key ~= ns.NameKey(s.lm) then return end
-    if time() + ROLLOFF_HOLD > (s.expires or 0) then Expires(s, ROLLOFF_HOLD) end
+    local hold = (tonumber(left) or 0) + ROLLOFF_HOLD
+    if time() + hold > (s.expires or 0) then Expires(s, hold) end
 end)
 
 -- The loot master's addon has taken our vote message with this number.

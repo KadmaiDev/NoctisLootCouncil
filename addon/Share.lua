@@ -101,6 +101,16 @@ end
 local promised = {}
 function ns.PromisedAwards() return ns.previewing and {} or promised end
 
+-- Whether one of those is this very award: its item, winner and time (by its loot master's clock).
+function ns.AwardPromised(id, who, at)
+    if not id then return false end
+    local key = Key(id, who, at)
+    for _, p in ipairs(ns.PromisedAwards()) do
+        if p.key == key then return true end
+    end
+    return false
+end
+
 -- Returns when we first heard of it, if we had.
 local function Settled(key)
     for i = #promised, 1, -1 do

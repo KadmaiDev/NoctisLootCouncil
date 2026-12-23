@@ -549,3 +549,70 @@ test("Disenchant waits for a council that waits for its loot master, however lon
     wow.wait(181) -- they went quiet (a crash): free again
     assert(ns.Disenchant(16805, GLOVES, dropRow(GLOVES).drop))
 end)
+
+-- Two more loot masters, and a disenchanter set.
+local function twoOthers()
+    local ns = lootBoss()
+    wow.raid({ VESPERA, ODO, BRAN, { "Seren", "Vale", rank = "Officer", class = "PRIEST", assist = true },
+        { "Doran", "Pike", rank = "Officer", class = "WARRIOR", assist = true } })
+    wow.type("/nlc disenchanter Bran Holloway")
+    return ns, dropRow(GLOVES).drop
+end
+
+test("hearing that a vote is still going never shortens its hold, and tells a latecomer how long it has", function()
+    local ns, drop = twoOthers()
+    wow.message("Seren Vale", "RAID", "S", 4242, 16805, "council", 30, "Seren Vale", "Seren Vale", GLOVES, "k")
+    wow.message("Seren Vale", "RAID", "P", 4242, "vote", 300, "ms")
+    wow.wait(12)
+    wow.message("Seren Vale", "RAID", "H", 4242, 16805) -- even one that doesn't say how long
+    wow.wait(285)
+    ns.Disenchant(16805, GLOVES, drop)
+    eq(#ns.db.log, 0)
+    wow.wait(70)
+    eq(ns.OtherLoot(), nil)
+    -- A latecomer, who missed the start and the vote's.
+    ns, drop = twoOthers()
+    wow.message("Seren Vale", "RAID", "H", 4242, 16805, 288)
+    wow.wait(287)
+    ns.Disenchant(16805, GLOVES, drop)
+    eq(#ns.db.log, 0)
+end)
+
+test("two loot masters disenchanting to the same player keep both awards, whatever their clocks say", function()
+    local ns, drop = twoOthers()
+    drop.n = 2
+    local ahead = time() + 5
+    wow.message("Seren Vale", "RAID", "E", 0, "Bran Holloway", 16805, ahead)
+    wow.wait(5)
+    assert(ns.Disenchant(16805, GLOVES, drop)) -- at the very time Seren's says
+    eq(ns.CopiesLeft(drop), 0)
+    wow.message("Seren Vale", "RAID", "LA", "Noctis", 16805, GLOVES, "Bran Holloway", "MAGE", ahead, "de")
+    eq(#ns.db.log, 2)
+    assert(ns.db.log[1].at ~= ns.db.log[2].at)
+    eq(ns.CopiesLeft(drop), 0)
+    ns.Disenchant(16805, GLOVES, drop)
+    eq(#ns.db.log, 2)
+end)
+
+test("two drops of an item, given out by loot masters whose clocks disagree on the order, are both gone", function()
+    local ns, first = twoOthers()
+    first.boss = nil
+    wow.wait(5)
+    local a = time()
+    wow.message("Seren Vale", "RAID", "E", 0, "Bran Holloway", 16805, a)
+    wow.wait(5)
+    local second = { id = 16805, link = GLOVES, n = 1, at = time() }
+    ns.tonight[#ns.tonight + 1] = second
+    wow.wait(5)
+    local b = time() - 60
+    wow.message("Doran Pike", "RAID", "E", 0, "Bran Holloway", 16805, b)
+    eq(ns.CopiesLeft(first), 0)
+    eq(ns.CopiesLeft(second), 0)
+    wow.message("Seren Vale", "RAID", "LA", "Noctis", 16805, GLOVES, "Bran Holloway", "MAGE", a, "de")
+    eq(ns.CopiesLeft(first), 0)
+    eq(ns.CopiesLeft(second), 0)
+    wow.message("Doran Pike", "RAID", "LA", "Noctis", 16805, GLOVES, "Bran Holloway", "MAGE", b, "de")
+    eq(#ns.db.log, 2)
+    eq(ns.CopiesLeft(first), 0)
+    eq(ns.CopiesLeft(second), 0)
+end)
