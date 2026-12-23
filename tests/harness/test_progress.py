@@ -17,6 +17,12 @@ LINK = f"https://{HOST}/reports/{CODE}"
 RAIDERS = [f"Raider Number{c}" for c in "abcdefghij"]
 
 
+def afternoon() -> str:
+    """A time zone where it's about 14:00 now: a raid an hour old mustn't straddle 06:00, where one raid night ends."""
+    ahead = 14 - time.gmtime().tm_hour
+    return f"Etc/GMT{-ahead:+d}"  # these are named the other way round: GMT-3 is three hours ahead
+
+
 class FakeWcl:
     def __init__(self):
         self.begun, self.ended_at = int(time.time() * 1000) - 3_600_000, time.time()
@@ -47,7 +53,8 @@ class FakeWcl:
 async def board(guild, tmp_path):
     fake = guild.fake
     logs, post = fake.add_channel("raid-links"), fake.add_channel("guild-raid-progress")
-    running = await start_bot(fake, tmp_path / "bot.db", ch_raid_links=logs.id, ch_progress=post.id, wcl_client_id="id", wcl_client_secret="secret")
+    running = await start_bot(fake, tmp_path / "bot.db", ch_raid_links=logs.id, ch_progress=post.id, wcl_client_id="id", wcl_client_secret="secret",
+                              timezone=afternoon())
     running.wcl = running.bot.wcl = FakeWcl()
     running.cog = running.bot.get_cog("ProgressCog")
     running.cog._task.cancel()  # the tests look themselves
