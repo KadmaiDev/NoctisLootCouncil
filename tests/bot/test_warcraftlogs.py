@@ -209,6 +209,17 @@ async def test_the_raid_checks_pulls():
     assert [(r.name, r.flask, r.potions, r.deaths) for r in c.raiders] == [("Azoic Walker", 1, 1, 0), ("Apex Lykan", 1, 0, 1)]
 
 
+async def test_spells_named_with_their_rank_are_the_same_spells(monkeypatch):
+    plain = await warcraftlogs.Api("id", "secret").raid(EventSession(), FOREVER, CODE, dt.timezone.utc)
+    master = HEAD["masterData"]
+    ranked = [{**a, "name": a["name"] and a["name"] + " (Rank 6)"} for a in master["abilities"]]
+    monkeypatch.setitem(HEAD, "masterData", {**master, "abilities": ranked})
+    assert await warcraftlogs.Api("id", "secret").raid(EventSession(), FOREVER, CODE, dt.timezone.utc) == plain
+    monkeypatch.setitem(HEAD, "masterData", {**master, "abilities": [dict(a) for a in ranked]})
+    head = await warcraftlogs.Api("id", "secret").pulls(EventSession(), FOREVER, CODE)
+    assert [a["name"] for a in head["masterData"]["abilities"]] == [a["name"] or "" for a in master["abilities"]]
+
+
 async def test_pulls_already_kept_arent_asked_for_again():
     e = {"fight": 3}
     kept = {"debuffs": [{**e, "timestamp": 1000, "type": "applydebuff", "sourceID": 1, "targetID": 9, "abilityGameID": 11581},

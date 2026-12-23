@@ -23,6 +23,7 @@ from typing import Callable
 import aiohttp
 
 from . import raidcheck, rules
+from .pulllog import spell_name
 from .raidcheck import Aura, Pull, Raid
 
 log = logging.getLogger("noctis")
@@ -272,6 +273,8 @@ class Api:
         """A report's finished boss pulls (its `fights`; `all` has the fights between them too), and its actors
         and spells. About three points."""
         head = await self._ask(session, host, PULLS_QUERY, {"code": code})
+        for a in head["masterData"].get("abilities") or []:
+            a["name"] = spell_name(a["name"])
         head["fights"] = [f for f in _finished(head) if f.get("kill") is not None
                           and f["endTime"] - f["startTime"] >= raidcheck.MIN_PULL_MS]
         return head
@@ -359,7 +362,7 @@ def _finished(head: dict) -> list[dict]:
 
 def _spells(master: dict) -> dict[int, str]:
     """The report's spells by number."""
-    return {a["gameID"]: raidcheck.NAMED.get(a["gameID"], a["name"] or "") for a in master.get("abilities") or []}
+    return {a["gameID"]: raidcheck.NAMED.get(a["gameID"], spell_name(a["name"])) for a in master.get("abilities") or []}
 
 
 def parse_raid(host: str, code: str, head: dict, events: dict[str, list[dict]], tz: dt.tzinfo) -> Raid:

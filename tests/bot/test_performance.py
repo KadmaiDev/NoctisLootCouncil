@@ -10,7 +10,7 @@ import pytest
 
 from bot import bosses, performance, specs
 from bot.performance import Cooldowns, Numbers, Pull
-from bot.pulllog import PullLog, merged
+from bot.pulllog import PullLog, merged, spell_name
 
 from .pulls import BOSS, BREATH, MELEE, MYCOSIS, MYCOSIS_CAST, PRIEST, RET, ROGUE, SINISTER, SND, SPORE, TANK, PullMaker
 
@@ -55,6 +55,17 @@ def test_how_long_an_aura_was_up():
     m.add("buffs", 10, "removebuff", ROGUE, ROGUE, SND)  # on since before the pull
     m.aura("buffs", ROGUE, ROGUE, SND, 20, 30).add("buffs", 90, "applybuff", ROGUE, ROGUE, SND)
     assert PullLog(m.saved()).spans(ROGUE, "buffs", "Slice and Dice") == [(0, 10_000), (20_000, 30_000), (90_000, 100_000)]
+
+
+def test_a_spells_rank_in_its_name_changes_nothing():
+    """Warcraft Logs names spells 'Holy Strike (Rank 8)' in some answers and 'Holy Strike' in others."""
+    assert spell_name("Holy Strike (Rank 8)") == "Holy Strike" and spell_name(None) == ""
+    assert spell_name("Feral Charge (Bear)") == "Feral Charge (Bear)"
+    saved = PullMaker(1, 0, 120).usual().saved()
+    ranked = {**saved, "abilities": [{**a, "name": a["name"] + " (Rank 8)"} for a in saved["abilities"]]}
+    for who in (TANK, ROGUE, PRIEST, RET):
+        assert performance.read(PullLog(ranked), who) == performance.read(PullLog(saved), who)
+    assert len(performance.read(PullLog(ranked), TANK).used["Holy Strike"]) == 10
 
 
 def test_a_spec_is_what_was_played():

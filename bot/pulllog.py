@@ -2,6 +2,7 @@
 about one player are quick: when they were alive, how long something was up, what hit them. Pure."""
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from typing import Iterable
 
@@ -11,6 +12,15 @@ TARGET = 0.1  # an enemy that took this share of the raid's damage is one to kee
 # kind of event -> the player it belongs to
 WHOSE = {"casts": "sourceID", "damage": "sourceID", "healing": "sourceID", "debuffs": "sourceID", "dispels": "sourceID",
          "taken": "targetID", "buffs": "targetID", "mydebuffs": "targetID", "deaths": "targetID"}
+
+
+_RANK = re.compile(r"\s*\(Rank \d+\)$")
+
+
+def spell_name(name: str | None) -> str:
+    """A spell's name without its rank. Warcraft Logs puts one on ('Holy Strike (Rank 8)') in some answers
+    and not in others, for the same report minutes apart; everything here goes by the plain name."""
+    return _RANK.sub("", name or "")
 
 
 def clock(ms: float) -> str:
@@ -27,7 +37,7 @@ class PullLog:
         self.length = self.fight["endTime"] - self.begin
         self.kill = bool(self.fight.get("kill"))
         self.actors = {a["id"]: a for a in saved["actors"]}
-        self.spells = {a["gameID"]: a["name"] or "" for a in saved["abilities"]}
+        self.spells = {a["gameID"]: spell_name(a["name"]) for a in saved["abilities"]}
         self.physical = {a["gameID"] for a in saved["abilities"] if str(a.get("type")) == "1"} | {MELEE}
         self.players = {i: self.actors[i]["name"] for i in self.fight.get("friendlyPlayers") or []
                         if (self.actors.get(i) or {}).get("type") == "Player"}
