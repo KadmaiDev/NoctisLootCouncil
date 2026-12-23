@@ -592,3 +592,27 @@ function ns.CopyBox(parent, name, width)
     end
     return b
 end
+
+-- The group's names as chips to pick one from, `chosen` ticked; pick(name) on a click (nil when
+-- unticked). `chips` keeps them for the next time. Returns how many rows they take.
+function ns.PersonChips(f, chips, list, chosen, x, y, width, pick)
+    for _, c in ipairs(chips) do c:Hide() end
+    local shown = {}
+    for i, m in ipairs(list) do
+        local c = chips[i]
+        if not c then
+            c = ns.Chip(f, "")
+            c:SetScript("OnClick", function(self) pick(self:GetChecked() and self.who or nil) end)
+            chips[i] = c
+        end
+        c.who = m.name
+        c.label:SetText(ns.ClassName(m.unit, m.name, m.class))
+        local w = c.label:GetStringWidth()
+        if type(w) ~= "number" or w <= 0 then w = #m.name * 6 end
+        c:SetSize(math.floor(w + 22.5), 24)
+        c:SetChecked(chosen ~= nil and ns.NameKey(chosen) == m.key)
+        c:Show()
+        shown[i] = c
+    end
+    return #shown > 0 and ns.FlowChips(shown, f, x, y, width) or 0
+end

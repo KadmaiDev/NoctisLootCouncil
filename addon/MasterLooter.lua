@@ -1,6 +1,7 @@
 -- Master Looter: Forever has the loot method, but nowhere in its own interface to set it, so the
 -- raid's leader would have to type a script. Here it's a button in the loot master's window (for the
--- group's leader: who, or back to group loot) and /nlc masterlooter.
+-- group's leader: who, or back to group loot) and /nlc masterlooter, and the leader is asked when the
+-- group becomes a raid, or when loot is set to a master looter some other way.
 --
 -- C_PartyInfo.SetLootMethod is restricted: only ever called from a click or a typed command, never
 -- by itself or from a timer. A refusal may be silent, so a moment later we look at what the loot
@@ -15,6 +16,7 @@ local Plain = ns.Plain
 local LOOK = 2 -- seconds for the server to change it
 
 local asked = 0 -- the last change asked for: only its outcome is told
+local askedAt   -- and when, to tell our own changes from others'
 
 local function Methods() return Enum and Enum.LootMethod or {} end
 
@@ -80,6 +82,7 @@ function ns.SetMasterLooter(name)
         or "/run C_PartyInfo.SetLootMethod(Enum.LootMethod.Group)"
     asked = asked + 1
     local mine = asked
+    askedAt = time()
     if m then pcall(set, method, player) else pcall(set, method) end
     if C_Timer and C_Timer.After then
         C_Timer.After(LOOK, function()
@@ -103,9 +106,120 @@ ns.Command("masterlooter", function(text)
     end
 end, L["[me|First Last|off]: make someone master looter, as the group's leader (off: group loot)"])
 
+---------------------------------------------------------------------------
+-- The question, for the leader alone: when the group becomes a raid without a master looter
+-- (ourselves ticked), and when loot is set to a master looter by something else, such as a script
+-- (whoever it is ticked). Not in a fight: it waits for the end.
+---------------------------------------------------------------------------
+local WIDTH, PAD = 420, 16
+local INNER = WIDTH - 2 * PAD
+local SETTLE = 1   -- seconds after the change, so who leads and the names are in
+local OURS = 6     -- seconds in which a change is taken for the one we asked for
+local ARRIVING = 10 -- seconds after logging in, when the group is only being told to us again
+
+local frame, chips, choice = nil, {}, nil
+local wasRaid, wasMaster, loadedAt
+local pending -- nil, "raid" or "method": a question to ask
+
+function ns.AskingLooter() return frame ~= nil and frame:IsShown() or pending ~= nil end
+
+local Fill
+function Fill()
+    local f = frame
+    local on, master = ns.MasterLooter()
+    if choice and not ns.GroupMember(choice) then choice = nil end
+    local rows = ns.PersonChips(f, chips, ns.GroupMembers(), choice, PAD, -ns.HEADER - 44, INNER, function(who)
+        choice = who
+        Fill()
+    end)
+    f.ok:SetText(not choice and L["Pick someone"]
+        or (on and master and ns.NameKey(master) == ns.NameKey(choice) and L["Keep %s"] or L["Set %s"]):format(choice))
+    f.ok:SetEnabled(choice ~= nil)
+    f.ok:Paint()
+    f.none:SetText(on and L["Back to group loot"] or L["Leave loot as it is"])
+    f:SetHeight(ns.HEADER + 44 + rows * 30 + 6 + 30 + 40)
+end
+
+local function CreateWindow()
+    local f = ns.Window("NoctisLootCouncilMasterLooter", L["Master looter"], WIDTH, 200)
+    frame = f
+    f:ClearAllPoints()
+    f:SetPoint("TOP", UIParent, "TOP", 0, -160)
+    f.ask = ns.Label(f, "GameFontHighlight")
+    f.ask:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -ns.HEADER - 14)
+    f.ask:SetWidth(INNER)
+    f.ok = ns.Button(f, "", 200, function()
+        local who = choice
+        local on, master = ns.MasterLooter()
+        if who and not (on and master and ns.NameKey(master) == ns.NameKey(who)) then
+            ns.SetMasterLooter(who) -- straight from the click
+        end
+        f:Hide()
+    end, "primary")
+    f.ok:SetHeight(28)
+    f.ok:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 34)
+    f.none = ns.Button(f, "", 140, function()
+        if ns.MasterLooter() then ns.SetMasterLooter(nil) end
+        f:Hide()
+    end, "ghost")
+    f.none:SetHeight(28)
+    f.none:SetPoint("LEFT", f.ok, "RIGHT", 8, 0)
+    f.foot = ns.Label(f, "GameFontDisableSmall", ns.C.faint)
+    f.foot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 14)
+    f.foot:SetText(L["Change it any time in the loot master's window (/nlc show)."])
+    f:HookScript("OnHide", function()
+        choice = nil
+        ns.CheckDisenchanter() -- it waited for this one
+    end)
+end
+
+local function Ask()
+    local why = pending
+    if not why or InCombatLockdown and InCombatLockdown() then return end
+    pending = nil
+    local on, master = ns.MasterLooter()
+    if not ns.MaySetLoot() or not (C_PartyInfo and C_PartyInfo.SetLootMethod)
+        or why == "raid" and (on or not (IsInRaid and IsInRaid())) or why == "method" and not on then
+        return ns.CheckDisenchanter()
+    end
+    if not frame then CreateWindow() end
+    choice = on and master or not on and ns.PlayerName() or nil
+    frame.ask:SetText(on and L["Loot is set to a master looter. Who should it be?"]
+        or L["Your group is a raid now. Who is master looter?"])
+    frame:Show()
+    Fill()
+end
+
+local function Watch()
+    if ns.previewing then return end
+    local raid = IsInRaid and IsInRaid() and true or false
+    local master = ns.MasterLooter()
+    local arriving = loadedAt == nil or time() - loadedAt < ARRIVING
+    local why
+    if not arriving then
+        if raid and wasRaid == false then why = "raid" end
+        if master and wasMaster == false and not (askedAt and time() - askedAt < OURS) then why = "method" end
+    end
+    wasRaid, wasMaster = raid, master
+    if frame and frame:IsShown() then
+        if ns.MaySetLoot() then Fill() else frame:Hide() end -- the lead passed on, or the group left
+    end
+    if why and ns.MaySetLoot() and C_Timer and C_Timer.After then
+        if not pending then C_Timer.After(SETTLE, Ask) end
+        pending = why
+    end
+end
+
+ns.On("PLAYER_ENTERING_WORLD", function(login, reload)
+    if loadedAt == nil or login or reload then loadedAt = time() end
+    Watch()
+end)
+ns.On("PLAYER_REGEN_ENABLED", Ask)
+
 -- The window's button follows the loot method and who leads.
 for _, event in ipairs({ "PARTY_LOOT_METHOD_CHANGED", "PARTY_LEADER_CHANGED", "GROUP_ROSTER_UPDATE" }) do
     ns.On(event, function()
         if ns.DropsChanged then ns.DropsChanged() end
+        Watch()
     end)
 end

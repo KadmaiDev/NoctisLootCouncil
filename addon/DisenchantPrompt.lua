@@ -7,7 +7,7 @@ local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
 
-local ipairs, type, floor, max = ipairs, type, math.floor, math.max
+local ipairs = ipairs
 
 local WIDTH, PAD = 420, 16
 local INNER = WIDTH - 2 * PAD
@@ -17,6 +17,7 @@ local frame, chips, choice = nil, {}, nil
 
 local function Due()
     if ns.previewing or not ns.db then return false end
+    if ns.AskingLooter() then return false end -- one question at a time: that one first
     if not (IsInRaid and IsInRaid()) then return false end
     local _, kind = GetInstanceInfo()
     if not (ns.Plain(kind) and kind == "raid") then return false end
@@ -29,34 +30,17 @@ local function Answered()
 end
 ns.DisenchanterAnswered = Answered
 
-local function Fill()
+local Fill
+function Fill()
     local f = frame
     local last = ns.db.disenchanter
     local list = ns.GroupMembers()
     local lastIn = last and ns.GroupMember(last)
     if choice == nil and lastIn then choice = lastIn.name end
-    for _, c in ipairs(chips) do c:Hide() end
-    local shown = {}
-    for i, m in ipairs(list) do
-        local c = chips[i]
-        if not c then
-            c = ns.Chip(f, "")
-            c:SetScript("OnClick", function(self)
-                choice = self:GetChecked() and self.who or nil
-                Fill()
-            end)
-            chips[i] = c
-        end
-        c.who = m.name
-        c.label:SetText(ns.ClassName(m.unit, m.name, m.class))
-        local w = c.label:GetStringWidth()
-        if type(w) ~= "number" or w <= 0 then w = #m.name * 6 end
-        c:SetSize(floor(w + 22.5), 24)
-        c:SetChecked(choice ~= nil and ns.NameKey(choice) == m.key)
-        c:Show()
-        shown[#shown + 1] = c
-    end
-    local rows = #shown > 0 and ns.FlowChips(shown, f, PAD, -ns.HEADER - 44, INNER) or 0
+    local rows = ns.PersonChips(f, chips, list, choice, PAD, -ns.HEADER - 44, INNER, function(who)
+        choice = who
+        Fill()
+    end)
     local y = -ns.HEADER - 44 - rows * 30 - 6
     f.last:ClearAllPoints()
     f.last:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, y)
@@ -126,6 +110,7 @@ local function Check()
         ns.AskDisenchanter()
     end)
 end
+ns.CheckDisenchanter = Check
 
 for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "PARTY_LOOT_METHOD_CHANGED",
     "PARTY_LEADER_CHANGED", "PLAYER_REGEN_ENABLED" }) do

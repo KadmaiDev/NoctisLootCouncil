@@ -2,7 +2,7 @@
 
 ## Noctis Loot Council 1.0.2
 
-- **Set the master looter without a script.** The game has no menu for it, so the loot master's window (`/nlc show`) now has a **Set a master looter** button for the group's leader: pick anyone in the group, or go back to group loot. `/nlc masterlooter me`, `/nlc masterlooter First Last` and `/nlc masterlooter off` do the same. The addon looks at the loot method a moment later, says who it is now, and gives you the script to type if the game didn't change it.
+- **Set the master looter without a script.** The game has no menu for it, so the loot master's window (`/nlc show`) now has a **Set a master looter** button for the group's leader: pick anyone in the group, or go back to group loot. `/nlc masterlooter me`, `/nlc masterlooter First Last` and `/nlc masterlooter off` do the same. The leader is also asked without opening anything: when the group becomes a raid (they're ticked already, so taking it themselves is one click), and when loot is set to a master looter some other way, such as a script. Nobody else is asked or can set it. The addon looks at the loot method a moment later, says who it is now, and gives you the script to type if the game didn't change it.
 - **Raids with another guild are told apart.** Each drop, who received it and each award you make now say whose raid it was: the guild more than half the raid is in, or else the raid leader's. With companion 0.2.8, the guild's bot leaves another guild's raid out by itself, with nothing to mark afterwards.
 
 ## Noctis Loot Council 1.0.1

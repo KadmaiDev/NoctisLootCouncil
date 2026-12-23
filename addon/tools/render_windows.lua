@@ -53,6 +53,13 @@ for _, step in ipairs(steps) do
         ns.db.disenchanter = "Vespera Ashward"
         ns.ShowLootWindow("drops")
         if step == "looterpick" then NoctisLootCouncilLoot.looter:Click() end
+    elseif step == "looterask" then -- the party the leader has just made a raid
+        wow.leader, wow.inRaid = true, false
+        wow.fire("PLAYER_ENTERING_WORLD", true, false)
+        wow.wait(11)
+        wow.inRaid = true
+        wow.fire("GROUP_ROSTER_UPDATE")
+        wow.wait(1)
     elseif step == "endpreview" then
         wow.type("/nlc preview off")
     elseif step == "raid" then -- a real raid, and officer notes with [LC]

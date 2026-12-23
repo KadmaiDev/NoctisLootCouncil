@@ -1,0 +1,134 @@
+-- The leader is asked who is master looter: when the group becomes a raid, and when loot is set
+-- to a master looter by something else.
+
+local VESPERA = { "Vespera", "Ashward", class = "MAGE" }
+local BRAN = { "Bran", "Holloway", class = "WARLOCK" }
+
+local function prompt() return NoctisLootCouncilMasterLooter end
+local function asked() return prompt() ~= nil and prompt():IsShown() end
+local function chip(name)
+    for _, f in ipairs(wow.frames) do
+        if f.kind == "CheckButton" and f.who == name and f:IsVisible() and f.parent == prompt() then return f end
+    end
+end
+
+-- Leading (or not) a party, well after logging in.
+local function party(leader)
+    local ns = start()
+    wow.leader = leader
+    wow.raid({ VESPERA, BRAN })
+    wow.inRaid = false
+    wow.fire("PLAYER_ENTERING_WORLD", true, false)
+    wow.fire("GROUP_ROSTER_UPDATE")
+    wow.wait(11)
+    assert(not asked())
+    return ns
+end
+local function convert()
+    wow.inRaid = true
+    wow.fire("GROUP_ROSTER_UPDATE")
+    wow.wait(1)
+end
+
+test("the leader making the party a raid is asked who is master looter, themselves ticked", function()
+    party(true)
+    convert()
+    assert(asked())
+    eq(prompt().ask:GetText(), "Your group is a raid now. Who is master looter?")
+    assert(chip("Kadmai Moonwhisper"):GetChecked())
+    eq(#wow.lootAsked, 0, "nothing without a click")
+    chip("Vespera Ashward"):Click()
+    eq(prompt().ok:GetText(), "Set Vespera Ashward")
+    prompt().ok:Click()
+    assert(not asked())
+    eq(wow.lootAsked[1][2], "Vespera Ashward")
+    wow.wait(5)
+    assert(printed():find("Master looter: Vespera Ashward.", 1, true), printed())
+    assert(not asked(), "our own change isn't asked about")
+    wow.fire("GROUP_ROSTER_UPDATE")
+    wow.wait(5)
+    assert(not asked(), "nor every time someone joins")
+end)
+
+test("loot left as it is: nothing set, and not asked again in that raid", function()
+    party(true)
+    convert()
+    eq(prompt().none:GetText(), "Leave loot as it is")
+    prompt().none:Click()
+    wow.fire("GROUP_ROSTER_UPDATE")
+    wow.wait(5)
+    assert(not asked())
+    eq(#wow.lootAsked, 0)
+end)
+
+test("loot set to a master looter by a script: the leader is asked who, with the one set ticked", function()
+    party(true)
+    convert()
+    prompt().none:Click()
+    wow.wait(10)
+    wow.masterLooter = { raid = 2 }
+    wow.fire("PARTY_LOOT_METHOD_CHANGED")
+    wow.wait(1)
+    assert(asked())
+    eq(prompt().ask:GetText(), "Loot is set to a master looter. Who should it be?")
+    assert(chip("Vespera Ashward"):GetChecked())
+    eq(prompt().ok:GetText(), "Keep Vespera Ashward")
+    prompt().ok:Click()
+    eq(#wow.lootAsked, 0, "it's them already")
+    assert(not asked())
+end)
+
+test("nobody but the leader is asked, and the question goes when the lead does", function()
+    party(false)
+    convert()
+    wow.masterLooter = { raid = 2 }
+    wow.fire("PARTY_LOOT_METHOD_CHANGED")
+    wow.wait(5)
+    assert(not asked())
+
+    party(true)
+    convert()
+    assert(asked())
+    wow.leader = false
+    wow.fire("PARTY_LEADER_CHANGED")
+    assert(not asked())
+end)
+
+test("logging in or reloading as a raid's leader asks nothing", function()
+    start()
+    wow.leader = true
+    wow.fire("PLAYER_ENTERING_WORLD", false, true)
+    wow.raid({ VESPERA, BRAN }) -- the game tells of the raid a moment later
+    wow.masterLooter = { raid = 1 }
+    wow.fire("GROUP_ROSTER_UPDATE")
+    wow.fire("PARTY_LOOT_METHOD_CHANGED")
+    wow.wait(20)
+    wow.fire("GROUP_ROSTER_UPDATE")
+    wow.wait(5)
+    assert(not asked())
+end)
+
+test("made a raid during a fight: asked once it's over", function()
+    party(true)
+    InCombatLockdown = function() return true end
+    convert()
+    assert(not asked())
+    InCombatLockdown = nil
+    wow.fire("PLAYER_REGEN_ENABLED")
+    assert(asked())
+end)
+
+test("made a raid inside the raid: one question at a time, then who disenchants", function()
+    local ns = party(true)
+    local real = GetInstanceInfo
+    GetInstanceInfo = function() return "Hyjal Summit", "raid" end
+    convert()
+    wow.wait(5)
+    assert(asked())
+    assert(not (NoctisLootCouncilDisenchanter and NoctisLootCouncilDisenchanter:IsShown()))
+    prompt().ok:Click() -- ourselves
+    wow.wait(4)
+    assert(NoctisLootCouncilDisenchanter:IsShown())
+    assert(ns.IsLootMaster())
+    GetInstanceInfo = real
+end)
