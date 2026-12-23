@@ -1,6 +1,6 @@
 # Noctis Loot Council
 
-Loot rolls and loot council for the Noctis guild on **World of Warcraft: Forever**. Type `/nlc` for the settings, `/nlc help` for the commands.
+Loot rolls and loot council for raiding guilds on **World of Warcraft: Forever**. Type `/nlc` for the settings, `/nlc help` for the commands.
 
 Version 1.0 ([changelog](CHANGELOG.md)): rolls have been used on the guild's raid nights since December 2026; the council is to be first used on 7 January. Install it from CurseForge, or unzip `NoctisLootCouncil-<version>.zip` from the repository's Releases into `<WoW>\_forever_\Interface\AddOns` (the folder must be named `NoctisLootCouncil`). What it does:
 

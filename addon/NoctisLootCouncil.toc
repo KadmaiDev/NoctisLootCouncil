@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Noctis Loot Council
 ## Author: Kadmai
-## Notes: Loot rolls and loot council for the Noctis guild, and a list of every raid drop seen. /nlc
+## Notes: Loot rolls and loot council for raiding guilds, and a list of every raid drop seen. /nlc
 ## Version: 1.0.2
 ## IconTexture: Interface\AddOns\NoctisLootCouncil\media\icon.tga
 ## Category: Loot

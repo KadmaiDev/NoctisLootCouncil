@@ -22,7 +22,7 @@ local LOGO = "Interface\\AddOns\\" .. ADDON .. "\\media\\icon.tga" -- the guild'
 
 -- Who made it, with the version: the settings window's foot and the Options page.
 local function Credit()
-    return L["Noctis Loot %s · made by Kadmai for Noctis"]:format(ns.AddonVersion and ns.AddonVersion() or "?")
+    return L["Noctis Loot %s · made by Kadmai"]:format(ns.AddonVersion and ns.AddonVersion() or "?")
 end
 
 local frame, tab, pages = nil, "council", {}
@@ -472,7 +472,7 @@ local function BuildWindows()
         p.sizeText:SetText(("%d%%"):format(floor(ns.WindowScale() * 100 + 0.5)))
         p.sizeDefault:SetShown(ns.db.scale ~= nil)
     end
-    p.check = Choice(p, { { "on", L["My ready check"] }, { "any", L["Any ready check"] }, { "off", L["When I ask"] } },
+    p.check = Choice(p, { { "on", L["Mine"] }, { "any", L["Anyone's"] }, { "off", L["When I ask"] } },
         function() return ns.db.raidCheckOff and "off" or ns.db.raidCheckAny and "any" or "on" end,
         function(v) ns.RunQuietly("raidcheck", "ready " .. v) end)
     p.widgets = { p.popup, p.auto, p.check, p.size }
@@ -481,7 +481,7 @@ local function BuildWindows()
         lay.Next()
         lay.Setting(L["Loot master's window"], L["Opens when you loot a boss as loot master. /nlc show opens it any time."], p.auto)
         lay.Next()
-        lay.Setting(L["Raid check"], L["Who is missing raid buffs, a flask or food. Opens by itself when you start a ready check, or when anyone does; /nlc raidcheck opens it any time."], p.check)
+        lay.Setting(L["Raid check"], L["Who is missing raid buffs, a flask or food. Opens by itself on a ready check, yours or anyone's; /nlc raidcheck opens it any time."], p.check)
         lay.Next()
         lay.Setting(L["Window size"], L["The size of this addon's windows. Default: EllesmereUI's window scale if you use it, else 100%."], p.size)
     end

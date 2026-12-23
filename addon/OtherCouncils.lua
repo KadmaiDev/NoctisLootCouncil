@@ -70,15 +70,15 @@ local function Look()
     local state = ns.OtherCouncil()
     if not state then return end
     if state.on and state.leads then
-        Tell("leads", L["Simple Loot Council is switched on for this raid, by you. Noctis hands out loot with Noctis Loot Council, and with both on, raiders are asked twice about every drop. /slc off switches it off for this raid."])
+        Tell("leads", L["Simple Loot Council is switched on for this raid, by you. Your guild hands out loot with Noctis Loot Council, and with both on, raiders are asked twice about every drop. /slc off switches it off for this raid."])
     elseif state.on and state.joined then
         Tell("joined", state.funnel
-            and L["Simple Loot Council is switched on in this raid, and you said you'd take part, so it passes your loot rolls to its loot master. Noctis hands out loot with Noctis Loot Council: ask the raid leader to type /slc off, or turn it off in your AddOns list."]
-            or L["Simple Loot Council is switched on in this raid, and you said you'd take part. Noctis hands out loot with Noctis Loot Council: ask the raid leader to type /slc off, or turn it off in your AddOns list."])
+            and L["Simple Loot Council is switched on in this raid, and you said you'd take part, so it passes your loot rolls to its loot master. Your guild hands out loot with Noctis Loot Council: ask the raid leader to type /slc off, or turn it off in your AddOns list."]
+            or L["Simple Loot Council is switched on in this raid, and you said you'd take part. Your guild hands out loot with Noctis Loot Council: ask the raid leader to type /slc off, or turn it off in your AddOns list."])
     elseif state.on then
-        Tell("on", L["Simple Loot Council has been switched on in this raid. Noctis hands out loot with Noctis Loot Council: if it asks whether you'll take part, say no."])
+        Tell("on", L["Simple Loot Council has been switched on in this raid. Your guild hands out loot with Noctis Loot Council: if it asks whether you'll take part, say no."])
     elseif state.leads then
-        Tell("asked", L["You have Simple Loot Council turned on in your AddOns. If it asks whether to use it for this raid, say no: Noctis hands out loot with Noctis Loot Council."])
+        Tell("asked", L["You have Simple Loot Council turned on in your AddOns. If it asks whether to use it for this raid, say no: your guild hands out loot with Noctis Loot Council."])
     end
 end
 

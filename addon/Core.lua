@@ -1,4 +1,4 @@
--- Noctis Loot Council: loot rolls and loot council for the Noctis guild on WoW: Forever.
+-- Noctis Loot Council: loot rolls and loot council for raiding guilds on WoW: Forever.
 -- This file: the one-copy guard, events, saved data and the /nlc command.
 local ADDON, ns = ...
 local L = ns.L

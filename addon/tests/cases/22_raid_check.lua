@@ -221,7 +221,11 @@ test("on any ready check, when that's chosen, from the settings too", function()
     window():Hide()
     ns.ShowOptions("windows")
     for _, f in ipairs(wow.frames) do
-        if f.kind == "Button" and f:IsVisible() and f:GetText() == "My ready check" then f:Click() break end
+        if f.kind == "Button" and f:IsVisible() and f:GetText() == "Mine" then
+            assert(f.parent:GetWidth() <= 230, "the choices run past the window's edge")
+            f:Click()
+            break
+        end
     end
     eq(ns.db.raidCheckAny, nil)
     wow.fire("READY_CHECK", "Pia Test", 30)

@@ -61,7 +61,7 @@ end)
 test("the settings window carries the owl and who made it", function()
     open()
     eq(opts().logo.texture, "Interface\\AddOns\\NoctisLootCouncil\\media\\icon.tga")
-    assert(shows("made by Kadmai for Noctis"))
+    assert(shows("made by Kadmai"))
 end)
 
 test("council: a raid leader who can't read officer notes is told, and can keep their own list", function()
