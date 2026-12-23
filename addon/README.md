@@ -35,7 +35,7 @@ The loot master starts a roll with `/nlc start <item>` (or a button in the loot 
 
 Who wins, by the guild's rules:
 
-1. **Main spec** beats **second main spec** (a main-spec win already tonight), which beats **off spec**.
+1. **Main spec** beats **second main spec** (a main-spec win already tonight), which beats **off spec**. When that puts a lower roll first, raid chat is told why.
 2. Within those, **members beat trials**: a trial wins only if no member rolled the same kind of roll. Socials count as members.
 3. Then the **highest roll**. A tie for first is rolled again by those tied.
 

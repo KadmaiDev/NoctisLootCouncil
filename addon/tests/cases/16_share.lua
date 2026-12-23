@@ -341,7 +341,7 @@ test("/nlc who asks everyone's addon and lists the raid by version", function()
     local lines = {}
     for line in printed():gmatch("[^\n]+") do lines[#lines + 1] = line:gsub("^|c%x+Noctis Loot Council|r ", "") end
     -- Newest first, by each number in turn: 1.0.0 (ours), then 0.1.10 before 0.1.8.
-    eq(table.concat(lines, "\n"), "Noctis Loot Council in your raid: 3 of 4.\n1.2.0: Kadmai Moonwhisper\n0.1.10: Seren Vale\n"
+    eq(table.concat(lines, "\n"), "Noctis Loot Council in your raid: 3 of 4.\n1.2.1: Kadmai Moonwhisper\n0.1.10: Seren Vale\n"
         .. "0.1.8: Vespera Ashward\nNot heard from (no addon, or older than 0.1.8): Doran Pike")
     eq(select(1, ns.AddonCount()), 3)
     wow.type("/nlc who") -- again at once: no new question, the list now

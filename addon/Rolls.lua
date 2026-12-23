@@ -268,11 +268,32 @@ local function Wanted(r)
     return ms, os
 end
 
-local function Award(r, e)
+-- Why a higher main-spec roll didn't win: said in raid chat after the winner, for those who come
+-- second only because they've won a main-spec item tonight. First rolls are compared, the ones
+-- everybody made (the winner's last may be a re-roll). list is the standings, best first.
+local function SayPassedOver(top, list)
+    if top.tier ~= 1 then return end
+    local over = {}
+    for _, e in ipairs(list) do
+        if e.tier == 2 and e.r[1] > top.r[1] then over[#over + 1] = e end
+    end
+    if #over == 0 then return end
+    if #over == 1 then
+        ns.Announce(L["%s rolled %d but has already won a main-spec item tonight, so %s goes first."]:format(over[1].name, over[1].r[1], top.name))
+        return
+    end
+    local names = {}
+    for i, e in ipairs(over) do names[i] = ("%s (%d)"):format(e.name, e.r[1]) end
+    local head = L["%s goes first: these higher rolls have already won a main-spec item tonight:"]:format(top.name)
+    AnnounceNames(head .. " " .. concat(names, ", "), head, names)
+end
+
+local function Award(r, e, list)
     if r.onAward then r.onAward(e, e.r[#e.r]) return end -- the council says what became of it
     local ms, os = Wanted(r)
     local award = ns.LogAward({ id = r.id, link = r.link, who = e.name, how = HOW[e.tier], roll = e.r[#e.r], nms = ms, nos = os }, e.unit, r.drop)
     ns.Announce(L["%s wins %s (%s, %d)."]:format(e.name, r.link, Describe(e), e.r[#e.r]))
+    SayPassedOver(e, list)
     return award
 end
 
@@ -349,7 +370,7 @@ Finish = function()
             end
         end
         current = nil
-        Done(r, Award(r, top))
+        Done(r, Award(r, top, list))
         return
     end
     if r.round > 1 and not top.r[r.round] then

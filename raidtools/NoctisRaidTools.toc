@@ -2,7 +2,7 @@
 ## Title: Noctis Raid Tools
 ## Author: Kadmai
 ## Notes: Raid tools for Noctis Loot Council: who is missing raid buffs, a flask or food, or needs a repair (/nlc raidcheck). Turn it off if you don't want them; the loot addon works without it.
-## Version: 1.2.0
+## Version: 1.2.1
 ## IconTexture: Interface\AddOns\NoctisLootCouncil\media\icon.tga
 ## Category: Loot
 ## Category-deDE: Beute

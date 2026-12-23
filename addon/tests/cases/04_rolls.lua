@@ -51,7 +51,10 @@ test("tiers: main spec beats a second main spec, which beats off spec, whatever 
     wow.roll("Tarnia Moonwhisper", 95) -- second main spec
     wow.roll("Vespera Ashward", 3) -- main spec
     wow.wait(30)
-    eq(lastSaid(), "Vespera Ashward wins " .. CHOKER .. " (main spec, 3).")
+    eq(wow.sent[#wow.sent - 1][1], "Vespera Ashward wins " .. CHOKER .. " (main spec, 3).")
+    eq(lastSaid(), "Tarnia Moonwhisper rolled 95 but has already won a main-spec item tonight, so Vespera Ashward goes first.",
+        "and why the higher main-spec roll didn't (an off-spec one isn't mentioned)")
+    eq(wow.sent[#wow.sent][2], "RAID")
     wow.type("/nlc start " .. CHOKER)
     wow.roll("Bran Holloway", 99, 99)
     wow.roll("Tarnia Moonwhisper", 2)
@@ -300,7 +303,71 @@ test("second main spec is the guild's rule by default; /nlc secondms off ranks e
     wow.roll("Tarnia Moonwhisper", 95)
     wow.roll("Vespera Ashward", 3)
     wow.wait(30)
-    eq(lastSaid(), "Vespera Ashward wins " .. CHOKER .. " (main spec, 3).")
+    eq(wow.sent[#wow.sent - 1][1], "Vespera Ashward wins " .. CHOKER .. " (main spec, 3).")
+end)
+
+test("several higher rolls passed over for a win tonight are named together, and over more lines if it's long", function()
+    local ns = raid(VESPERA, TARNIA, BRAN, SEREN)
+    sharedWin("Tarnia Moonwhisper", time() - 60)
+    sharedWin("Bran Holloway", time() - 50)
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Bran Holloway", 80)
+    wow.roll("Tarnia Moonwhisper", 95)
+    wow.roll("Vespera Ashward", 40)
+    wow.wait(30)
+    eq(lastSaid(), "Vespera Ashward goes first: these higher rolls have already won a main-spec item tonight: Tarnia Moonwhisper (95), Bran Holloway (80)")
+
+    local many, names = { VESPERA, SEREN }, {}
+    for i = 1, 14 do
+        local last = "Longsurname" .. string.char(96 + i)
+        many[#many + 1] = { "Raider", last, rank = "Raider" }
+        names[i] = "Raider " .. last
+    end
+    raid(unpack(many))
+    for i, name in ipairs(names) do sharedWin(name, time() - 60 + i) end
+    wow.type("/nlc start " .. CHOKER)
+    for i, name in ipairs(names) do wow.roll(name, 50 + i) end
+    wow.roll("Vespera Ashward", 40)
+    wow.wait(30)
+    local all = ""
+    for _, line in ipairs(wow.sent) do
+        assert(#line[1] <= 255, #line[1])
+        all = all .. line[1] .. "\n"
+    end
+    for i, name in ipairs(names) do assert(all:find(name .. " (" .. 50 + i .. ")", 1, true), name) end
+end)
+
+test("nothing is explained when the raider who'd won tonight rolled lower, left, or it was a first win each", function()
+    raid(VESPERA, TARNIA, SEREN)
+    sharedWin("Tarnia Moonwhisper", time() - 60)
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Tarnia Moonwhisper", 20)
+    wow.roll("Vespera Ashward", 40)
+    wow.wait(30)
+    eq(lastSaid(), "Vespera Ashward wins " .. CHOKER .. " (main spec, 40).")
+
+    raid(VESPERA, TARNIA, SEREN)
+    sharedWin("Tarnia Moonwhisper", time() - 60)
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Tarnia Moonwhisper", 90)
+    wow.roll("Vespera Ashward", 40)
+    wow.raid({ VESPERA, SEREN })
+    wow.wait(30)
+    eq(lastSaid(), "Vespera Ashward wins " .. CHOKER .. " (main spec, 40).")
+end)
+
+test("after a re-roll, the first rolls say who was passed over", function()
+    raid(VESPERA, TARNIA, BRAN, SEREN)
+    sharedWin("Tarnia Moonwhisper", time() - 60)
+    wow.type("/nlc start " .. CHOKER)
+    wow.roll("Tarnia Moonwhisper", 70)
+    wow.roll("Vespera Ashward", 40)
+    wow.roll("Bran Holloway", 40)
+    wow.wait(30)
+    wow.roll("Vespera Ashward", 99)
+    wow.roll("Bran Holloway", 5)
+    eq(wow.sent[#wow.sent - 1][1], "Vespera Ashward wins " .. CHOKER .. " (main spec, 99).")
+    eq(lastSaid(), "Tarnia Moonwhisper rolled 70 but has already won a main-spec item tonight, so Vespera Ashward goes first.")
 end)
 
 test("a win shared during the roll counts at the end: the earlier roller drops to second main spec", function()
@@ -311,7 +378,8 @@ test("a win shared during the roll counts at the end: the earlier roller drops t
     eq(#ns.db.log, 1)
     wow.roll("Tarnia Moonwhisper", 10)
     wow.wait(30)
-    eq(lastSaid(), "Tarnia Moonwhisper wins " .. CHOKER .. " (main spec, 10).")
+    eq(wow.sent[#wow.sent - 1][1], "Tarnia Moonwhisper wins " .. CHOKER .. " (main spec, 10).")
+    eq(lastSaid(), "Vespera Ashward rolled 95 but has already won a main-spec item tonight, so Tarnia Moonwhisper goes first.")
 end)
 
 test("a win taken back during the roll counts at the end: back to main spec", function()

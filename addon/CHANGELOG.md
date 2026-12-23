@@ -1,5 +1,9 @@
 # Changelog
 
+## Noctis Loot Council 1.2.1
+
+- **Raid chat says why a higher roll didn't win.** When a main-spec roll beats a higher one from someone who has already won a main-spec item tonight, a line follows the winner's: "Tarnia Moonwhisper rolled 95 but has already won a main-spec item tonight, so Vespera Ashward goes first." Only with second main spec on (`/nlc secondms`).
+
 ## Noctis Loot Council 1.2.0
 
 - **Who needs a repair, in the raid check.** Anyone with a broken item, most broken first, with **Tell the raid** as for the other lines. The game tells an addon only its own player's durability, so each raider's addon says it: this one does (percent left and broken items) when someone asks or a ready check starts, in the messages DBM and other addons already use, so raiders with either are covered and a leader using DBM's check sees yours. Raiders with none of them are listed as not having answered.
