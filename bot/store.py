@@ -512,9 +512,12 @@ class Store:
         its drops count again from the next upload that has them. False if it was neither."""
         with self.conn:
             marked = self.conn.execute("DELETE FROM other_raids WHERE inst = ? AND night = ?", (inst, night)).rowcount > 0
-            said = self.conn.execute("INSERT OR IGNORE INTO our_raids(inst, night) SELECT inst, night FROM guild_raids "
-                                     "WHERE inst = ? AND night = ?", (inst, night)).rowcount > 0
-            return marked or said
+            said = self.conn.execute("SELECT 1 FROM guild_raids WHERE inst = ? AND night = ?", (inst, night)).fetchone()
+            if not marked and not said:
+                return False
+            # Kept also for a mark alone: a later upload may be the first to say whose raid it was.
+            return self.conn.execute("INSERT OR IGNORE INTO our_raids(inst, night) VALUES(?, ?)",
+                                     (inst, night)).rowcount > 0 or marked
 
     def _remember_elsewhere(self, item_id: int, inst: int, at: int, who_key: str = "") -> None:
         """Seen in another guild's raid (who_key: received by them). It leaves our loot, but not what we
@@ -574,21 +577,30 @@ class Store:
         name for an award), time and the guild its addon noted. One without a guild goes with the rest of that
         raid and night, when all of those are other guilds'."""
         mine, marked, kept = self.milestone_settings().guild, self._other_raids(), self._our_raids()
+        ids: dict[str, set[int]] = {}
+        for r in self.conn.execute("SELECT id, name FROM instances"):
+            ids.setdefault(r["name"], set()).add(r["id"])
+
+        def place(inst: int | str | None) -> int | str | None:
+            """An award's raid by its ID, as drops and receipts have it, when only one has that name."""
+            return next(iter(ids[inst])) if isinstance(inst, str) and len(ids.get(inst, ())) == 1 else inst
+
         theirs: dict[tuple[int | str | None, str], bool] = {}
         for inst, at, guild in [*((d.inst, d.at, d.guild) for d in (*up.drops, *up.receipts)),
                                 *((aw.inst, aw.at, aw.guild) for aw in up.awards)]:
+            inst = place(inst)
             if mine and guild:
                 other, night = not milestones.same_guild(guild, mine), self._night(at)
-                for place in {inst, self._instance_name(inst) if isinstance(inst, int) else inst}:
-                    if place is not None:
-                        theirs[(place, night)] = theirs.get((place, night), True) and other
+                for key in {inst, self._instance_name(inst) if isinstance(inst, int) else inst}:
+                    if key is not None:
+                        theirs[(key, night)] = theirs.get((key, night), True) and other
                 if other and isinstance(inst, int):
                     self.conn.execute("INSERT OR IGNORE INTO guild_raids(inst, night, guild) VALUES(?, ?, ?)", (inst, night, guild))
         marked |= {(name, night) for inst, night in marked if (name := self._instance_name(inst))}
         kept |= {(name, night) for inst, night in kept if (name := self._instance_name(inst))}
 
         def another(inst: int | str | None, at: int, guild: str | None) -> bool:
-            key = (inst, self._night(at))
+            key = (place(inst), self._night(at))
             if key in marked or key in kept or not mine:
                 return key in marked
             return not milestones.same_guild(guild, mine) if guild else theirs.get(key, False)

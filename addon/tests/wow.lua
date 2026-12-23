@@ -69,7 +69,8 @@ function M.load(files, addonName)
     GetTime = function() return M.now end
     -- Buffs: { name, id, seconds left, seconds it lasts } on a group member's table (`buffs`), who may
     -- also be `offline`, `dead` or `far`. In a fight (M.combat) reading them throws, as on Forever.
-    M.combat = nil
+    -- M.hiddenReads counts those tries, since the addon catches the error.
+    M.combat, M.hiddenReads = nil, 0
     InCombatLockdown = nil
     C_Secrets = { ShouldAurasBeSecret = function() return M.combat == true end }
     time = function() return M.clock + math.floor(M.now) end
@@ -84,7 +85,7 @@ function M.load(files, addonName)
     UnitIsDeadOrGhost = function(unit) local u = Unit(unit) return u ~= nil and u.dead == true end
     UnitIsVisible = function(unit) local u = Unit(unit) return u ~= nil and not u.far and not u.offline end
     C_UnitAuras = { GetAuraDataByIndex = function(unit, i, filter)
-        if M.combat then error("Auras cannot be accessed when secret while tainted") end
+        if M.combat then M.hiddenReads = M.hiddenReads + 1 error("Auras cannot be accessed when secret while tainted") end
         local u = Unit(unit)
         local b = u and filter == "HELPFUL" and u.buffs and u.buffs[i]
         if not b then return nil end
@@ -214,10 +215,12 @@ function M.load(files, addonName)
     SlashCmdList = {}
     Enum = { LootSlotType = { None = 0, Item = 1, Money = 2, Currency = 3 }, LootMethod = { Freeforall = 0, Masterlooter = 2, Group = 3 } }
     -- The master looter: M.masterLooter = { party = n } or { raid = n } (Forever's IDs).
-    M.masterLooter = nil
+    -- Without one, the loot method is M.lootMethod. M.lootUnreadable: the game won't say.
+    M.masterLooter, M.lootMethod, M.lootUnreadable = nil, Enum.LootMethod.Freeforall, nil
     C_PartyInfo = { GetLootMethod = function()
+        if M.lootUnreadable then return M.SECRET end
         local ml = M.masterLooter
-        if not ml then return Enum.LootMethod.Freeforall end
+        if not ml then return M.lootMethod end
         return Enum.LootMethod.Masterlooter, ml.party, ml.raid
     end }
     -- Setting it, as the leader: the server changes it a moment later. M.lootRefused: it says nothing
@@ -228,7 +231,9 @@ function M.load(files, addonName)
         if M.lootRefused or not M.leader then return false end
         C_Timer.After(0.5, function()
             M.masterLooter = nil
-            if method == Enum.LootMethod.Masterlooter then
+            if method ~= Enum.LootMethod.Masterlooter then
+                M.lootMethod = method
+            else
                 for i, m in ipairs(M.group) do
                     if m[1] .. " " .. m[2] == name then M.masterLooter = M.inRaid and { raid = i } or { party = i - 1 } end
                 end

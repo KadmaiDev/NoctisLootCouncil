@@ -46,7 +46,7 @@ class UploadDrop:
     src: str | None
     inst: int | None
     n: int
-    guild: str | None = None  # whose raid it was (addon 1.0.2 on)
+    guild: str | None = None  # whose raid it was (addon 1.1.0 on)
 
 
 @dataclass

@@ -290,3 +290,36 @@ test("in the preview with the raid tools turned off: no button, and it says why"
     wow.noRaidTools = nil
     assert(ok, err)
 end)
+
+test("Spirit isn't asked for once the only priest has gone, though someone still has it", function()
+    local SPIRIT = { "Divine Spirit", 27841 }
+    local ns = raid({}, { who("MAGE", "Mia", { SPIRIT }), who("PRIEST", "Pia", { SPIRIT }) })
+    eq(names(line(ns.RaidCheck(), "spirit")), "Kadmai Moonwhisper")
+    for _, m in ipairs(wow.group) do if m[1] == "Pia" then m.offline = true end end
+    eq(line(ns.RaidCheck(), "spirit"), nil)
+    wow.raid({ who("MAGE", "Mia", { SPIRIT }) })
+    eq(line(ns.RaidCheck(), "spirit"), nil)
+end)
+
+test("buffs aren't even asked for while the game hides them", function()
+    raid({ FORT }, { who("PRIEST", "Pia", {}) })
+    wow.type("/nlc raidcheck")
+    wow.combat = true
+    wow.wait(10) -- the open window's refreshes
+    window():Hide()
+    wow.type("/nlc raidcheck")
+    wow.fire("READY_CHECK", "Kadmai Moonwhisper", 30)
+    wow.type("/nlc raidcheck Pia Test")
+    assert(printed():find("can't be read during a fight", 1, true), printed())
+    eq(wow.hiddenReads, 0)
+end)
+
+test("in the preview: what was told before it started over doesn't put the new sample right", function()
+    start()
+    wow.type("/nlc preview raidcheck")
+    row("Fortitude").tell:Click()
+    wow.wait(2)
+    wow.type("/nlc preview raidcheck")
+    wow.wait(6)
+    eq(row("Fortitude").count:GetText(), "7/8")
+end)

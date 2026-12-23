@@ -27,7 +27,7 @@ end
 
 local MANA = Set("DRUID", "HUNTER", "MAGE", "PALADIN", "PRIEST", "SHAMAN", "WARLOCK")
 
--- `seen`: only checked once someone has it (not every priest can give Spirit, and Shadow
+-- `seen`: only checked once someone has it, with someone here to give it (not every priest can give Spirit, and Shadow
 -- Protection is for some bosses only).
 local BUFFS = {
     { key = "fort", label = L["Fortitude"], from = "PRIEST", names = Set("Power Word: Fortitude", "Prayer of Fortitude") },
@@ -174,11 +174,9 @@ function ns.RaidCheck()
         end
     end
     for _, b in ipairs(BUFFS) do
-        local ask = givers[b.from] and not b.seen
-        if b.seen then
-            for name in pairs(b.names) do ask = ask or seen[name] end
-        end
-        if ask then Line(b.key, b.label, b.to, 1, Any(function(a) return b.names[a.name] end)).from = givers[b.from] end
+        local up = not b.seen
+        for name in pairs(b.names) do up = up or seen[name] end
+        if up and givers[b.from] then Line(b.key, b.label, b.to, 1, Any(function(a) return b.names[a.name] end)).from = givers[b.from] end
     end
     -- Blessings, by whose job they are: a line for each blessing somebody is assigned to give.
     local silent, assigned = {}, false

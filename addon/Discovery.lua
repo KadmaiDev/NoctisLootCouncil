@@ -137,7 +137,8 @@ local function Record(itemID, link, q, inst, src, killKey, kind, n)
             local add = most - c.counted
             c.counted = most
             item.seen = item.seen + add
-            added = { id = itemID, at = time(), src = src, inst = inst, n = add, guild = ns.RaidGuild() }
+            c.guild = c.guild or ns.RaidGuild() -- as the raid was at the drop, whoever leaves after
+            added = { id = itemID, at = time(), src = src, inst = inst, n = add, guild = c.guild }
             db.drops[#db.drops + 1] = added
             if src then
                 item.from = item.from or {}
@@ -155,7 +156,7 @@ local function BossName(src)
 end
 
 -- The drops the loot master has looted this session, for the loot window:
--- { id, link, boss, n = copies, at = time(), new = true if first seen }.
+-- { id, link, boss, n = copies, at = time(), new = true if first seen, guild = whose raid it was }.
 ns.tonight = {}
 
 -- Tells the loot master about a drop, once per kill: how it's handled if that's decided
@@ -173,7 +174,9 @@ local function Tell(killKey, itemID, item, new, src, n)
         end
         return
     end
-    drop = { id = itemID, link = item.link, boss = BossName(src), n = n, at = time(), new = new or nil }
+    local c = kills[killKey] and kills[killKey][itemID]
+    drop = { id = itemID, link = item.link, boss = BossName(src), n = n, at = time(), new = new or nil,
+        guild = c and c.guild or ns.RaidGuild() }
     told[key] = drop
     ns.tonight[#ns.tonight + 1] = drop
     if ns.DropsChanged then ns.DropsChanged() end
@@ -418,6 +421,19 @@ local function Sighting(link, kind, knownQuality, encounterID)
     return itemID, inst
 end
 
+-- Whose raid a received item dropped in: its newest drop's there, if we saw one tonight (the raid may
+-- have changed since), else the raid's now.
+local HANDED_OUT = 6 * 3600
+local function DropGuild(itemID, inst)
+    local drops = ns.db.drops
+    for i = #drops, 1, -1 do
+        local d = drops[i]
+        if time() - d.at > HANDED_OUT then break end
+        if d.id == itemID and d.inst == inst and d.guild then return d.guild end
+    end
+    return ns.RaidGuild()
+end
+
 -- Who received a drop, for the bot's loot history: under master loot, whoever it was handed to.
 -- who is the line's name, nil for our own ("You receive loot").
 local function Got(itemID, inst, who)
@@ -429,7 +445,7 @@ local function Got(itemID, inst, who)
         class = Plain(c) and type(c) == "string" and c or nil
     end
     local got = ns.db.got
-    got[#got + 1] = { id = itemID, who = m.name, class = class, at = time(), inst = inst, guild = ns.RaidGuild() }
+    got[#got + 1] = { id = itemID, who = m.name, class = class, at = time(), inst = inst, guild = DropGuild(itemID, inst) }
 end
 
 ns.On("CHAT_MSG_LOOT", function(text)

@@ -409,3 +409,26 @@ test("whose raid it was goes with each drop, receipt and award: most of the raid
     eq(ns.db.got[1].guild, D)
     eq(ns.db.log[1].guild, D)
 end)
+
+test("an award and a receipt keep the guild of their drop, though the raid has changed since", function()
+    local LINK = wow.link(18000, "Sash of the Unseen", 4)
+    local function guest(first, guild, leader) return { first, "Guest", class = "MAGE", guild = guild, leader = leader } end
+    for _, case in ipairs({ { "Noctis", "Discouraged" }, { "Discouraged", "Noctis" } }) do
+        local whose, later = case[1], case[2]
+        local ns = start()
+        wow.raid({ guest("Ann", whose), guest("Bea", whose), guest("Cal", whose), guest("Dee", later, true) })
+        wow.kill(663, "Lucifron")
+        wow.open({ { LINK, 4, wow.npc(12118) } })
+        wow.close()
+        eq(ns.tonight[1].guild, whose)
+        wow.raid({ guest("Ann", whose), guest("Dee", later, true), guest("Eve", later), guest("Fay", later) })
+        eq(ns.RaidGuild(), later)
+        wow.fire("CHAT_MSG_LOOT", "Ann Guest receives loot: " .. LINK .. ".")
+        ns.LogAward({ id = 18000, link = LINK, who = "Ann Guest", how = "ms" }, "raid2", ns.tonight[1])
+        eq(ns.db.log[1].guild, whose)
+        eq(ns.db.got[1].guild, whose)
+        -- One for nothing we saw drop is the raid's as it is now.
+        ns.LogAward({ id = 18001, link = LINK, who = "Ann Guest", how = "ms" }, "raid2")
+        eq(ns.db.log[2].guild, later)
+    end
+end)

@@ -618,3 +618,43 @@ def test_a_guild_that_isnt_a_name_is_no_guild():
     for junk in (7, "", "  ", "x" * 81, ["Noctis"]):
         up = parse_upload(_guild_raid(junk))
         assert up.drops[0].guild is up.receipts[0].guild is up.awards[0].guild is None and up.skipped == 0
+
+
+def _with_only(body, *kinds):
+    """The upload with just these of its drops, got and awards."""
+    return {**body, **{k: body[k] if k in kinds else [] for k in ("drops", "got", "awards")}}
+
+
+def test_our_award_makes_it_a_mixed_night_for_drops_too(store):
+    """Awards name their raid, drops have its ID: an untagged drop there is ours as soon as either says so."""
+    store.set_milestone_settings(guild="Noctis")
+    body = _both(_with_only(_guild_raid("Discouraged"), "drops"), _with_only(_guild_raid("Noctis", item=16805), "awards"))
+    store.apply_upload(parse_upload(_both(body, _with_only(_guild_raid(None, item=17109), "drops", "got"))), "discord:1", "Kadmai")
+    assert store.has_dropped(17109) and not store.has_dropped(18000)
+    assert _counted(store) == (1, 1, 1)
+
+
+def test_an_award_alone_says_whose_the_drops_were(store):
+    store.set_milestone_settings(guild="Noctis")
+    body = _both(_with_only(_guild_raid(None), "drops", "got"), _with_only(_guild_raid("Discouraged"), "awards"))
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    assert _counted(store) == (0, 0, 0)
+    [(inst, _, night, theirs)] = store.raid_nights()  # so an officer can say otherwise
+    assert (inst, theirs) == (409, True)
+    assert store.clear_other_raid(inst, night)
+    store.apply_upload(parse_upload(body), "discord:1", "Kadmai")
+    assert _counted(store) == (1, 1, 1)
+
+
+def test_an_officers_word_outlasts_the_first_upload_that_says_whose_raid_it_was(store):
+    """Marked and unmarked while the addon didn't say yet, then it says another guild's."""
+    store.set_milestone_settings(guild="Noctis")
+    store.apply_upload(parse_upload(_guild_raid(None)), "discord:1", "Kadmai")
+    [(inst, _, night, _)] = store.raid_nights()
+    store.set_other_raid(inst, night)
+    assert store.clear_other_raid(inst, night) and not store.clear_other_raid(inst, night)
+    store.apply_upload(parse_upload(_guild_raid("Discouraged")), "discord:1", "Kadmai")
+    assert _counted(store) == (1, 1, 1)
+    store.set_other_raid(inst, night)
+    store.apply_upload(parse_upload(_guild_raid("Discouraged")), "discord:1", "Kadmai")
+    assert _counted(store) == (0, 0, 0)

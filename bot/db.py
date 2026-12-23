@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS other_raids (
     PRIMARY KEY (inst, night)
 );
 
--- Raid nights an addon said were another guild's (1.0.2 on), left out without anyone marking them.
+-- Raid nights an addon said were another guild's (1.1.0 on), left out without anyone marking them.
 CREATE TABLE IF NOT EXISTS guild_raids (
     inst  INTEGER NOT NULL,
     night TEXT NOT NULL,

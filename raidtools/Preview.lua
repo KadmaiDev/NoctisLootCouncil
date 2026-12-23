@@ -3,7 +3,7 @@
 local ns = NoctisLootCouncilNS -- the loot addon's, which this one needs
 if not ns then return end
 
-local ipairs, wipe = ipairs, wipe
+local ipairs = ipairs
 
 local ANSWER = 4 -- seconds until the sample raiders have done as they're told
 
@@ -37,7 +37,7 @@ local function Buff(b)
 end
 
 function ns.FreshRaidCheckSample()
-    wipe(given)
+    given = {} -- a new one, so what was told before goes to the old
 end
 
 -- A sample raider's buffs, or nil and why they can't be seen.
@@ -61,11 +61,11 @@ end
 function ns.SampleTold(line)
     local fix = FIXES[line.key]
     if not fix then return end
-    local missing = line.missing
+    local missing, told = line.missing, given
     C_Timer.After(ANSWER, function()
-        if not ns.previewing then return end
+        if told ~= given then return end -- the preview started over, or ended
         for _, m in ipairs(missing) do
-            local list = given[m.key]
+            local list = told[m.key]
             if list then list[#list + 1] = Buff(fix) end
         end
     end)

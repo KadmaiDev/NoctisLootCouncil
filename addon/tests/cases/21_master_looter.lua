@@ -132,3 +132,35 @@ test("made a raid inside the raid: one question at a time, then who disenchants"
     assert(ns.IsLootMaster())
     GetInstanceInfo = real
 end)
+
+test("back to group loot is only said when it is: not on free for all, an unreadable answer or a group that's gone", function()
+    local function off(change)
+        party(true)
+        convert()
+        prompt().none:Click()
+        change()
+        clearPrinted()
+        wow.type("/nlc masterlooter off")
+        wow.wait(3)
+        return printed()
+    end
+    local said, script = "Back to group loot.", "/run C_PartyInfo.SetLootMethod(Enum.LootMethod.Group)"
+    local text = off(function() end)
+    assert(text:find(said, 1, true), text)
+    eq(C_PartyInfo.GetLootMethod(), Enum.LootMethod.Group)
+    text = off(function() wow.lootRefused = true end)
+    eq(C_PartyInfo.GetLootMethod(), Enum.LootMethod.Freeforall)
+    assert(not text:find(said, 1, true) and text:find(script, 1, true), text)
+    text = off(function() wow.lootUnreadable = true end)
+    assert(not text:find(said, 1, true) and text:find("check it before you pull", 1, true), text)
+
+    party(true)
+    convert()
+    prompt().none:Click()
+    clearPrinted()
+    wow.type("/nlc masterlooter off")
+    wow.group = {}
+    wow.inRaid = false
+    wow.wait(3)
+    assert(not printed():find("loot", 1, true), printed())
+end)

@@ -64,7 +64,7 @@ An award (`log` entry):
 | `nms`, `nos` | number / nil | how many wanted it main spec / off spec |
 | `by` | string / nil | whose addon made the award, if not this one's (the companion doesn't send it) |
 | `drop` | number / nil | the time of the drop in the loot master's window it was given from (addon 1.0 on; the companion doesn't send it) |
-| `guild` | string / nil | whose raid it was, by guild name: the guild more than half the group was in, else its leader's (addon 1.0.2 on; missing when the game didn't say, and on awards another addon made) |
+| `guild` | string / nil | whose raid it was, by guild name: the guild more than half the group was in, else its leader's (addon 1.1.0 on; missing when the game didn't say, and on awards another addon made) |
 | `heard` | number / nil | when this addon heard of an award another one made, by its own clock (addon 1.0.1 on; the companion doesn't send it) |
 
 Since addon 0.1.8 the addons in a raid share their awards and `undone` entries (`addon/Share.lua`), so
@@ -121,7 +121,9 @@ the whole file each time; the bot de-duplicates:
 - **Raids with another guild:** a `drops`, `got` or `awards` entry whose `guild` isn't the bot's own (the
   one set with `/milestones settings`; none set, nothing is left out) doesn't count: it's left out like
   a night marked with `/loot otherguild`. An entry without a `guild` goes with the others of that raid
-  and night in the same upload, if those all name other guilds; else it's ours. An officer's
+  and night in the same upload (awards, which name their raid, and drops and receipts, which have its
+  ID, together), if those all name other guilds; else it's ours. An award or receipt for a drop the
+  addon saw has the drop's guild, whoever is in the group by then. An officer's
   `/loot otherguild` (or `ours: True`) for the night goes over all of it.
 - **Items:** name, link, quality, sources and first/last are merged (union of sources, min
   first, max last). An item the bot has never seen with `seen > 0` is **new in our raids**:

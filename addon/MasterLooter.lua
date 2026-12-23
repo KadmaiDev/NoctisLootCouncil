@@ -20,13 +20,20 @@ local askedAt   -- and when, to tell our own changes from others'
 
 local function Methods() return Enum and Enum.LootMethod or {} end
 
+-- The group's loot method, and its master looter's number in the party or raid. nil: the game won't say.
+local function Method()
+    local get = C_PartyInfo and C_PartyInfo.GetLootMethod
+    if not get then return nil end
+    local ok, method, party, raid = pcall(get)
+    if ok and Plain(method) then return method, party, raid end
+end
+
 -- Whether loot goes to a master looter, and who (nil if the game doesn't say, or they've left).
 function ns.MasterLooter()
-    local get = C_PartyInfo and C_PartyInfo.GetLootMethod
     local master = Methods().Masterlooter
-    if not get or not master or not (IsInGroup and IsInGroup()) then return false end
-    local ok, method, party, raid = pcall(get)
-    if not ok or not Plain(method) or method ~= master then return false end
+    if not master or not (IsInGroup and IsInGroup()) then return false end
+    local method, party, raid = Method()
+    if method ~= master then return false end
     local unit
     if IsInRaid and IsInRaid() then
         unit = Plain(raid) and type(raid) == "number" and "raid" .. raid
@@ -48,9 +55,13 @@ local function GameName(m)
 end
 
 local function Look(want, m, script)
-    local on, who = ns.MasterLooter()
     if ns.DropsChanged then ns.DropsChanged() end
-    if want == "group" and not on then
+    if not (IsInGroup and IsInGroup()) then return end -- the group is gone, and its loot method with it
+    local method = Method()
+    local on, who = ns.MasterLooter()
+    if method == nil or m and on and not who then
+        ns.Say(L["The game doesn't say what the loot method is now: check it before you pull."])
+    elseif want == "group" and method == Methods().Group then
         ns.Say(L["Back to group loot."])
     elseif m and on and who and ns.NameKey(who) == m.key then
         ns.Say(L["Master looter: %s."]:format(m.name))
