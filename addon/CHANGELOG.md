@@ -1,5 +1,9 @@
 # Changelog
 
+## Noctis Loot Council 1.3.0
+
+- **Open roll, for mounts, pets and anything else the loot rules aren't meant for.** Each drop in the loot master's window has an **Open roll** button (or `/nlc start <item> open`): everyone types `/roll`, or presses the one **Roll** button in the pop-up, and the highest wins. No main or off spec, earlier wins don't matter, trials count like everyone else, and winning it doesn't count as a main-spec win tonight. Only the loot master needs this version; an older addon's pop-up still shows Main spec and Off spec, and either counts as your roll.
+
 ## Noctis Loot Council 1.2.1
 
 - **Raid chat says why a higher roll didn't win.** When a main-spec roll beats a higher one from someone who has already won a main-spec item tonight, a line follows the winner's: "Tarnia Moonwhisper rolled 95 but has already won a main-spec item tonight, so Vespera Ashward goes first." Only with second main spec on (`/nlc secondms`).

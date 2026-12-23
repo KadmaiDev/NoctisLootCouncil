@@ -17,8 +17,8 @@ local HEADER = "player,date,time,id,item,itemID,itemString,response,votes,class,
 
 -- The response column and RCLootCouncil's response number for each kind of award. A
 -- disenchant is one of RCLootCouncil's award reasons (its first, "Disenchant"), not a response.
-local RESPONSE = { ms = "Main spec", ms2 = "Second main spec", os = "Off spec", council = "Council", de = "Disenchant" }
-local RESPONSE_ID = { ms = 1, ms2 = 2, os = 3, council = 1, de = 1 }
+local RESPONSE = { ms = "Main spec", ms2 = "Second main spec", os = "Off spec", council = "Council", open = "Open roll", de = "Disenchant" }
+local RESPONSE_ID = { ms = 1, ms2 = 2, os = 3, council = 1, open = 4, de = 1 }
 
 -- As RCLootCouncil does it: a field with a comma is quoted, its quotes doubled.
 local function Field(s)

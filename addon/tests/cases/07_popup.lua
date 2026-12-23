@@ -301,3 +301,26 @@ test("the loot master's roll says whether the second main spec rule is on", func
     s = wow.messages("S")
     eq(s[#s][6], "")
 end)
+
+test("an open roll's pop-up has one Roll button and no word of earlier wins; the next has all three again", function()
+    local ns = start()
+    wow.raid({ { "Seren", "Vale", class = "PRIEST", assist = true } })
+    ns.db.log[1] = { id = 1, link = HELM, who = "Kadmai Moonwhisper", at = time() - 60, how = "ms" }
+    wow.message("Seren Vale", "RAID", "S", 300, HELM, "roll", 30, "open")
+    local f = popup()
+    assert(f:IsShown())
+    eq(f.what:GetText(), "Open roll")
+    eq(f.ms:GetText(), "Roll")
+    eq(f.os:IsShown(), false)
+    eq(f.won:IsShown(), false)
+    local rolled
+    local real = RandomRoll
+    RandomRoll = function(low, high) rolled = low .. "-" .. high end
+    f.ms:Click()
+    RandomRoll = real
+    eq(rolled, "1-100")
+    wow.message("Seren Vale", "RAID", "S", 301, HELM, "roll", 30, "2")
+    eq(f.ms:GetText(), "Main spec")
+    eq(f.os:IsShown(), true)
+    eq(f.won:IsShown(), true)
+end)

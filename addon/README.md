@@ -43,11 +43,13 @@ Only each player's first roll counts. Main-spec wins count as "tonight's" for 12
 
 Tiers are worked out when the time is up, from the loot log as it is then: a win shared by another loot master's addon, or one taken back, during the roll counts. Someone who has left the group by then isn't awarded it. If the game never says whether someone is a trial, they roll as a member, and the loot master is told if that decided it. While another leader or assistant has an item running, the addon won't start one, so the same rolls are never taken for two items.
 
+**A mount, a pet, something for fun?** **Open roll** on a drop in the loot master's window (or `/nlc start <item> open`) is one straight roll: everyone types `/roll` (or presses **Roll** in the pop-up) and the highest wins. No main or off spec, no second main spec, no trials after members, and winning it doesn't count as a main-spec win tonight.
+
 **Nobody wants it?** Each drop in the loot master's window has a **Disenchant** button. The button over the drops says who disenchants and changes it: pick anyone in your group (pressing Disenchant with nobody set asks too, and `/nlc disenchanter First Last` does the same). Raid chat is told who it goes to, and the loot log (and Discord's #loot-log) shows it as disenchanted. It never counts as a win. The loot master still hands the item over.
 
 | Command | |
 |---|---|
-| `/nlc start <item> [roll\|council]` | start its roll, or the council for a council item |
+| `/nlc start <item> [roll\|council\|open]` | start its roll, or the council for a council item; `open`: one straight roll, no main or off spec |
 | `/nlc stop` | end it now (or close the council's bids, or count its votes) |
 | `/nlc cancel` | call it off |
 | `/nlc wins` | tonight's main-spec wins |

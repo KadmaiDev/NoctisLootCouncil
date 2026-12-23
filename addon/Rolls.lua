@@ -11,6 +11,9 @@
 --   3. off spec
 -- Within a tier a member beats a trial (trials win only if no member rolled in that tier),
 -- then the highest roll wins. A tie for first is re-rolled by those tied, in their tier.
+-- An open roll (/nlc start <item> open, for a mount, a pet or anything the rules aren't meant for)
+-- has no tiers and no trials: everyone's one roll counts the same, the highest wins, and the win
+-- (how = "open") doesn't count as a main-spec one.
 -- Each player's first roll counts. Rolls outside a round, or of other ranges, don't.
 -- The second tier is the guild's rule and on by default; /nlc secondms off puts everyone's main
 -- spec in one tier (the loot master's choice, for this account).
@@ -38,7 +41,8 @@ local WARN = 10          -- seconds left when raid chat is reminded
 local CHAT_MAX = 255     -- the longest line raid chat takes
 
 -- The roll running now: { link, id, sid, round, tied = { [key] = true }|nil, rolls = { [key] = entry },
--- only = { [key] = true }|nil (a roll-off: only these count, all as equals), onAward = fn|nil }
+-- only = { [key] = true }|nil (a roll-off: only these count, all as equals), open = true|nil (an
+-- open roll: anyone, all as equals), onAward = fn|nil }
 local current
 local others = {} -- other loot masters' items (below)
 local token = 0  -- each round's timer checks it's still the round it was started for
@@ -61,10 +65,10 @@ local function Tonight()
 end
 ns.NightStart = Tonight
 
--- True for an award that counts as a win: not an off-spec one, nor an item handed to the
--- disenchanter.
+-- True for an award that counts as a win: not an off-spec one, an open roll's, nor an item handed
+-- to the disenchanter.
 function ns.CountsAsWin(e)
-    return e.how ~= "os" and e.how ~= "de"
+    return e.how ~= "os" and e.how ~= "de" and e.how ~= "open"
 end
 
 -- The guild's rule: a main-spec win tonight puts later main-spec rolls in the second tier.
@@ -142,7 +146,7 @@ local function Update(r, e)
             if t ~= nil then e.trial, e.trialUnknown = t, nil end
         end
     end
-    if not r.only then
+    if not r.only and not r.open then
         e.tier = e.os and 3 or ((ns.SecondMainRule() and ns.WonTonight(e.key)) and 2 or 1)
     end
 end
@@ -161,8 +165,13 @@ local function Standings(r)
     return list
 end
 
+-- What a roll counts as: "main spec", "roll-off", "open roll".
+local function Kind(e, r)
+    return r.only and L["roll-off"] or r.open and L["open roll"] or TierName(e.tier)
+end
+
 local function Describe(e, r)
-    local parts = { r and r.only and L["roll-off"] or TierName(e.tier) }
+    local parts = { Kind(e, r) }
     if e.trial then parts[#parts + 1] = L["trial"] end
     return concat(parts, ", ")
 end
@@ -290,9 +299,10 @@ end
 
 local function Award(r, e, list)
     if r.onAward then r.onAward(e, e.r[#e.r]) return end -- the council says what became of it
-    local ms, os = Wanted(r)
-    local award = ns.LogAward({ id = r.id, link = r.link, who = e.name, how = HOW[e.tier], roll = e.r[#e.r], nms = ms, nos = os }, e.unit, r.drop)
-    ns.Announce(L["%s wins %s (%s, %d)."]:format(e.name, r.link, Describe(e), e.r[#e.r]))
+    local ms, os
+    if not r.open then ms, os = Wanted(r) end
+    local award = ns.LogAward({ id = r.id, link = r.link, who = e.name, how = r.open and "open" or HOW[e.tier], roll = e.r[#e.r], nms = ms, nos = os }, e.unit, r.drop)
+    ns.Announce(L["%s wins %s (%s, %d)."]:format(e.name, r.link, Describe(e, r), e.r[#e.r]))
     SayPassedOver(e, list)
     return award
 end
@@ -412,7 +422,9 @@ local function OnRoll(m, roll, low, high)
         return
     end
     if e then return end -- the first roll counts
-    if r.only then -- a roll-off: everyone in it rolls as an equal
+    -- A roll-off or an open roll: everyone rolls as an equal. /roll 99 counts too: it's what the
+    -- Off spec button of an older addon's pop-up does.
+    if r.only or r.open then
         r.rolls[m.key] = { name = m.name, key = m.key, unit = m.unit, class = m.class, tier = 1, trial = false, r = { roll } }
         return
     end
@@ -467,7 +479,7 @@ function ns.RollStandings()
         elseif e.trial then why = L["trial: after members"]
         elseif e.tier == 2 then why = L["won a main-spec item tonight"]
         elseif e.tier == 3 then why = L["/roll 99"] end
-        out[#out + 1] = { name = e.name, roll = e.r[#e.r], kind = r.only and L["roll-off"] or TierName(e.tier), why = why or "",
+        out[#out + 1] = { name = e.name, roll = e.r[#e.r], kind = Kind(e, r), why = why or "",
             unit = e.unit, class = e.class }
     end
     return out
@@ -475,16 +487,19 @@ end
 
 -- Starts a roll. opts: only = { key = true }, names = { names } and onAward = fn(entry, roll)
 -- for a council roll-off; onNobody = fn; onCancel = fn, if it's called off or a tie is never
--- re-rolled; drop = the drop it's for. Returns false if a roll is already running, ours or another
+-- re-rolled; open = true for an open roll; drop = the drop it's for. Returns false if a roll is already running, ours or another
 -- loot master's.
 function ns.StartRoll(id, link, opts)
     if current or ns.OtherLoot() then return false end
     opts = opts or {}
-    current = { id = id, link = link, round = 1, rolls = {}, sid = ns.NewSession(), only = opts.only,
+    current = { id = id, link = link, round = 1, rolls = {}, sid = ns.NewSession(), only = opts.only, open = opts.open,
         onAward = opts.onAward, onNobody = opts.onNobody, onCancel = opts.onCancel, drop = opts.drop }
     if opts.only then
         AnnounceNames(L["Roll-off for %s between %s: /roll. %d seconds."]:format(link, concat(opts.names, ", "), DURATION),
             L["Roll-off for %s: /roll if you're named below, %d seconds:"]:format(link, DURATION), opts.names)
+    elseif opts.open then
+        ns.Announce(L["Open roll for %s: /roll, the highest wins. Everyone counts the same, and it isn't a main-spec win. %d seconds."]:format(link, DURATION))
+        ns.Broadcast("S", current.sid, link, "roll", DURATION, "open")
     else
         ns.Announce(L["Roll for %s: /roll for main spec, /roll 99 for off spec. %d seconds."]:format(link, DURATION))
         -- The 5th field says the second main spec rule is on, so raiders who've won tonight are told.
@@ -614,8 +629,8 @@ ns.OnMessage("LH", function(m)
     end)
 end)
 
--- Starts the item's lane: the council for a council item (unless `how` is "roll"), else a
--- roll. Returns false if something is already running: a roll, or a council (whose bids are
+-- Starts the item's lane: an open roll if `how` is "open", the council for a council item (unless
+-- it's "roll"), else a roll. Returns false if something is already running: a roll, or a council (whose bids are
 -- rolls too, so a second item's rolls would be taken as bids on it), ours or another loot
 -- master's. drop is the drop it's for, when the loot master's window knows.
 function ns.StartItem(id, link, how, drop)
@@ -635,22 +650,22 @@ function ns.StartItem(id, link, how, drop)
         return false
     end
     local item = id and ns.db.items[id]
-    if how ~= "roll" and (how == "council" or (item and item.handling == "council")) and ns.StartCouncil then
+    if how ~= "roll" and how ~= "open" and (how == "council" or (item and item.handling == "council")) and ns.StartCouncil then
         return ns.StartCouncil(id, link, drop)
     end
-    return ns.StartRoll(id, link, { drop = drop })
+    return ns.StartRoll(id, link, { drop = drop, open = how == "open" or nil })
 end
 
 ns.Command("start", function(text)
     local how = text:match("%s(%a+)$")
-    if how ~= "roll" and how ~= "council" then how = nil end
+    if how ~= "roll" and how ~= "council" and how ~= "open" then how = nil end
     local id, link = ItemFrom(how and text:sub(1, -#how - 2) or text)
     if not link then
         ns.Say(L["Roll for what? Shift-click the item, or use a listed item's ID or name."])
         return
     end
     ns.StartItem(id, link, how)
-end, L["<item> [roll|council]: start its roll, or the council for a council item"])
+end, L["<item> [roll|council|open]: start its roll, or the council for a council item; open: one roll each, no main or off spec"])
 
 ns.Command("stop", function()
     if current then return Finish() end

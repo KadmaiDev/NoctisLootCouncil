@@ -176,10 +176,12 @@ HOW_ROLL_TEXT = {
     "ms": "main-spec roll",
     "ms2": "second main-spec roll",
     "os": "off-spec roll",
+    "open": "open roll",
 }
 
 HOW_SPEC_TEXT = {
     "ms": "main spec",
     "ms2": "second main spec",
     "os": "off spec",
+    "open": "open roll",
 }

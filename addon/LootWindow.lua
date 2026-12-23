@@ -9,10 +9,10 @@ local L = ns.L
 
 local ipairs, pairs, time, floor, max, concat, type, date, tostring = ipairs, pairs, time, math.floor, math.max, table.concat, type, date, tostring
 
-local WIDTH, HEIGHT = 1060, 524
+local WIDTH, HEIGHT = 1140, 524
 local DROP_ROWS, ROLL_ROWS = 8, 10
 local PAD = 14
-local LEFT_W = 510                         -- the drops' cards
+local LEFT_W = 590                         -- the drops' cards
 local RIGHT_X = PAD + LEFT_W + 16          -- where the running roll starts
 local RIGHT_W = WIDTH - RIGHT_X - PAD
 local ROW_H = 22                           -- a line of the roll's table
@@ -116,7 +116,7 @@ function ns.OpenDrop(id)
 end
 
 local HOW = { ms = L["main spec"], ms2 = L["second main spec"], os = L["off spec"], council = L["council"],
-    de = L["disenchanted"] }
+    open = L["open roll"], de = L["disenchanted"] }
 
 -- "Vespera Ashward, main spec 40", "Bran Holloway, disenchanted".
 local function AwardText(e)
@@ -250,6 +250,7 @@ local function RefreshDrops()
             local idle = kind ~= "running" and kind ~= "done"
             row.start:SetShown(idle)
             row.other:SetShown(idle)
+            row.open:SetShown(idle)
             row.de:SetShown(idle)
             row.start:SetText(kind == "council" and L["Council"] or L["Roll"])
             row.other:SetText(kind == "council" and L["Roll instead"] or L["Council instead"])
@@ -275,7 +276,7 @@ local function RefreshRoll()
     frame.rollItem:ClearAllPoints()
     if link then
         frame.rollItem:SetPoint("TOPLEFT", frame.rollIcon, "TOPRIGHT", 10, -4)
-        frame.rollSub:SetText(ns.ItemLine(link, r and (r.only and L["Roll-off"] or L["Rolling"]) or L["With the council"]))
+        frame.rollSub:SetText(ns.ItemLine(link, r and (r.only and L["Roll-off"] or r.open and L["Open roll"] or L["Rolling"]) or L["With the council"]))
     else
         frame.rollItem:SetPoint("TOPLEFT", frame.rollIcon, "TOPLEFT", 0, -4)
         frame.rollSub:SetText(L["Start an item on the left, or it starts when you type /nlc start."])
@@ -471,14 +472,20 @@ local function CreateWindow()
         end)
         row.other:SetHeight(22)
         row.other:SetPoint("RIGHT", row.de, "LEFT", -4, 0)
+        -- A mount, a pet, a toy: everyone's roll counts the same, and it isn't a main-spec win.
+        row.open = ns.Button(row, L["Open roll"], 76, function()
+            if row.drop then ns.StartItem(row.drop.id, row.drop.link, "open", row.drop) end
+        end)
+        row.open:SetHeight(22)
+        row.open:SetPoint("RIGHT", row.other, "LEFT", -4, 0)
         row.start = ns.Button(row, L["Roll"], 64, function()
             if row.drop then ns.StartItem(row.drop.id, row.drop.link, row.kind == "council" and "council" or "roll", row.drop) end
         end, "primary")
         row.start:SetHeight(22)
-        row.start:SetPoint("RIGHT", row.other, "LEFT", -4, 0)
+        row.start:SetPoint("RIGHT", row.open, "LEFT", -4, 0)
         row.item = ns.Label(row, "GameFontNormal")
         row.item:SetPoint("TOPLEFT", row, "TOPLEFT", 50, -9)
-        row.item:SetWidth(LEFT_W - 50 - 264)
+        row.item:SetWidth(LEFT_W - 50 - 344)
         row.item:SetWordWrap(false)
         row.itemTip = ns.TipOver(row.item, row, function() return row.drop and row.drop.link end)
         row.state = ns.Label(row, "GameFontHighlightSmall", ns.C.dim)
@@ -490,7 +497,7 @@ local function CreateWindow()
     local hint = ns.Label(pane, "GameFontDisableSmall", ns.C.faint)
     hint:SetPoint("BOTTOMLEFT", pane, "BOTTOMLEFT", PAD + 2, 14)
     hint:SetWidth(LEFT_W)
-    hint:SetText(L["Council or roll comes from the officers' vote in Discord; you can still change it here."])
+    hint:SetText(L["Council or roll is the officers' vote; you can change it here. Open roll: no main or off spec."])
     local split = pane:CreateTexture(nil, "BORDER")
     split:SetColorTexture(ns.C.line[1], ns.C.line[2], ns.C.line[3], 1)
     split:SetPoint("TOPLEFT", pane, "TOPLEFT", RIGHT_X - 8, 0)

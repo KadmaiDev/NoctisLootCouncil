@@ -2,6 +2,7 @@
 -- addon get Main spec / Off spec / Pass buttons instead of typing.
 --  * A roll item: Main spec does /roll, Off spec /roll 99. The roll itself, in chat, is what
 --    counts, exactly as if it were typed.
+--  * An open roll: one Roll button, since everyone's roll counts the same.
 --  * A council item: no roll yet. Optional tags and a note, then Main spec or Off spec sends
 --    the bid (with what you wear in that slot) to the loot master and the council only; Pass takes a bid back.
 -- It closes when you choose, when the loot master's addon moves on (bids closed, a roll-off, the
@@ -223,9 +224,9 @@ local function CreateWindow()
     f.ms = ns.Button(f, L["Main spec"], w, function() Choose("ms") end, "primary")
     f.os = ns.Button(f, L["Off spec"], w, function() Choose("os") end)
     f.pass = ns.Button(f, L["Pass"], w, function() Choose("pass") end, "ghost")
+    f.third, f.half = w, floor((INNER - 6) / 2)
     f.ms:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, FOOT)
     f.os:SetPoint("LEFT", f.ms, "RIGHT", 6, 0)
-    f.pass:SetPoint("LEFT", f.os, "RIGHT", 6, 0)
     for _, b in ipairs({ f.ms, f.os, f.pass }) do b:SetHeight(30) end
     f.info = ns.Label(f, "GameFontDisableSmall", ns.C.faint)
     f.info:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 27)
@@ -256,14 +257,20 @@ local function Show(o)
     end
     f.won:SetShown(won and true or false)
     f:SetHeight(council and f.councilHeight or HEIGHT + (won and WON_HEIGHT + 12 or 0))
-    f.what:SetText(council and L["Council item"] or L["Roll"])
+    f.what:SetText(council and L["Council item"] or o.open and L["Open roll"] or L["Roll"])
+    f.ms:SetText(o.open and L["Roll"] or L["Main spec"])
+    f.os:SetShown(not o.open)
+    for _, b in ipairs({ f.ms, f.pass }) do b:SetWidth(o.open and f.half or f.third) end
+    f.pass:ClearAllPoints()
+    f.pass:SetPoint("LEFT", o.open and f.ms or f.os, "RIGHT", 6, 0)
     f.item:SetText(ns.ItemText(o.link))
     f.icon:SetItem(o.link:find("|Hitem:") and o.link or o.id)
-    f.sub:SetText(ns.ItemLine(o.link:find("|Hitem:") and o.link or o.id, council and L["Council item"] or L["Roll item"]))
+    f.sub:SetText(ns.ItemLine(o.link:find("|Hitem:") and o.link or o.id, council and L["Council item"] or o.open and L["Open roll"] or L["Roll item"]))
     ShowWorn(o.link)
     local known = ns.db.items[o.id or ns.ItemID(o.link) or 0]
     f.banner.text:SetText(L["Council item"] .. (council and known and known.note and " · " .. known.note or ""))
-    f.info:SetText(council and L["For the council; shown with the award if you win."] or L["Or type /roll (main spec) or /roll 99 (off spec)."])
+    f.info:SetText(council and L["For the council; shown with the award if you win."]
+        or o.open and L["Highest roll wins. It isn't a main-spec win."] or L["Or type /roll (main spec) or /roll 99 (off spec)."])
     f.banner:SetShown(council)
     f.how:SetShown(council)
     f.chipsLabel:SetShown(council)
@@ -281,13 +288,14 @@ ns.OnMessage("S", function(m, sid, a, b, c, d, e, f, g)
     if not ns.MayRunLoot(m.unit) then return end
     if pending and tonumber(sid) ~= pending.sid then DropPending() end -- another item now
     if ns.db.popupOff then return end
-    -- A roll:    sid, link, "roll", seconds, "2" when the second main spec rule is on (1.0)
+    -- A roll:    sid, link, "roll", seconds, "2" when the second main spec rule is on (1.0) or
+    --            "open" for an open roll (1.3)
     -- A council: sid, itemID, "council", seconds, loot master, council names, link (may be missing)
     -- A council's bids go to the loot master it names, so that must be who sent it.
     if b == "council" and ns.NameKey(d) ~= m.key then return end
     local o
     if b == "roll" then
-        o = { sid = tonumber(sid), link = a, kind = "roll", total = tonumber(c) or 30, council = {}, second = d == "2" }
+        o = { sid = tonumber(sid), link = a, kind = "roll", total = tonumber(c) or 30, council = {}, second = d == "2", open = d == "open" }
     elseif b == "council" then
         local names = {}
         for n in (e or ""):gmatch("[^,]+") do names[#names + 1] = n end

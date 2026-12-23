@@ -48,6 +48,11 @@ for _, step in ipairs(steps) do
         ns.db.log[#ns.db.log + 1] = { id = 279517, link = wow.link(279517, "Girdle of the Fallen Crusader", 4), who = me,
             how = "ms", at = time() - 600 }
         ns.Receive(ns.PreviewMember(ns.NameKey("Seren Vale")), "S", ns.NewSession(), wow.link(278555, "Hammer of the Vigil", 4), "roll", 30, "2")
+    elseif step == "open" then -- an open roll's pop-up
+        ns.Receive(ns.PreviewMember(ns.NameKey("Seren Vale")), "S", ns.NewSession(), wow.link(278555, "Hammer of the Vigil", 4), "roll", 30, "open")
+    elseif step == "openroll" then -- the loot master's window with an open roll running
+        if ns.CurrentRoll() then wow.type("/nlc cancel") end
+        ns.StartItem(278555, wow.link(278555, "Hammer of the Vigil", 4), "open")
     elseif step == "looter" or step == "looterpick" then -- a real raid of ours to lead: its master looter, or picking one
         wow.leader, wow.masterLooter = true, step == "looter" and { raid = 4 } or nil
         ns.db.disenchanter = "Vespera Ashward"

@@ -535,3 +535,59 @@ test("a start that says it's from someone who doesn't run the loot calls nothing
     wow.message("Vespera Ashward", "RAID", "S", 4242, HELM, "roll", 30)
     assert(ns.CurrentRoll())
 end)
+
+---------------------------------------------------------------------------
+-- 1.3.0: open rolls
+---------------------------------------------------------------------------
+test("an open roll: the highest wins, whatever was won tonight, trials and off spec too; it isn't a main-spec win", function()
+    local ns = raid(VESPERA, TARNIA, ODO, BRAN, SEREN)
+    sharedWin("Tarnia Moonwhisper", time() - 60)
+    wow.type("/nlc start " .. CHOKER .. " open")
+    eq(wow.sent[1][1], "Open roll for " .. CHOKER .. ": /roll, the highest wins. Everyone counts the same, and it isn't a main-spec win. 30 seconds.")
+    assert(#wow.sent[1][1] <= 255)
+    local s = wow.messages("S")
+    eq(s[#s][6], "open")
+    wow.roll("Vespera Ashward", 60)
+    wow.roll("Odo Fenwick", 80) -- a trial
+    wow.roll("Tarnia Moonwhisper", 95) -- won a main-spec item tonight
+    wow.roll("Bran Holloway", 97, 99) -- the Off spec button of an older addon's pop-up
+    wow.roll("Vespera Ashward", 100) -- the first roll counts
+    local names = {}
+    for i, e in ipairs(ns.RollStandings()) do
+        names[i] = e.name
+        eq(e.kind, "open roll")
+    end
+    eq(table.concat(names, ", "), "Bran Holloway, Tarnia Moonwhisper, Odo Fenwick, Vespera Ashward")
+    wow.wait(30)
+    eq(lastSaid(), "Bran Holloway wins " .. CHOKER .. " (open roll, 97).")
+    local e = ns.db.log[#ns.db.log]
+    eq(e.how, "open")
+    eq(e.nms, nil)
+    eq(ns.WonTonight("bran holloway"), false)
+    clearPrinted()
+    wow.type("/nlc wins")
+    assert(not printed():find("Bran Holloway", 1, true), printed())
+    assert(select(1, ns.ExportCSV()):find("Open roll", 1, true))
+end)
+
+test("an open roll's tie is re-rolled, and it's an open roll even for a council item", function()
+    local ns = raid(VESPERA, TARNIA)
+    wow.type("/nlc council " .. CHOKER)
+    wow.type("/nlc start " .. CHOKER .. " open")
+    eq(ns.CurrentRoll().open, true)
+    wow.roll("Vespera Ashward", 50)
+    wow.roll("Tarnia Moonwhisper", 50)
+    wow.wait(30)
+    wow.roll("Vespera Ashward", 3)
+    wow.roll("Tarnia Moonwhisper", 4)
+    eq(lastSaid(), "Tarnia Moonwhisper wins " .. CHOKER .. " (open roll, 4).")
+    wow.type("/nlc start " .. HELM)
+    eq(ns.CurrentRoll().open, nil, "the next one goes by the rules again")
+end)
+
+test("another loot master's open roll is taken into the log, and isn't a win tonight", function()
+    local ns = raid(VESPERA, SEREN)
+    shared("Seren Vale", "LA", "Noctis", 16866, HELM, "Vespera Ashward", "", time() - 60, "open", 90, "", "", "", "", "", "", "Seren Vale")
+    eq(ns.db.log[1].how, "open")
+    eq(ns.WonTonight("vespera ashward"), false)
+end)

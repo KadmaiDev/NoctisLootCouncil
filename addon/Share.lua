@@ -30,7 +30,7 @@ local OLDEST = 24 * 3600     -- an award from longer ago isn't taken
 local AHEAD = 3600           -- how far another PC's clock may be ahead of ours
 local HELLO_EVERY = 60       -- seconds between two of our hellos
 local TEXT_MAX = 400         -- bytes of any one field
-local HOW = { ms = true, ms2 = true, os = true, council = true, de = true }
+local HOW = { ms = true, ms2 = true, os = true, council = true, de = true, open = true }
 local HANDLING = { council = "c", roll = "r", none = "n" }
 local UNPACKED = { c = "council", r = "roll", n = "none" }
 

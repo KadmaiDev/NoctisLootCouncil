@@ -191,9 +191,10 @@ def test_log_post_matches_mockup():
         aw("Helm of Might", "Tarnia Moonwhisper", "ms", 90),
         aw("Robe of Volatile Power", "Bran Holloway", "os", 64),
         aw("Onslaught Girdle", "Doran Pike", "ms2", 58, nms=1, nos=0),
+        aw("Smouldering Whelpling", "Seren Vale", "open", 97),
     ])
     [card] = render.log_cards(group)
-    assert (card.title, card.subtitle, card.footer) == ("Molten Core · Monday 26 Oct", "6 items", render.LOG_FOOTER)
+    assert (card.title, card.subtitle, card.footer) == ("Molten Core · Monday 26 Oct", "7 items", render.LOG_FOOTER)
     assert card.body.splitlines() == [
         "Choker of Enlightenment → **Vespera Ashward** · main-spec roll, 91",
         "Sash of the Unseen → **Ilsa Marrow** · council, 3 of 4 votes · biggest upgrade, less loot so far",
@@ -202,6 +203,7 @@ def test_log_post_matches_mockup():
         "Helm of Might → **Tarnia Moonwhisper** · main-spec roll, 90",
         "Robe of Volatile Power → **Bran Holloway** · off-spec roll, 64",
         "Onslaught Girdle → **Doran Pike** · second main-spec roll, 58 (nobody else wanted it)",
+        "Smouldering Whelpling → **Seren Vale** · open roll, 97",
     ]
 
 
