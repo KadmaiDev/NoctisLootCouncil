@@ -32,16 +32,16 @@ local RECENT = 600       -- seconds after a kill in which loot counts as that bo
 local DEFAULT_QUALITY = 3 -- rare (blue) and up
 local SLOT_ITEM = Enum and Enum.LootSlotType and Enum.LootSlotType.Item or 1
 
-local kill       -- the last boss kill this session: { id, at = GetTime(), key, claimed }
+local kill       -- the last boss kill this session: { id, at = GetTime(), key, inst, claimed }
 local kills = {} -- per kill (or trash corpse): { [itemID] = { window, chat, roll, counted, guild } }; session only
 local told = {}  -- [kill key .. ":" .. itemID] = its row in ns.tonight, once the loot master was told about it
 
 -- This raid's drops, to know whose raid a received one dropped in: { { drop = its entry in db.drops,
 -- got = copies received }, ... }. Session only, and forgotten on leaving the group, so another
--- character's or another raid's drop is never taken for this one's.
+-- character's or another raid's drop is never taken for this one's. So is the last boss kill.
 local dropped, raid = {}, 1
 ns.On("GROUP_ROSTER_UPDATE", function()
-    if IsInGroup and not IsInGroup() then dropped, raid = {}, raid + 1 end
+    if IsInGroup and not IsInGroup() then dropped, raid, kill = {}, raid + 1, nil end
 end)
 
 -- Whether a row of ns.tonight is from the raid we're in now.
@@ -215,7 +215,7 @@ local function Killed(id, name)
     ns.db.encounters[id] = e
     if Plain(name) and type(name) == "string" and name ~= "" then e.name = name end
     e.inst = inst
-    kill = { id = id, at = GetTime(), key = "k" .. id .. "@" .. floor(GetTime()) }
+    kill = { id = id, at = GetTime(), key = "k" .. id .. "@" .. floor(GetTime()), inst = inst }
 end
 
 ns.On("ENCOUNTER_END", function(id, name, _, _, success)
@@ -223,8 +223,11 @@ ns.On("ENCOUNTER_END", function(id, name, _, _, success)
 end)
 ns.On("BOSS_KILL", Killed)
 
+-- The boss killed in the last RECENT seconds, unless we're in another raid instance by now.
 local function RecentKill()
-    if kill and GetTime() - kill.at < RECENT then return kill end
+    if not kill or GetTime() - kill.at >= RECENT then return nil end
+    local inst = Here()
+    if not inst or inst == kill.inst then return kill end
 end
 
 -- The name of the boss killed in the last RECENT seconds, for the loot log.
@@ -282,6 +285,9 @@ local function Window()
     return window
 end
 ns.On("LOOT_CLOSED", function() window = nil end)
+ns.On("GROUP_ROSTER_UPDATE", function()
+    if IsInGroup and not IsInGroup() then window = nil end
+end)
 
 -- An item noted without a source in this window, whose source is known now: its drops, its
 -- boss's count and its row move to that source and kill. If that kill had it already (from loot
@@ -430,7 +436,7 @@ local function Sighting(link, kind, knownQuality, encounterID)
     local src, killKey
     if encounterID then
         src = "e" .. encounterID
-        killKey = (k and k.id == encounterID) and k.key or ("k" .. encounterID .. "@late")
+        killKey = (k and k.id == encounterID) and k.key or ("k" .. encounterID .. "@late" .. raid .. "@" .. inst)
     elseif k then
         local item = ns.db.items[itemID]
         if not item or item.seen == 0 or (item.from and item.from["e" .. k.id]) then src, killKey = "e" .. k.id, k.key end

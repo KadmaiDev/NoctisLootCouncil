@@ -501,3 +501,51 @@ test("a drop seen in chat, then in a window resolved late with the raid changed,
         eq(ns.db.log[1].guild, "Noctis")
     end
 end)
+
+test("a boss killed with another raid says nothing about this one's drops", function()
+    local CH = wow.link(17109, "Choker of Enlightenment", 4)
+    local function mate(first, guild) return { first, "Mate", class = "MAGE", guild = guild } end
+    local function raidOf(guild) wow.raid({ mate("Ann", guild), mate("Bea", guild), mate("Cal", guild) }) end
+    local receives = "Ann Mate receives loot: " .. CH .. "."
+    for _, case in ipairs({ { "Noctis", "Discouraged" }, { "Discouraged", "Noctis" } }) do
+        local now, before = case[1], case[2]
+        for _, how in ipairs({ "chat", "encounter" }) do
+            local ns = start()
+            local function drops()
+                if how == "encounter" then wow.fire("ENCOUNTER_LOOT_RECEIVED", 663, 17109, CH, 1, "Ann Mate", "MAGE") end
+                wow.fire("CHAT_MSG_LOOT", receives)
+            end
+            raidOf(before)
+            if how == "chat" then wow.kill(663, "Lucifron") end -- else its loot comes without the kill
+            drops()
+            local had = #ns.db.drops
+            eq(ns.db.drops[1].guild, before)
+            wow.group, wow.inRaid = {}, false
+            wow.fire("GROUP_ROSTER_UPDATE")
+            raidOf(now)
+            wow.fire("GROUP_ROSTER_UPDATE")
+            eq(ns.RecentBoss(), nil)
+            wow.wait(60)
+            drops()
+            for i = had + 1, #ns.db.drops do eq(ns.db.drops[i].guild, now) end
+            if how == "encounter" then eq(#ns.db.drops, had + 1, "a drop of its own") end
+            eq(ns.db.got[#ns.db.got].guild, now)
+        end
+    end
+end)
+
+test("a boss killed in one raid instance isn't where the next one's drops come from", function()
+    local ns = start()
+    local CH = wow.link(17109, "Choker of Enlightenment", 4)
+    wow.raid({ { "Ann", "Mate", class = "MAGE", guild = "Noctis" } })
+    wow.kill(663, "Lucifron")
+    wow.fire("CHAT_MSG_LOOT", "Ann Mate receives loot: " .. CH .. ".")
+    eq(ns.db.items[17109].from.e663, 1)
+    wow.instance = { "Hyjal Summit", "raid", 9, "20 Player", 20, 0, false, 2981 }
+    wow.fire("CHAT_MSG_LOOT", "Ann Mate receives loot: " .. CH .. ".")
+    wow.open({ { wow.link(278519, "Votive Ring", 4), 4, wow.npc(250070) } })
+    wow.close()
+    eq(ns.db.items[17109].from.e663, 1)
+    eq(ns.db.bossSources.n250070, nil, "nor is a corpse there the boss's")
+    eq(ns.db.items[278519].from.n250070, 1)
+end)
