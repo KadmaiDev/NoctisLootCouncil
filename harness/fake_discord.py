@@ -243,13 +243,11 @@ class FakeDiscord:
         self.requests: list[tuple[str, str]] = []  # (method, path), every REST call
         self.gateway_connections = 0
         self.identified_intents = 0
-        self.forbid_deletes = False
         # "Sign in with Discord" (the loot page): codes waiting to be exchanged, tokens out, tokens handed back.
         self.client_secret = "fake-client-secret"
         self.oauth_codes: dict[str, Member] = {}
         self.oauth_tokens: dict[str, Member] = {}
         self.oauth_revoked: list[str] = []
-        self.refused_deletes = 0
         self._ws: web.WebSocketResponse | None = None
         self._seq = 0
         self._changed = asyncio.Condition()
@@ -453,14 +451,10 @@ class FakeDiscord:
             self._ws = None
         return ws
 
-    def post_as(self, member: Member, channel: Channel, content: str, flags: int = 0) -> Message:
-        """A message from someone other than the bot, already there when the bot looks."""
-        return self._new_message(channel, {"content": content, "flags": flags}, author=member)
-
-    async def say(self, member: Member, channel: Channel, content: str, flags: int = 0,
+    async def say(self, member: Member, channel: Channel, content: str,
                   files: list[FileUpload] | None = None) -> Message:
         """A message from someone other than the bot, arriving now."""
-        msg = self.post_as(member, channel, content, flags)
+        msg = self._new_message(channel, {"content": content}, author=member)
         for f in files or []:
             msg.payload["attachments"].append(self._uploaded(f))
         # As Discord: the gateway says who the author is in the server (their roles) beside the message.
@@ -619,9 +613,6 @@ class FakeDiscord:
             self._edit(msg, body or {})
             return 200, msg.payload
         if p[4] == "" and method == "DELETE":
-            if self.forbid_deletes:
-                self.refused_deletes += 1
-                return self._error(403, 50013, "Missing Permissions")
             msg.deleted = True
             return 204, None
         if p[4] == "threads" and method == "POST":

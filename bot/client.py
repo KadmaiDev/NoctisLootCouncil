@@ -68,7 +68,7 @@ class LootBot(commands.Bot):
     def __init__(self, config: Config):
         intents = discord.Intents.default()
         # Privileged: Discord refuses the connection unless it's switched on for the application.
-        intents.message_content = bool(config.ch_in_game_chat or config.ch_raid_logs
+        intents.message_content = bool(config.ch_raid_logs
                                        or (config.raid_summaries or config.ch_progress) and config.ch_raid_links)
         super().__init__(command_prefix=commands.when_mentioned, intents=intents, help_command=None)
         self.config = config
@@ -110,8 +110,6 @@ class LootBot(commands.Bot):
             await self.load_extension("bot.cogs.myraid")
         if self.config.ch_progress:
             await self.load_extension("bot.cogs.progress")
-        if self.config.ch_in_game_chat:
-            await self.load_extension("bot.cogs.chatcleanup")
         self.add_dynamic_items(*DYNAMIC_ITEMS)
         self.tree.error(self._on_app_error)
         self.tree.copy_global_to(guild=self.guild_obj)

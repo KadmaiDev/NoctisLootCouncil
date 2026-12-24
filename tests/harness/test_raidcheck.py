@@ -83,6 +83,10 @@ async def test_a_posted_link_is_answered(guild, logs, checking):
     assert post.button_labels == ["Check again"]
 
 
+async def test_without_a_channel_to_read_the_bot_asks_for_no_message_text(guild, running):
+    assert not guild.fake.identified_intents & MESSAGE_CONTENT  # Discord refuses to connect a bot without it switched on
+
+
 async def test_a_posted_file_is_answered(guild, logs, checking):
     await guild.fake.say(guild.officers[0], logs, "", files=[zipped(raid_night().text()), FileUpload("cat.png", b"x", "image/png")])
     await guild.wait_until(lambda: replies(guild, logs), what="the raid check")

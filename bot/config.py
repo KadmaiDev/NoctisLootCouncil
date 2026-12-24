@@ -28,7 +28,6 @@ class Config:
     revealed_watch: bool = False  # read a fan site for epics other players' games have seen (revealed.py)
     # The raids an item seen by other players can be put under when an officer imports it.
     raids: tuple[str, ...] = ("Barrow Deeps", "Hyjal Summit", "Onyxia's Lair")
-    ch_in_game_chat: int = 0  # the game's guild chat channel, to clear of "not linked" lines (cogs/chatcleanup.py)
     ch_raid_logs: int = 0  # where officers post logs for the raid check (cogs/raidcheck.py)
     # Personal raid summaries (summaries.py): "" off, "owner" only the bot's owner may join, "on" anyone.
     raid_summaries: str = ""
@@ -91,7 +90,6 @@ def load(require_discord: bool = True) -> Config:
         release_check=os.getenv("RELEASE_CHECK", "1").strip().lower() not in ("0", "no", "off", "false"),
         revealed_watch=os.getenv("REVEALED_WATCH", "0").strip().lower() in ("1", "yes", "on", "true"),
         raids=tuple(r.strip()[:100] for r in os.getenv("RAIDS", "").split(",") if r.strip()) or Config.raids,
-        ch_in_game_chat=_int("CHANNEL_IN_GAME_CHAT"),
         ch_raid_logs=_int("CHANNEL_RAID_LOGS"),
         raid_summaries=os.getenv("RAID_SUMMARIES", "").strip().lower(),
         ch_raid_links=_int("CHANNEL_RAID_LINKS"),
