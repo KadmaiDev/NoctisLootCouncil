@@ -108,6 +108,32 @@ def test_council_bids_go_only_to_the_council_and_a_clear_vote_awards(realm):
     assert r.seren.sees("Awarded to Ilsa Marrow.")
 
 
+def test_the_council_sees_votes_before_voting_and_may_vote_for_several_when_the_loot_master_allows_it(realm):
+    r = realm
+    r.login()
+    r.lm.type("/nlc multivote on")
+    council_night(r)
+    r.ilsa.click("Main spec")
+    r.vespera.click("Main spec")
+    r.wait(31)
+    r.seren.check("Biggest upgrade")
+    r.seren.click("Vote", near="Ilsa Marrow")
+    r.wait(1)
+    # Doran hasn't voted yet, and sees who did and why; the raiders don't.
+    assert r.doran.sees("Seren: biggest upgrade")
+    assert not r.vespera.sees("Seren: biggest upgrade")
+    r.doran.check("Class fit")
+    r.doran.click("Vote", near="Ilsa Marrow")
+    r.doran.click("Vote", near="Vespera Ashward")
+    r.lm.check("Class fit")
+    r.lm.click("Vote", near="Vespera Ashward")
+    r.seren.click("Vote", near="Vespera Ashward")
+    r.wait(5)
+    assert r.doran.sees("All votes in: counted in") and "wins" not in r.said()
+    r.wait(7)
+    assert f"Vespera Ashward wins {SASH} (council: council vote, 3 of 3: class fit)." in r.said()
+
+
 def test_a_split_vote_goes_to_a_roll_off_between_the_tied(realm):
     r = realm
     council_night(r)

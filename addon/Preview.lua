@@ -390,7 +390,7 @@ local function Council()
     local sid, me = ns.NewSession(), Me()
     Told(L["a council member's view. %s is loot master; bids come in for 15 seconds, then you vote: tick why, then Vote on a row. The other two will disagree, so yours decides."]:format(LEADER))
     ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %d seconds."]:format(Link(BREAST), 15))
-    ns.Receive(lm, "S", sid, BREAST, "council", 15, LEADER, "Seren Vale,Doran Pike," .. me, Link(BREAST))
+    ns.Receive(lm, "S", sid, BREAST, "council", 15, LEADER, "Seren Vale,Doran Pike," .. me, Link(BREAST), "", ns.db.multiVote and "m" or "")
     local s = ns.CouncilSession()
     if not s or s.sid ~= sid then return end
     for _, b in ipairs({ { 3, "Bran Holloway", "ms", 2, nil, 14624 }, { 5, "Corvin Dusk", "ms", 3, "Would use it for threat fights", 11926 },
@@ -418,7 +418,8 @@ local function Council()
     local function WaitForYou(left)
         After(1, function()
             if ns.CouncilSession() ~= s or s.phase ~= "vote" then return end
-            if s.votes[ns.NameKey(me)] or not ns.CanVote(s, ns.NameKey(me)) or left <= 0 then return After(3, Finish) end
+            local waiting = s.settles and time() < s.settles -- several votes each: time to add or change one
+            if not waiting and (s.votes[ns.NameKey(me)] or not ns.CanVote(s, ns.NameKey(me)) or left <= 0) then return After(3, Finish) end
             WaitForYou(left - 1)
         end)
     end

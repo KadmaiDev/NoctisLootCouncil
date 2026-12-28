@@ -7,7 +7,8 @@
 -- Opens on the loot master's addon and each council member's when an item starts.
 --
 -- Council members tick why (the rules' reasons, at least one, posted in the loot log) and vote
--- with the row's button (again to take it back); the loot master also
+-- with the row's button (again to take it back; for several candidates if the loot master allows
+-- it, /nlc multivote); the loot master also
 -- has Award (with a reason, required), Roll off between the most-voted, Close bids / Count
 -- votes now, and Call off.
 local ADDON, ns = ...
@@ -81,7 +82,10 @@ local function PhaseText(s)
     elseif s.phase == "rolloff" then
         return L["Roll-off running."]
     end
-    if s.phase == "vote" and not s.ends then return L["The loot master decides: award it, or roll off."] end
+    if s.phase == "vote" and not s.ends and not s.settles then return L["The loot master decides: award it, or roll off."] end
+    if s.phase == "vote" and s.settles then
+        return L["All votes in: counted in %s unless one changes"]:format(ns.Clock(s.settles - time()))
+    end
     local left = s.ends and s.ends - time() or 0
     if left < 0 then left = 0 end
     local clock = ("%d:%02d"):format(floor(left / 60), left % 60)
@@ -188,7 +192,7 @@ local function Refresh()
             row.wears:SetText(n == 0 and "-" or "")
             row.earlier:SetText(ns.EarlierLoot(b.key))
             row.votes:SetText(tostring(counts[b.key] or 0))
-            local mine = s.votes[me] == b.key
+            local mine = ns.VotedFor(s, me, b.key)
             row.vote:SetText(mine and (ns.VoteConfirmed(s) and L["Voted"] or L["Sent"]) or L["Vote"])
             row.vote:SetStyle(mine and "primary" or nil)
             row.vote:SetShown(voting)
@@ -216,6 +220,8 @@ local function Refresh()
     frame.nextPage:SetShown(#list > ROWS)
     frame.nextPage:SetEnabled(page < pages)
     frame.whyLabel:SetShown(voting)
+    frame.whyLabel:SetText(s.multi and L["Why you vote (at least one; posted in the loot log with the winner). You can vote for more than one."]
+        or L["Why you vote (at least one; posted in the loot log with the winner)"])
     for _, c in ipairs(frame.why) do
         c:SetShown(voting)
         c:SetChecked(s.myWhy and s.myWhy[c.key] or false)
@@ -297,7 +303,7 @@ local function Row(i, tbl)
     f.vote = ns.Button(f, L["Vote"], 60, function()
         local s = ns.CouncilSession()
         if not s or not f.bid then return end
-        ns.Vote(s.votes[Me()] ~= f.bid.key and f.bid.key or nil)
+        ns.ToggleVote(f.bid.key)
     end)
     f.vote:SetPoint("LEFT", f, "LEFT", COLS.button - 1, 0)
     f.award = ns.Button(f, L["Award"], 64, function()
@@ -370,7 +376,6 @@ local function CreateWindow()
     -- Why a council member votes: ticked before or after voting.
     f.whyLabel = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
     f.whyLabel:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 114)
-    f.whyLabel:SetText(L["Why you vote (at least one; posted in the loot log with the winner)"])
     f.why = {}
     for i, r in ipairs(ns.VOTE_REASONS) do
         local c = ns.Chip(f, r.label)

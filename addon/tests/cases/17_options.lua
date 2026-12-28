@@ -244,3 +244,16 @@ test("a guild member who doesn't run the loot sees only their own settings: the 
     wow.fire("GROUP_ROSTER_UPDATE")
     assert(not opts().tabs.council:IsShown())
 end)
+
+test("council: one candidate each by default, several when the loot master says so", function()
+    local ns = open("council")
+    wow.leader = true
+    wow.raid({})
+    wow.fire("GROUP_ROSTER_UPDATE")
+    assert(shows("Candidates each may vote for") and lit("One"))
+    button("Several"):Click()
+    eq(ns.db.multiVote, true)
+    assert(lit("Several"))
+    button("One"):Click()
+    eq(ns.db.multiVote, nil)
+end)

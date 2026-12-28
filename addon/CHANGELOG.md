@@ -3,6 +3,7 @@
 ## Noctis Loot Council 1.4.0
 
 - **The council sees who voted for whom, and why, as the votes come in**, whether or not they've voted themselves: a line under each candidate, "Seren: biggest upgrade, less loot so far". Point at it for a list, if they don't all fit. Before, the window showed only how many votes each candidate had. It's still only the council and the loot master who see votes, and only those with this version see the names; the others on the council needn't update.
+- **The council can vote for more than one candidate, if the loot master allows it.** Off by default: one vote each, as before. Turn it on under Settings, Council ("Candidates each may vote for"), or with `/nlc multivote on`, and it applies to the items you run, whoever is on the council. Each council member then votes for as many candidates as they like, for the reasons they've ticked, and the most votes still wins (a tie rolls off). "2 of 3" in the loot log is still council members, not votes. The votes are counted 10 seconds after the last change once everyone has voted, instead of at once, so nobody is cut off before their second vote. Council members on an older version can still only vote for one.
 
 ## Noctis Loot Council 1.3.0
 

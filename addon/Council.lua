@@ -7,7 +7,10 @@
 --   2. The council votes, 5 minutes at most (the loot master's clock). One vote each,
 --      changeable, with at least one reason from the rules (class fit, biggest upgrade, less
 --      loot so far, reliability, effort); a council member who's a candidate sits out (their
---      own loot). It ends early once everyone who can vote has.
+--      own loot). It ends early once everyone who can vote has. With /nlc multivote on (the loot
+--      master's setting, off by default) each may vote for several candidates, all for the same
+--      reasons; it then ends early once everyone has voted and nobody has changed a vote for
+--      10 seconds, so there's time for a second one.
 --   3. A clear winner (most votes) gets it, with the votes and their voters' reasons as the
 --      reason in the loot log ("council vote, 2 of 3: biggest upgrade"). A tie, or no votes,
 --      goes to a roll-off between the top candidates. The loot master can also award any
@@ -36,6 +39,7 @@ local time, tonumber, tostring, type, ipairs, pairs, concat, sort = time, tonumb
 local BIDS = 30
 local VOTE = 300
 local WARN = 10
+local SETTLE = 10      -- with several votes each: how long after the last change the votes are counted early
 local CONFIRM = 5      -- seconds to wait for the loot master's addon to take a bid or vote
 local LATE = 60        -- how long past its time a council member's copy of a step waits for the next
 local ROLLOFF_HOLD = 180
@@ -56,7 +60,8 @@ local REASON = {} -- key -> position in VOTE_REASONS
 for i, r in ipairs(ns.VOTE_REASONS) do REASON[r.key] = i end
 
 -- { sid, id, link, lm = name, council = { names }, voters = { [key] = true }, bids = { [key] = bid },
---   votes = { [voterKey] = candidateKey }, why = { [voterKey] = { reason keys } }, myWhy = { [reason
+--   multi = true if each may vote for several, votes = { [voterKey] = candidateKey, or with multi
+--   several with commas (ns.VotedFor) }, settles = when votes that are all in are counted, why = { [voterKey] = { reason keys } }, myWhy = { [reason
 --   key] = true } (this player's ticks), phase = "bids"|"vote"|"rolloff"|"done", mine = true on
 --   the loot master's addon, ends = time() the phase ends, winner, pool = "ms"|"os" (whose bids
 --   are the candidates: main spec, or off spec when nobody bid main spec), drop (the drop it's
@@ -127,14 +132,32 @@ function ns.Candidates(s)
     return list
 end
 
--- Votes per candidate key, and how many have voted.
+local function Split(text)
+    local list = {}
+    for part in (text or ""):gmatch("[^,]+") do list[#list + 1] = part end
+    return list
+end
+
+-- Has this council member voted for this candidate (among others, perhaps)?
+function ns.VotedFor(s, voter, cand)
+    for _, key in ipairs(Split(s.votes[voter])) do
+        if key == cand then return true end
+    end
+    return false
+end
+
+-- Votes per candidate key, and how many council members have voted (not how many votes).
 function ns.Tally(s)
     local counts, n = {}, 0
-    for voter, cand in pairs(s.votes) do
-        if ns.CanVote(s, voter) and ns.IsCandidate(s, cand) then
-            counts[cand] = (counts[cand] or 0) + 1
-            n = n + 1
+    for voter, cands in pairs(s.votes) do
+        local voted = false
+        for _, cand in ipairs(ns.CanVote(s, voter) and Split(cands) or {}) do
+            if ns.IsCandidate(s, cand) then
+                counts[cand] = (counts[cand] or 0) + 1
+                voted = true
+            end
         end
+        if voted then n = n + 1 end
     end
     return counts, n
 end
@@ -145,7 +168,7 @@ function ns.VotesFor(s, cand)
     local list, seen = {}, {}
     for _, name in ipairs(s.council) do
         local key = ns.NameKey(name)
-        if key and not seen[key] and s.votes[key] == cand and ns.CanVote(s, key) then
+        if key and not seen[key] and ns.VotedFor(s, key, cand) and ns.CanVote(s, key) then
             local why = {}
             for i, reason in ipairs(s.why[key] or {}) do why[i] = ns.VOTE_REASONS[REASON[reason]].text end
             list[#list + 1] = { key = key, name = name, why = why }
@@ -166,12 +189,6 @@ end
 ---------------------------------------------------------------------------
 -- Bids
 ---------------------------------------------------------------------------
-local function Split(text)
-    local list = {}
-    for part in (text or ""):gmatch("[^,]+") do list[#list + 1] = part end
-    return list
-end
-
 local function AddBid(m, resp, tags, note, gear, roll)
     local s = session
     if resp == "pass" then
@@ -250,6 +267,27 @@ local function Reasons(text)
     return keys
 end
 
+-- Once everyone who can has voted, the votes are counted: at once, or with several votes each when
+-- none has changed for SETTLE seconds. A council member's copy keeps the time too, for its window.
+local function AllIn(s)
+    local _, n = ns.Tally(s)
+    local all = n >= Eligible(s)
+    if not s.multi then
+        Changed()
+        if s.mine and all then Tally(false) end
+        return
+    end
+    s.settles = all and time() + SETTLE or nil
+    s.settling = (s.settling or 0) + 1
+    local mine = s.settling
+    Changed()
+    if s.mine and all and C_Timer and C_Timer.After then
+        C_Timer.After(SETTLE, function()
+            if session == s and s.phase == "vote" and s.settles and s.settling == mine then Tally(false) end
+        end)
+    end
+end
+
 ns.OnMessage("V", function(m, sid, cand, why, seq)
     local s = session
     if not s or tonumber(sid) ~= s.sid or s.phase ~= "vote" or not ns.CanVote(s, m.key) then return end
@@ -258,8 +296,16 @@ ns.OnMessage("V", function(m, sid, cand, why, seq)
     seq = tonumber(seq)
     s.seqs = s.seqs or {}
     if seq and s.seqs[m.key] and seq <= s.seqs[m.key] then return end
-    -- Only for a candidate (an off-spec bidder isn't one while there are main-spec bids).
-    if cand ~= "" and not ns.IsCandidate(s, cand) then
+    -- Only for a candidate (an off-spec bidder isn't one while there are main-spec bids), and for
+    -- one of them unless the loot master allows several.
+    local picked, valid, seen = s.multi and Split(cand) or { cand }, {}, {}
+    for _, key in ipairs(picked) do
+        if ns.IsCandidate(s, key) and not seen[key] then
+            seen[key] = true
+            valid[#valid + 1] = key
+        end
+    end
+    if cand ~= "" and #valid == 0 then
         if s.mine then ns.Say(L["%s voted for someone who isn't a candidate, so it doesn't count."]:format(m.name)) end
         return
     end
@@ -269,15 +315,11 @@ ns.OnMessage("V", function(m, sid, cand, why, seq)
         if s.mine then ns.Say(L["%s's vote has no reason, so it doesn't count: they may need to update the addon."]:format(m.name)) end
         return
     end
-    s.votes[m.key] = cand ~= "" and cand or nil
+    s.votes[m.key] = cand ~= "" and concat(valid, ",") or nil
     s.why[m.key] = reasons
     if seq then s.seqs[m.key] = seq end
     Confirm(s, m, "V", cand, seq)
-    Changed()
-    if s.mine then
-        local _, n = ns.Tally(s)
-        if n >= Eligible(s) then Tally(false) end
-    end
+    AllIn(s)
 end)
 
 -- This player's ticked reasons, in the rules' order.
@@ -294,8 +336,12 @@ end
 -- ourselves either), so the same click tries again.
 -- Sends our vote (cand nil takes it back), numbered.
 local function SendVote(s, cand, why)
-    s.sent = (s.sent or 0) + 1
-    local seq = s.sent
+    local seq = (s.sent or 0) + 1
+    if #ns.Encode("V", s.sid, cand or "", cand and concat(why, ",") or "", seq) > 255 then
+        ns.Say(L["That's more candidates than one vote can hold, so your last change isn't sent: take one back first."])
+        return false
+    end
+    s.sent = seq
     local missed = ns.SendTo(Recipients(s), "V", s.sid, cand or "", cand and concat(why, ",") or "", seq)
     if missed then
         ns.Say(L["Couldn't send your vote privately to %s. Whisper the loot master your vote and why; they can award it with /nlc award."]:format(concat(missed, ", ")))
@@ -320,7 +366,8 @@ function ns.VoteConfirmed(s)
     return s.confirmed == s.sent
 end
 
--- This council member's vote (nil takes it back). A vote needs at least one reason ticked.
+-- This council member's vote (nil takes it back; with several votes allowed, every candidate
+-- they vote for, with commas). A vote needs at least one reason ticked.
 function ns.Vote(candKey)
     local s = session
     if not s or s.phase ~= "vote" or ns.CouncilStale(s) then return false end
@@ -330,6 +377,23 @@ function ns.Vote(candKey)
         return false
     end
     return SendVote(s, candKey, why)
+end
+
+-- A click on a candidate: votes for them, or takes that vote back. With several votes allowed the
+-- others stay, else it's instead of the last.
+function ns.ToggleVote(candKey)
+    local s = session
+    if not s then return false end
+    local me = Me()
+    local had = ns.VotedFor(s, me, candKey)
+    if not s.multi then return ns.Vote(not had and candKey or nil) end
+    local keys = {}
+    for _, key in ipairs(Split(s.votes[me])) do
+        if key ~= candKey then keys[#keys + 1] = key end
+    end
+    if not had then keys[#keys + 1] = candKey end
+    sort(keys)
+    return ns.Vote(#keys > 0 and concat(keys, ",") or nil)
 end
 
 -- Ticks or unticks a reason; a vote already cast is sent again with the new reasons.
@@ -349,8 +413,8 @@ end
 -- half of those who voted for the winner, the most given first.
 local function VoteReason(s, cand, best, n)
     local count, keys = {}, {}
-    for voter, c in pairs(s.votes) do
-        if c == cand and ns.CanVote(s, voter) then
+    for voter in pairs(s.votes) do
+        if ns.VotedFor(s, voter, cand) and ns.CanVote(s, voter) then
             for _, key in ipairs(s.why[voter] or {}) do count[key] = (count[key] or 0) + 1 end
         end
     end
@@ -385,6 +449,7 @@ end
 local function Phase(s, phase, seconds)
     s.phase = phase
     s.ends = seconds and time() + seconds or nil
+    s.settles = nil
     token = token + 1
     Changed()
 end
@@ -654,7 +719,7 @@ function ns.StartCouncil(id, link, drop)
     local voters = {}
     for _, name in ipairs(council) do voters[ns.NameKey(name)] = true end
     session = { sid = ns.NewSession(), id = id, link = link, lm = me, council = council, voters = voters,
-        bids = {}, votes = {}, why = {}, mine = true, drop = drop, acks = true }
+        bids = {}, votes = {}, why = {}, mine = true, drop = drop, acks = true, multi = ns.db.multiVote }
     Phase(session, "bids", BIDS)
     ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %d seconds."]:format(link, BIDS))
     ns.SendSession(session)
@@ -675,12 +740,15 @@ end
 
 -- The session start, raid-wide: the link is left empty if the message would be too long
 -- (raiders' addons look the item up by its ID then); "k" after it says this addon confirms
--- each bid and vote it takes.
+-- each bid and vote it takes, and "m" after that that each may vote for several candidates (1.4
+-- on; an older council member's window goes on allowing one).
 function ns.SendSession(s)
     local council = concat(s.council, ",")
-    local link = s.link
-    if #ns.Encode("S", s.sid, s.id, "council", BIDS, s.lm, council, link, "k") > 255 then link = "" end
-    ns.Broadcast("S", s.sid, s.id, "council", BIDS, s.lm, council, link, "k")
+    local function Send(send, link)
+        if s.multi then return send("S", s.sid, s.id, "council", BIDS, s.lm, council, link, "k", "m") end
+        return send("S", s.sid, s.id, "council", BIDS, s.lm, council, link, "k")
+    end
+    Send(ns.Broadcast, #Send(ns.Encode, s.link) > 255 and "" or s.link)
 end
 
 function ns.StopCouncil()
@@ -727,7 +795,7 @@ Retire = function(s)
     ns.Say(L["Nothing more from %s about %s, so the council on it is over here."]:format(s.lm, s.link))
     Changed()
 end
-ns.OnMessage("S", function(m, sid, id, kind, seconds, lm, council, link, acks)
+ns.OnMessage("S", function(m, sid, id, kind, seconds, lm, council, link, acks, multi)
     if kind ~= "council" then return end
     -- Only from the loot master it names, who must be able to run the loot.
     if ns.NameKey(lm) ~= m.key or not ns.MayRunLoot(m.unit) then return end
@@ -746,7 +814,8 @@ ns.OnMessage("S", function(m, sid, id, kind, seconds, lm, council, link, acks)
     if not member or ns.NameKey(lm) == me then return end
     local item = id and ns.db.items[id]
     session = { sid = sid, id = id, link = link and link ~= "" and link or (item and item.link) or ("item:" .. tostring(id)),
-        lm = lm, council = names, voters = voters, bids = {}, votes = {}, why = {}, acks = acks == "k" or nil }
+        lm = lm, council = names, voters = voters, bids = {}, votes = {}, why = {}, acks = acks == "k" or nil,
+        multi = multi == "m" or nil }
     seconds = tonumber(seconds) or BIDS
     Expires(session, seconds + LATE) -- first: showing the window asks whether it has gone quiet
     Phase(session, "bids", seconds)
@@ -797,6 +866,14 @@ end)
 ---------------------------------------------------------------------------
 -- Commands
 ---------------------------------------------------------------------------
+ns.Command("multivote", function(text)
+    text = text:lower()
+    if text == "on" then ns.db.multiVote = true elseif text == "off" then ns.db.multiVote = nil end
+    ns.Say(ns.db.multiVote
+        and L["Council members may vote for more than one candidate on items you run (from the next one on). The most votes still wins. /nlc multivote off goes back to one each."]
+        or L["Council members have one vote each, for one candidate, on items you run (from the next one on). /nlc multivote on lets them vote for several."])
+end, L["on|off: whether council members may vote for more than one candidate, on items you run (off by default)"])
+
 ns.Command("councillors", function(text)
     local key = Me()
     if text:lower() == "none" then

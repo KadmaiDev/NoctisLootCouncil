@@ -86,6 +86,7 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   council = { "First Last", ... }|nil, -- the account-wide /nlc councillors list of the 1.0 betas, moved into councils at login
 --   councils = { [character's name key] = { "First Last", ... } }|nil, -- /nlc councillors, each character's own
 --   secondMainOff = true|nil,           -- /nlc secondms off: a main-spec win tonight doesn't put later rolls second
+--   multiVote = true|nil,               -- /nlc multivote on: the council may vote for several candidates (Council.lua)
 --   popupOff = true|nil,                -- no Main spec / Off spec / Pass pop-up (Popup.lua)
 --   autoOpenOff = true|nil,             -- the loot master's window doesn't open by itself (LootWindow.lua)
 --   disenchanter = "First Last"|nil,    -- who items nobody wants go to (Rolls.lua)
@@ -108,7 +109,7 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     instances = "table", minQuality = "number", dungeons = "boolean", log = "table", night = "number",
     trialRanks = "table", drops = "table", me = "string", decisionsAt = "number", scale = "number",
     council = "table", popupOff = "boolean", autoOpenOff = "boolean", undone = "table", disenchanter = "string",
-    milestones = "table", logging = "boolean", loggingOurs = "boolean", got = "table", secondMainOff = "boolean",
+    milestones = "table", logging = "boolean", loggingOurs = "boolean", got = "table", secondMainOff = "boolean", multiVote = "boolean",
     councils = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
     inviteGuildOnly = "boolean", inviteAdvert = "string",
     raidCheckOff = "boolean", raidCheckAny = "boolean" }

@@ -41,6 +41,13 @@ for _, step in ipairs(steps) do
     elseif step == "council" then
         if ns.CurrentRoll() then wow.type("/nlc cancel") end
         ns.StartItem(279486, ns.db.items[279486].link, "council")
+    elseif step == "multivote" then -- the council may vote for several (before "council")
+        ns.db.multiVote = true
+    elseif step == "votetwo" then -- we vote for the first two candidates
+        ns.SetVoteReason("fit", true)
+        for i, key in ipairs(ns.CouncilPool(ns.CouncilSession())) do
+            if i <= 2 then ns.ToggleVote(key) end
+        end
     elseif step == "pick" then -- the loot master's window: who disenchants
         NoctisLootCouncilLoot.disenchanter:Click()
     elseif step == "won" then -- the raider's pop-up again, having won a main-spec item tonight
