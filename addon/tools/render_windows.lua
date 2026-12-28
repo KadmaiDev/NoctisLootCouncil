@@ -60,11 +60,12 @@ for _, step in ipairs(steps) do
     elseif step == "openroll" then -- the loot master's window with an open roll running
         if ns.CurrentRoll() then wow.type("/nlc cancel") end
         ns.StartItem(278555, wow.link(278555, "Hammer of the Vigil", 4), "open")
-    elseif step == "looter" or step == "looterpick" then -- a real raid of ours to lead: its master looter, or picking one
-        wow.leader, wow.masterLooter = true, step == "looter" and { raid = 4 } or nil
+    elseif step == "looter" or step == "looterpick" or step == "threshold" then -- a real raid of ours to lead: its master looter, picking one, or the loot threshold
+        wow.leader, wow.masterLooter = true, step ~= "looterpick" and { raid = 4 } or nil
         ns.db.disenchanter = "Vespera Ashward"
         ns.ShowLootWindow("drops")
         if step == "looterpick" then NoctisLootCouncilLoot.looter:Click() end
+        if step == "threshold" then NoctisLootCouncilLoot.threshold:Click() end
     elseif step == "looterask" then -- the party the leader has just made a raid
         wow.leader, wow.inRaid = true, false
         wow.fire("PLAYER_ENTERING_WORLD", true, false)

@@ -249,6 +249,17 @@ function M.load(files, addonName)
         end)
         return true
     end
+    -- The loot threshold, changed the same way. M.thresholdAsked: every quality asked for.
+    M.threshold, M.thresholdAsked = 2, {}
+    GetLootThreshold = function() return M.lootUnreadable and M.SECRET or M.threshold end
+    SetLootThreshold = function(q)
+        M.thresholdAsked[#M.thresholdAsked + 1] = q
+        if M.lootRefused or not M.leader then return end
+        C_Timer.After(0.5, function()
+            M.threshold = q
+            M.fire("PARTY_LOOT_METHOD_CHANGED")
+        end)
+    end
     -- Invites the addon sent (names as given), and how often it asked for the party to be made a
     -- raid (M.converted), which the server does a moment later (M.convertTakes seconds; false: never).
     M.invited, M.converted, M.convertTakes = {}, 0, 0.5
@@ -262,7 +273,7 @@ function M.load(files, addonName)
             M.fire("GROUP_ROSTER_UPDATE")
         end)
     end
-    ITEM_QUALITY3_DESC, ITEM_QUALITY4_DESC = "Rare", "Epic"
+    ITEM_QUALITY2_DESC, ITEM_QUALITY3_DESC, ITEM_QUALITY4_DESC = "Uncommon", "Rare", "Epic"
     LOOT_ITEM = "%s receives loot: %s."
     LOOT_ITEM_MULTIPLE = "%s receives loot: %sx%d."
     LOOT_ITEM_SELF = "You receive loot: %s."

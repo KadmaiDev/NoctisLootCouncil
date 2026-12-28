@@ -6,6 +6,11 @@
 -- C_PartyInfo.SetLootMethod is restricted: only ever called from a click or a typed command, never
 -- by itself or from a timer. A refusal may be silent, so a moment later we look at what the loot
 -- method is, and say so if it isn't what was asked, with the script to type.
+--
+-- The loot threshold (from which quality items go to the master looter) is the leader's too, and set
+-- the same way: a button in the loot master's window, a row in the question below, /nlc threshold.
+-- Always by a click of its own, never along with the master looter: in the older clients each of the
+-- two sent the other's value as well, as that client last knew it, so the second undid the first.
 local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
@@ -103,6 +108,77 @@ function ns.SetMasterLooter(name)
     return true
 end
 
+-- The qualities the game's own menu had for it.
+ns.THRESHOLDS = { 2, 3, 4 }
+local QUALITIES = { uncommon = 2, green = 2, rare = 3, blue = 3, epic = 4, purple = 4 }
+
+local thresholds = 0 -- the last threshold asked for: only its outcome is told
+local wanted         -- and which, until we've looked
+
+-- The quality from which items go to the master looter (or are rolled for in group loot). nil: the
+-- game won't say.
+function ns.LootThreshold()
+    if not GetLootThreshold then return nil end
+    local ok, q = pcall(GetLootThreshold)
+    return ok and Plain(q) and type(q) == "number" and q or nil
+end
+
+-- What the windows show: the one just asked for, until the game has had its moment.
+function ns.ShownThreshold() return wanted or ns.LootThreshold() end
+
+local Refill -- the question's window, below
+
+local function LookThreshold(want)
+    wanted = nil
+    if ns.DropsChanged then ns.DropsChanged() end
+    Refill()
+    if not (IsInGroup and IsInGroup()) then return end
+    local q = ns.LootThreshold()
+    if q == want then
+        ns.Say(L["Loot threshold: %s and up."]:format(ns.QualityText(q)))
+    elseif q == nil then
+        ns.Say(L["The game doesn't say what the loot threshold is now: check it before you pull."])
+    else
+        ns.Say(L["The game didn't change the loot threshold (it's %s). Try it in chat: %s"]:format(ns.QualityText(q),
+            ("/run SetLootThreshold(%d)"):format(want)))
+    end
+end
+
+-- Sets it, as the group's leader. Only from a click or a typed command.
+function ns.SetLootThreshold(q)
+    if not ns.MaySetLoot() then
+        return ns.Say(L["Only the group's leader can set the loot threshold."])
+    elseif not SetLootThreshold then
+        return ns.Say(L["This version of the game doesn't let addons set the loot threshold."])
+    elseif q == ns.ShownThreshold() then
+        if not wanted then ns.Say(L["Loot threshold: %s and up."]:format(ns.QualityText(q))) end
+        return
+    end
+    thresholds = thresholds + 1
+    local mine = thresholds
+    pcall(SetLootThreshold, q)
+    if C_Timer and C_Timer.After then
+        wanted = q
+        C_Timer.After(LOOK, function()
+            if mine == thresholds then LookThreshold(q) end
+        end)
+    end
+    if ns.DropsChanged then ns.DropsChanged() end
+end
+
+ns.Command("threshold", function(text)
+    text = (text or ""):match("^%s*(.-)%s*$"):lower()
+    local q = QUALITIES[text]
+    for _, known in ipairs(ns.THRESHOLDS) do -- the game's own word for it, or its number
+        local name = _G["ITEM_QUALITY" .. known .. "_DESC"]
+        if text == tostring(known) or type(name) == "string" and text == name:lower() then q = known end
+    end
+    if q then return ns.SetLootThreshold(q) end
+    if text ~= "" then return ns.Say(L["Type /nlc threshold uncommon, rare or epic."]) end
+    q = ns.LootThreshold()
+    ns.Say(q and L["Loot threshold: %s and up."]:format(ns.QualityText(q)) or L["The game doesn't say what the loot threshold is."])
+end, L["[uncommon|rare|epic]: from which quality items go to the master looter, as the group's leader"])
+
 ns.Command("masterlooter", function(text)
     text = (text or ""):match("^%s*(.-)%s*$")
     if text == "" then
@@ -129,6 +205,7 @@ local OURS = 6     -- seconds in which a change is taken for the one we asked fo
 local ARRIVING = 10 -- seconds after logging in, when the group is only being told to us again
 
 local frame, chips, choice = nil, {}, nil
+local qualities = {} -- the threshold's chips
 local wasRaid, wasMaster, loadedAt
 local pending -- nil, "raid" or "method": a question to ask
 
@@ -148,7 +225,27 @@ function Fill()
     f.ok:SetEnabled(choice ~= nil)
     f.ok:Paint()
     f.none:SetText(on and L["Back to group loot"] or L["Leave loot as it is"])
-    f:SetHeight(ns.HEADER + 44 + rows * 30 + 6 + 30 + 40)
+    -- From which quality items go to them: set by its own click.
+    local height = ns.HEADER + 44 + rows * 30 + 6
+    local threshold = SetLootThreshold and ns.ShownThreshold()
+    f.from:SetShown(threshold and true or false)
+    for i, q in ipairs(ns.THRESHOLDS) do
+        local c = qualities[i]
+        c:SetShown(threshold and true or false)
+        c:SetChecked(threshold == q)
+        c:ClearAllPoints()
+        c:SetPoint("TOPLEFT", f, "TOPLEFT", PAD + (i - 1) * 96, -height - 26)
+    end
+    if threshold then
+        f.from:ClearAllPoints()
+        f.from:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -height - 6)
+        height = height + 26 + 24 + 14
+    end
+    f:SetHeight(height + 30 + 40)
+end
+
+function Refill()
+    if frame and frame:IsShown() then Fill() end
 end
 
 local function CreateWindow()
@@ -159,6 +256,18 @@ local function CreateWindow()
     f.ask = ns.Label(f, "GameFontHighlight")
     f.ask:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -ns.HEADER - 14)
     f.ask:SetWidth(INNER)
+    f.from = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
+    f.from:SetWidth(INNER)
+    f.from:SetText(L["Items of this quality and up go to them. Set as soon as you pick it:"])
+    for i, q in ipairs(ns.THRESHOLDS) do
+        local c = ns.Chip(f, ns.QualityText(q))
+        c:SetSize(90, 24)
+        c:SetScript("OnClick", function()
+            ns.SetLootThreshold(q) -- straight from the click
+            Fill()
+        end)
+        qualities[i] = c
+    end
     f.ok = ns.Button(f, "", 200, function()
         local who = choice
         local on, master = ns.MasterLooter()

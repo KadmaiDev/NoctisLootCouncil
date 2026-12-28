@@ -686,3 +686,50 @@ test("Open roll on a drop's row, a council item's too", function()
     wow.wait(30)
     eq(dropRow(SASH).state:GetText(), "Lucifron · Done · Bran Holloway, open roll 64")
 end)
+
+test("the raid's leader sets the loot threshold from the window, in the heading's place", function()
+    local ns = lootBoss()
+    eq(plain(window().threshold:GetText()), "Threshold: Uncommon")
+    assert(not window().dropsHead:IsShown())
+    window().threshold:Click()
+    eq(window().dropsHead:GetText(), "WHAT IS THE LOOT THRESHOLD?")
+    assert(window().dropsHead:IsShown() and not window().threshold:IsShown() and not window().pickNobody:IsShown())
+    clearPrinted()
+    local epic
+    for _, f in ipairs(wow.frames) do
+        if f.quality == 4 and f.parent == window().picker and f:IsVisible() then epic = f end
+    end
+    eq(plain(epic:GetText()), "Epic and up")
+    epic:Click()
+    eq(#wow.thresholdAsked, 1)
+    eq(wow.thresholdAsked[1], 4)
+    eq(#wow.lootAsked, 0, "the master looter is left alone")
+    eq(ns.db.disenchanter, nil)
+    eq(plain(window().threshold:GetText()), "Threshold: Epic")
+    wow.wait(2)
+    assert(plain(printed()):find("Loot threshold: Epic and up.", 1, true), printed())
+    -- The names are back in the picker's buttons afterwards.
+    window().looter:Click()
+    pickRow("Vespera Ashward"):Click()
+    eq(wow.lootAsked[1][2], "Vespera Ashward")
+    eq(#wow.thresholdAsked, 1)
+end)
+
+test("only the leader has the threshold's button, and it goes when the lead does", function()
+    lootBoss()
+    window().threshold:Click()
+    wow.leader = false
+    wow.fire("PARTY_LEADER_CHANGED")
+    assert(not window().picker:IsShown() and not window().threshold:IsShown())
+    assert(window().dropsHead:IsShown())
+    eq(window().dropsHead:GetText(), "TONIGHT'S DROPS")
+end)
+
+test("a game that won't say what the threshold is has no button for it, only the heading", function()
+    lootBoss()
+    wow.lootUnreadable = true
+    wow.fire("PARTY_LOOT_METHOD_CHANGED")
+    assert(not window().threshold:IsShown())
+    assert(window().dropsHead:IsShown())
+    eq(window().dropsHead:GetText(), "DROPS")
+end)

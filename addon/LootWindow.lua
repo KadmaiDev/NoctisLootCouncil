@@ -20,7 +20,7 @@ local ROW_H = 22                           -- a line of the roll's table
 local frame
 local dropRows, rollRows = {}, {}
 local pickRows = {}                        -- the picker's names
-local picking                              -- nil, or { drop = drop|nil }: who disenchants is being picked; { looter = true }: the master looter
+local picking                              -- nil, or { drop = drop|nil }: who disenchants is being picked; { looter = true }: the master looter; { threshold = true }: the loot threshold
 local tab = "drops"
 local tick = 0
 local CLOCKS = 24 * 3600                   -- the oldest award taken from another PC (Share.lua)
@@ -171,7 +171,12 @@ end
 local PICK_COLS, PICK_H = 3, 25
 local PICK_W = floor((LEFT_W - 4 * (PICK_COLS - 1)) / PICK_COLS)
 
-local function Pick(name)
+local function Pick(name, quality)
+    if picking and picking.threshold then
+        picking = nil
+        ns.SetLootThreshold(quality) -- straight from the click, as the master looter
+        return Refresh()
+    end
     if picking and picking.looter then
         picking = nil
         ns.SetMasterLooter(name) -- straight from the click: the game takes it from nothing else
@@ -192,40 +197,52 @@ local function RefreshPicker()
     local name = ns.db.disenchanter
     local now = name and ns.GroupMember(name)
     frame.disenchanter:SetText(name and L["Disenchanter: %s"]:format(now and now.name or name) or L["Set a disenchanter"])
-    -- The group's leader also has who is master looter: the game's own interface has nowhere to set it.
-    local looter = picking and picking.looter
-    if looter and not ns.MaySetLoot() then picking, looter = nil, nil end -- no longer the leader
+    -- The group's leader also has who is master looter, and from which quality items go to them.
     local leads = ns.MaySetLoot()
+    local threshold = leads and SetLootThreshold and ns.ShownThreshold() or nil
+    if picking and (picking.looter and not leads or picking.threshold and not threshold) then picking = nil end -- no longer the leader
+    local looter, quality = picking and picking.looter, picking and picking.threshold
     local on, master = ns.MasterLooter()
     frame.looter:SetText(on and L["Master looter: %s"]:format(master or "?") or L["Set a master looter"])
     frame.looter:SetStyle(on and "ghost" or nil)
     frame.looter:SetShown(leads and not picking)
+    frame.threshold:SetShown(threshold ~= nil and not picking) -- in the heading's place: there's no room for both
+    if threshold then frame.threshold:SetText(L["Threshold: %s"]:format(ns.QualityText(threshold))) end
+    frame.dropsHead:SetShown(threshold == nil or picking ~= nil)
     frame.disenchanter:SetShown(not picking)
     frame.picker:SetShown(picking ~= nil)
     frame.dropsHead:SetText(not picking and (leads and L["DROPS"] or L["TONIGHT'S DROPS"])
-        or looter and L["WHO IS MASTER LOOTER?"] or L["WHO DISENCHANTS WHAT NOBODY WANTS?"])
+        or looter and L["WHO IS MASTER LOOTER?"] or quality and L["WHAT IS THE LOOT THRESHOLD?"] or L["WHO DISENCHANTS WHAT NOBODY WANTS?"])
     if not picking then return end
     if looter then name, now = master, master and ns.GroupMember(master) end
-    frame.pickFor:SetText(looter and L["Items at or above the loot threshold go to them, to hand out."] or picking.drop and L["%s goes to whoever you pick, and so does the next item nobody wants."]:format(ns.ItemText(picking.drop.link))
+    frame.pickFor:SetText(looter and L["Items at or above the loot threshold go to them, to hand out."]
+        or quality and (on and L["Items of this quality and up go to the master looter, to hand out."]
+            or L["Items of this quality and up go to the master looter, or are rolled for in group loot."])
+        or picking.drop and L["%s goes to whoever you pick, and so does the next item nobody wants."]:format(ns.ItemText(picking.drop.link))
         or L["Everyone in your group. Items go to them with the Disenchant button on a drop."])
-    local list = ns.GroupMembers()
+    local list = quality and ns.THRESHOLDS or ns.GroupMembers()
     for i = 1, max(#list, #pickRows) do
         local b, m = pickRows[i], list[i]
         if not b then
-            b = ns.Button(frame.picker, "", PICK_W, function(self) Pick(self.who) end)
+            b = ns.Button(frame.picker, "", PICK_W, function(self) Pick(self.who, self.quality) end)
             b:SetHeight(PICK_H - 3)
             b:SetPoint("TOPLEFT", frame.picker, "TOPLEFT", ((i - 1) % PICK_COLS) * (PICK_W + 4), -26 - floor((i - 1) / PICK_COLS) * PICK_H)
             pickRows[i] = b
         end
         b:SetShown(m ~= nil)
-        if m then
+        b.who, b.quality = nil, nil
+        if m and quality then
+            b.quality = m
+            b:SetText(L["%s and up"]:format(ns.QualityText(m)))
+            b:SetStyle(m == threshold and "primary" or nil)
+        elseif m then
             b.who = m.name
             b:SetText(ns.ClassName(m.unit, m.name, m.class))
             b:SetStyle(now and now.key == m.key and "primary" or nil)
         end
     end
     frame.pickNobody:SetText(looter and L["Back to group loot"] or L["No disenchanter"])
-    frame.pickNobody:SetShown(looter and on or not looter and name ~= nil)
+    frame.pickNobody:SetShown(looter and on or not looter and not quality and name ~= nil)
 end
 
 local function RefreshDrops()
@@ -429,12 +446,18 @@ local function CreateWindow()
     end, "ghost")
     f.disenchanter:SetHeight(20)
     f.disenchanter:SetPoint("TOPRIGHT", pane, "TOPLEFT", PAD + LEFT_W, -7)
-    f.looter = ns.Button(pane, "", 220, function()
+    f.looter = ns.Button(pane, "", 210, function()
         picking = { looter = true }
         Refresh()
     end, "ghost")
     f.looter:SetHeight(20)
     f.looter:SetPoint("RIGHT", f.disenchanter, "LEFT", -6, 0)
+    f.threshold = ns.Button(pane, "", 138, function()
+        picking = { threshold = true }
+        Refresh()
+    end, "ghost")
+    f.threshold:SetHeight(20)
+    f.threshold:SetPoint("RIGHT", f.looter, "LEFT", -6, 0)
     f.picker = CreateFrame("Frame", nil, pane)
     f.picker:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD, -32)
     f.picker:SetSize(LEFT_W, HEIGHT - ns.HEADER - 32 - 40)

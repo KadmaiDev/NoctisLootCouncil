@@ -164,3 +164,81 @@ test("back to group loot is only said when it is: not on free for all, an unread
     wow.wait(3)
     assert(not printed():find("loot", 1, true), printed())
 end)
+
+local function quality(name)
+    for _, f in ipairs(wow.frames) do
+        if f.kind == "CheckButton" and f.parent == prompt() and f:IsVisible() and plain(f.label:GetText()) == name then return f end
+    end
+end
+
+test("the question also has the loot threshold, set by its own click", function()
+    party(true)
+    convert()
+    assert(quality("Uncommon"):GetChecked() and not quality("Epic"):GetChecked())
+    clearPrinted()
+    quality("Epic"):Click()
+    eq(#wow.thresholdAsked, 1)
+    eq(wow.thresholdAsked[1], 4)
+    eq(#wow.lootAsked, 0)
+    assert(asked(), "still asking who")
+    assert(quality("Epic"):GetChecked() and not quality("Uncommon"):GetChecked())
+    wow.wait(2)
+    assert(quality("Epic"):GetChecked())
+    assert(plain(printed()):find("Loot threshold: Epic and up.", 1, true), printed())
+    prompt().ok:Click()
+    wow.wait(5)
+    eq(wow.lootAsked[1][2], "Kadmai Moonwhisper")
+    eq(#wow.thresholdAsked, 1)
+    eq(GetLootThreshold(), 4)
+end)
+
+test("a threshold the game refuses goes back to what it is, with the script to type", function()
+    party(true)
+    convert()
+    wow.lootRefused = true
+    clearPrinted()
+    quality("Rare"):Click()
+    wow.wait(2)
+    assert(quality("Uncommon"):GetChecked() and not quality("Rare"):GetChecked())
+    assert(plain(printed()):find("it's Uncommon). Try it in chat: /run SetLootThreshold(3)", 1, true), printed())
+end)
+
+test("/nlc threshold: says it, sets it by name, colour or number, and only for the leader", function()
+    party(true)
+    clearPrinted()
+    wow.type("/nlc threshold")
+    assert(plain(printed()):find("Loot threshold: Uncommon and up.", 1, true), printed())
+    wow.type("/nlc threshold Epic")
+    wow.type("/nlc threshold blue") -- changed our mind: only the last one is told
+    clearPrinted()
+    wow.wait(3)
+    eq(GetLootThreshold(), 3)
+    local text = plain(printed())
+    assert(text:find("Loot threshold: Rare and up.", 1, true) and not text:find("Epic", 1, true), text)
+    wow.type("/nlc threshold 3")
+    eq(#wow.thresholdAsked, 2, "it's that already")
+    wow.type("/nlc threshold 4")
+    eq(wow.thresholdAsked[3], 4)
+    wow.wait(3)
+    clearPrinted()
+    wow.type("/nlc threshold legendary")
+    assert(printed():find("Type /nlc threshold uncommon, rare or epic.", 1, true), printed())
+    wow.leader = false
+    wow.type("/nlc threshold rare")
+    assert(printed():find("Only the group's leader can set the loot threshold.", 1, true), printed())
+    eq(#wow.thresholdAsked, 3)
+    wow.lootUnreadable = true
+    wow.type("/nlc threshold")
+    assert(printed():find("The game doesn't say what the loot threshold is.", 1, true), printed())
+end)
+
+test("a client without the threshold's functions: no chips, no button, and the command says so", function()
+    local get, set = GetLootThreshold, SetLootThreshold
+    party(true)
+    GetLootThreshold, SetLootThreshold = nil, nil
+    convert()
+    assert(asked() and not quality("Epic") and not prompt().from:IsShown())
+    wow.type("/nlc threshold epic")
+    assert(printed():find("doesn't let addons set the loot threshold", 1, true), printed())
+    GetLootThreshold, SetLootThreshold = get, set
+end)

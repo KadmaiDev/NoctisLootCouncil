@@ -420,6 +420,14 @@ function ns.ItemQuality(item)
     return known and known.q or nil
 end
 
+-- "Epic" in the game's word and colour for that quality.
+function ns.QualityText(q)
+    local name, c = _G["ITEM_QUALITY" .. q .. "_DESC"], QUALITY[q]
+    if type(name) ~= "string" then name = tostring(q) end
+    if not c then return name end
+    return ("|cff%02x%02x%02x%s|r"):format(c[1] * 255 + 0.5, c[2] * 255 + 0.5, c[3] * 255 + 0.5, name)
+end
+
 -- "Neck · Epic · Roll item": an item's slot and quality in the game's words, then `extra`.
 function ns.ItemLine(item, extra)
     local parts = {}
