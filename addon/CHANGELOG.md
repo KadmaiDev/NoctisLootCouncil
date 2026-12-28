@@ -1,5 +1,9 @@
 # Changelog
 
+## Noctis Loot Council 1.4.0
+
+- **The council sees who voted for whom, and why, as the votes come in**, whether or not they've voted themselves: a line under each candidate, "Seren: biggest upgrade, less loot so far". Point at it for a list, if they don't all fit. Before, the window showed only how many votes each candidate had. It's still only the council and the loot master who see votes, and only those with this version see the names; the others on the council needn't update.
+
 ## Noctis Loot Council 1.3.0
 
 - **Open roll, for mounts, pets and anything else the loot rules aren't meant for.** Each drop in the loot master's window has an **Open roll** button (or `/nlc start <item> open`): everyone types `/roll`, or presses the one **Roll** button in the pop-up, and the highest wins. No main or off spec, earlier wins don't matter, trials count like everyone else, and winning it doesn't count as a main-spec win tonight. Only the loot master needs this version; an older addon's pop-up still shows Main spec and Off spec, and either counts as your roll.

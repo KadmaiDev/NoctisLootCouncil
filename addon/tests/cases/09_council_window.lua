@@ -229,3 +229,62 @@ test("the reason typed for one award doesn't carry over to the next item", funct
     assert(window():IsShown())
     eq(window().reason:GetText(), "")
 end)
+
+-- 1.4.0: who voted for whom and why, before you've voted yourself
+local function councillor(names)
+    local ns = start()
+    wow.raid({ SEREN, DORAN, ILSA, VESPERA, { "Seren", "Hale", rank = "Officer", class = "MAGE" } })
+    wow.message("Seren Vale", "RAID", "S", 301, 18000, "council", 30, "Seren Vale", names or "Seren Vale,Doran Pike,Kadmai Moonwhisper", SASH, "k")
+    wow.message("Ilsa Marrow", "WHISPER", "B", 301, "ms", "BIS", "", "", "")
+    wow.message("Vespera Ashward", "WHISPER", "B", 301, "ms", "", "", "", "")
+    return ns
+end
+
+test("the council sees who voted for whom and why before voting themselves, and it follows changed votes", function()
+    councillor()
+    local ilsa, vespera = rowOf("Ilsa Marrow"), rowOf("Vespera Ashward")
+    eq(ilsa:GetHeight(), 40)
+    eq(ilsa.voters:GetText(), "")
+    wow.message("Seren Vale", "WHISPER", "P", 301, "vote", 300, "ms")
+    local tall, window0 = ilsa:GetHeight(), window():GetHeight()
+    assert(tall > 40, "room for the votes from the start of the vote")
+    assert(not ilsa.votersTip:IsShown(), "nothing to point at yet")
+    wow.message("Seren Vale", "WHISPER", "V", 301, "ilsa marrow", "loot,upgrade", 1)
+    wow.message("Doran Pike", "WHISPER", "V", 301, "vespera ashward", "fit", 1)
+    assert(ilsa.vote:IsShown())
+    eq(ilsa.vote:GetText(), "Vote") -- we haven't voted
+    eq(ilsa.voters:GetText(), "Seren: biggest upgrade, less loot so far")
+    eq(vespera.voters:GetText(), "Doran: class fit")
+    -- No row (nor its Vote button) moved as they came in.
+    eq(ilsa:GetHeight(), tall)
+    eq(vespera:GetHeight(), tall)
+    eq(window():GetHeight(), window0)
+    -- Doran changes his mind, then takes it back.
+    wow.message("Doran Pike", "WHISPER", "V", 301, "ilsa marrow", "effort", 2)
+    eq(vespera.voters:GetText(), "")
+    eq(ilsa.voters:GetText(), "Seren: biggest upgrade, less loot so far   Doran: effort")
+    wow.message("Doran Pike", "WHISPER", "V", 301, "", "", 3)
+    eq(ilsa.voters:GetText(), "Seren: biggest upgrade, less loot so far")
+    -- Ours is there too.
+    window().why[1]:SetChecked(true)
+    window().why[1]:Run("OnClick")
+    ilsa.vote:Click()
+    eq(ilsa.voters:GetText(), "Seren: biggest upgrade, less loot so far   You: class fit")
+end)
+
+test("votes under the mouse: a line each; two on the council with one first name are told apart", function()
+    councillor("Seren Vale,Seren Hale,Kadmai Moonwhisper")
+    wow.message("Seren Vale", "WHISPER", "P", 301, "vote", 300, "ms")
+    wow.message("Seren Vale", "WHISPER", "V", 301, "ilsa marrow", "fit", 1)
+    wow.message("Seren Hale", "WHISPER", "V", 301, "ilsa marrow", "loot", 1)
+    local row = rowOf("Ilsa Marrow")
+    eq(row.voters:GetText(), "Seren Vale: class fit   Seren Hale: less loot so far")
+    local lines = {}
+    GameTooltip.AddLine = function(_, text) lines[#lines + 1] = text end
+    GameTooltip.AddDoubleLine = function(_, left, right) lines[#lines + 1] = left .. " = " .. right end
+    row.votersTip:Run("OnEnter")
+    assert(GameTooltip:IsShown())
+    eq(table.concat(lines, "\n"), "Votes for Ilsa Marrow\nSeren Vale = class fit\nSeren Hale = less loot so far")
+    row.votersTip:Run("OnLeave")
+    assert(not GameTooltip:IsShown())
+end)

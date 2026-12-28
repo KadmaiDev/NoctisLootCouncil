@@ -139,6 +139,22 @@ function ns.Tally(s)
     return counts, n
 end
 
+-- Who has voted for a candidate, in the council's order, each with their reasons' texts:
+-- { { key, name, why = { "biggest upgrade", ... } } }.
+function ns.VotesFor(s, cand)
+    local list, seen = {}, {}
+    for _, name in ipairs(s.council) do
+        local key = ns.NameKey(name)
+        if key and not seen[key] and s.votes[key] == cand and ns.CanVote(s, key) then
+            local why = {}
+            for i, reason in ipairs(s.why[key] or {}) do why[i] = ns.VOTE_REASONS[REASON[reason]].text end
+            list[#list + 1] = { key = key, name = name, why = why }
+        end
+        if key then seen[key] = true end
+    end
+    return list
+end
+
 local function Eligible(s)
     local n = 0
     for key in pairs(s.voters) do

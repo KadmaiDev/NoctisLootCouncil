@@ -1,7 +1,9 @@
 -- The council window: what the council sees while it decides a council item (the mockup's
 -- "What the council sees"). Main-spec bids are the candidates; under each, the tags and note
 -- from their pop-up. Columns: what they wear now, what they've won before
--- tonight (from this addon's own loot log) and the votes. Off-spec bids are listed below.
+-- tonight (from this addon's own loot log) and the votes. Once voting starts, a line under each
+-- candidate says who voted for them and why, as the votes come in, whether or not you've voted
+-- yourself. Off-spec bids are listed below.
 -- Opens on the loot master's addon and each council member's when an item starts.
 --
 -- Council members tick why (the rules' reasons, at least one, posted in the loot log) and vote
@@ -14,10 +16,12 @@ local L = ns.L
 
 local ipairs, pairs, time, floor, ceil, concat, type, tostring = ipairs, pairs, time, math.floor, math.ceil, table.concat, type, tostring
 
-local WIDTH, HEIGHT = 800, 640
+local WIDTH, HEIGHT = 800, 640                  -- with ROWS rows of ROW_H
 local PAD = 16
 local ROWS = 8
 local ROW_H = 40
+local VOTE_H = 54                               -- a row's from the vote on, with the line of who voted for them.
+                                                -- All at once, so no Vote button moves as votes come in
 local TABLE_Y = -ns.HEADER - 96                 -- the candidates' table, from the window's top
 local COLS = { name = 10, wears = 190, earlier = 400, votes = 596, button = 632 } -- from the table's left
 
@@ -97,6 +101,39 @@ local function CouncilLine(s)
     return L["Council: %s"]:format(concat(parts, "   "))
 end
 
+-- A council member as the votes' line has them: "You", or their first name (the whole name if
+-- another on the council shares it), in their class's colour.
+local function Voter(s, v)
+    if v.key == Me() then return L["You"] end
+    local first = v.name:match("^%S+") or v.name
+    for _, name in ipairs(s.council) do
+        if ns.NameKey(name) ~= v.key and name:match("^%S+") == first then first = v.name end
+    end
+    local m = ns.GroupMember(v.name)
+    return ns.ClassName(m and m.unit, first, m and m.class)
+end
+
+-- "Seren: biggest upgrade, less loot so far   Doran: class fit": who voted for a candidate and why.
+local function VotersLine(s, votes)
+    local parts = {}
+    for i, v in ipairs(votes) do parts[i] = L["%s: %s"]:format(Voter(s, v), concat(v.why, ", ")) end
+    return concat(parts, "   ")
+end
+
+-- The same under the mouse, a line each, for when they don't all fit.
+local function VotersTip(self)
+    local s, tip, b = ns.CouncilSession(), GameTooltip, self.row.bid
+    local votes = s and b and ns.VotesFor(s, b.key) or {}
+    if not tip or #votes == 0 then return end
+    local gold, dim = ns.C.gold, ns.C.dim
+    tip:SetOwner(self, "ANCHOR_RIGHT")
+    tip:AddLine(L["Votes for %s"]:format(b.name), gold[1], gold[2], gold[3])
+    for _, v in ipairs(votes) do
+        tip:AddDoubleLine(Voter(s, v), concat(v.why, ", "), 1, 1, 1, dim[1], dim[2], dim[3])
+    end
+    tip:Show()
+end
+
 local function Refresh()
     if not frame or not frame:IsShown() then return end
     local s = ns.CouncilSession()
@@ -123,11 +160,13 @@ local function Refresh()
     if page > pages then page = pages end
     local first = (page - 1) * ROWS
     local shown = math.max(3, math.min(ROWS, #list - first))
-    frame.table:SetHeight(27 + shown * ROW_H)
-    frame:SetHeight(HEIGHT - (ROWS - shown) * ROW_H)
+    local rowH = s.phase == "bids" and ROW_H or VOTE_H
+    frame.table:SetHeight(27 + shown * rowH)
+    frame:SetHeight(HEIGHT - ROWS * ROW_H + shown * rowH)
     for i = 1, ROWS do
         local row, b = rows[i], list[first + i]
         row.bid = b
+        row:SetHeight(rowH)
         row:SetShown(b ~= nil)
         if b then
             -- By name, not the unit the bid came from: raid slots move, and people leave.
@@ -159,6 +198,9 @@ local function Refresh()
             if b.note then said[#said + 1] = '"' .. b.note .. '"' end
             if #said == 0 then said[1] = b.roll and L["no addon: rolled %d"]:format(b.roll) or L["no note"] end
             row.said:SetText(concat(said, "  "))
+            local votes = s.phase ~= "bids" and ns.VotesFor(s, b.key) or {}
+            row.voters:SetText(VotersLine(s, votes))
+            row.votersTip:SetShown(#votes > 0)
         end
     end
     local os = {}
@@ -207,7 +249,11 @@ end
 local function Row(i, tbl)
     local f = CreateFrame("Frame", nil, tbl)
     f:SetSize(WIDTH - 2 * PAD - 2, ROW_H)
-    f:SetPoint("TOPLEFT", tbl, "TOPLEFT", 1, -27 - (i - 1) * ROW_H)
+    if i == 1 then
+        f:SetPoint("TOPLEFT", tbl, "TOPLEFT", 1, -27)
+    else
+        f:SetPoint("TOPLEFT", rows[i - 1], "BOTTOMLEFT") -- the rows' height changes when the vote starts
+    end
     if i > 1 then ns.Rule(f, 0) end
     local function Cell(x, w, template, colour)
         local fs = ns.Label(f, template, colour)
@@ -237,6 +283,17 @@ local function Row(i, tbl)
     f.said:SetPoint("TOPLEFT", f, "TOPLEFT", COLS.name - 1, -23)
     f.said:SetWidth(COLS.button - COLS.name - 12)
     f.said:SetWordWrap(false)
+    f.voters = ns.Label(f, "GameFontHighlightSmall", ns.C.text)
+    f.voters:SetPoint("TOPLEFT", f, "TOPLEFT", COLS.name - 1, -37)
+    f.voters:SetWidth(COLS.button - COLS.name - 12)
+    f.voters:SetWordWrap(false)
+    f.votersTip = CreateFrame("Frame", nil, f)
+    f.votersTip.row = f
+    f.votersTip:SetAllPoints(f.voters)
+    f.votersTip:EnableMouse(true)
+    if f.votersTip.SetMouseClickEnabled then f.votersTip:SetMouseClickEnabled(false) end -- clicks go through, to drag the window
+    f.votersTip:SetScript("OnEnter", VotersTip)
+    f.votersTip:SetScript("OnLeave", ns.HideTip)
     f.vote = ns.Button(f, L["Vote"], 60, function()
         local s = ns.CouncilSession()
         if not s or not f.bid then return end
