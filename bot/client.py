@@ -467,6 +467,8 @@ class LootBot(commands.Bot):
         Not this one. Not those Wowhead places outside our raids (RAIDS). A few each pass, once Wowhead has been asked about them (look_up_items), so
         they go out with icon, link and source. A failed send stays waiting for the next pass.
         With notices on they wait on the loot page instead (page_revealed)."""
+        if not self.config.loot_list:
+            return
         if self.config.notices_on:
             await self.page_revealed()
             return
@@ -805,6 +807,8 @@ class LootBot(commands.Bot):
 
     async def sync_item(self, item_id: int) -> bool:
         """Bring an item's two posts up to date. Returns False if something has to be retried."""
+        if not self.config.loot_list:
+            return True  # no channels for it; posts from before are left alone
         async with self._locks[f"item:{item_id}"]:
             if self.config.notices_on:
                 # The list is on the loot page: an item has no posts of its own, and those from before go.
@@ -905,6 +909,8 @@ class LootBot(commands.Bot):
         """One #loot-log post per raid and night, edited as more awards arrive (split if it gets long).
         Awards taken back in game can shorten it: parts no longer needed are deleted, and every part
         once the night has no awards left."""
+        if not self.config.loot_list:
+            return True
         async with self._locks[f"log:{inst}|{night}"]:
             group = self.store.log_group(inst, night)
             parts = render.log_cards(group) if group.awards else []

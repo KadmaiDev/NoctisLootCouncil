@@ -98,7 +98,7 @@ Copy `.env.example` to `.env` and fill it in. Turn on Developer Mode in Discord 
 | `DISCORD_TOKEN` | the bot token |
 | `GUILD_ID` | your server's ID |
 | `OFFICER_ROLE_ID` | the officers' role |
-| `CHANNEL_LOOT_OFFICERS`, `CHANNEL_LOOT_ITEMS`, `CHANNEL_LOOT_PRIORITIES`, `CHANNEL_LOOT_LOG` | channel IDs |
+| `CHANNEL_LOOT_OFFICERS`, `CHANNEL_LOOT_ITEMS`, `CHANNEL_LOOT_PRIORITIES`, `CHANNEL_LOOT_LOG` | channel IDs. All four, or [none](#without-the-loot-list) |
 | `CHANNEL_RAID_LOGS` | optional: the channel where officers post raid logs and the bot answers with a raid check (below). Only officers' messages are looked at. Needs **Message Content Intent** on (turn it on first, or the bot can't connect), and View, Send, Attach Files and Read History in that channel |
 | `RAID_SUMMARIES` | optional: [personal raid summaries](#personal-raid-summaries). `owner` to try them yourself first (only the bot's owner can join), `on` for everyone, empty for off. Needs `WCL_CLIENT_ID` and `WCL_CLIENT_SECRET` |
 | `CHANNEL_RAID_LINKS` | optional, for the summaries and the raid progress: another channel where people link Warcraft Logs reports. The bot only reads it (View and Read History are enough; **Message Content Intent** on) |
@@ -189,6 +189,18 @@ The bot address is then `https://loot.example.org:8443`. Keep the Duck DNS token
 ### Backups
 
 Everything is in the one SQLite file. A consistent copy while the bot runs: `sqlite3 data/noctis-loot.db ".backup backup.db"` (Docker: `docker compose exec bot python -c "import sqlite3; sqlite3.connect('/data/noctis-loot.db').backup(sqlite3.connect('/data/backup.db'))"`).
+
+### Without the loot list
+
+A guild that councils every item in game may have nothing to vote on in Discord, and want only the [raid check](#the-raid-check) and the [loot history](#loot-history). Leave `CHANNEL_LOOT_OFFICERS`, `CHANNEL_LOOT_ITEMS`, `CHANNEL_LOOT_PRIORITIES` and `CHANNEL_LOOT_LOG` blank and set `CHANNEL_RAID_LOGS` and `CHANNEL_LOOT_HISTORY`. There are then no item posts, votes or #loot-log, and of the `/loot` commands only `token`, `winner`, `remove` and `otherguild` are there. With only some of the four set, the bot says which are missing and doesn't start; the same if the loot page or its parts (`WEB_URL`, `DISCORD_NOTICES`, `REVEALED_WATCH`) are on without them.
+
+The loot history still needs the companion app on an officer's PC. In game, loot masters turn on **Council for every item** (`/nlc councilall on`). `/milestones settings guild:<your guild>` tells the bot the guild's name, so that an officer's raids with another guild are left out; it turns nothing else on.
+
+### Two guilds on one server
+
+Each guild has its own bot: its own Discord application, folder, `.env` and database. In the second one's `.env` set `BOT_NAME` (`other-guild-loot`, say) and `HOST_PORT` (`8081`) **before its first start**: without them `docker compose up` in the second folder takes the place of the first guild's bot. The container is then `other-guild-loot-bot`, the database volume `other-guild-loot_loot-data`, and the API is on `127.0.0.1:8081`. The first bot sets neither.
+
+Give the second bot an address of its own in the reverse proxy, forwarded to its port. A Caddy container reaches it as `host.docker.internal:8081` on Docker Desktop. Don't put the two bots on one Docker network: both are called `bot` there, and either could get the other's uploads.
 
 ---
 

@@ -17,6 +17,8 @@ FOUND_CHOICES = [app_commands.Choice(name="Spotted on Wowhead", value=importer.W
                  app_commands.Choice(name="Seen in another guild's raid", value=importer.OTHER_RAID)]
 MAX_FILE = 2 * 1024 * 1024
 NAMES_SHOWN = 10
+# What only makes sense with the list the officers vote on and #loot-log (Config.loot_list): not registered without.
+LIST_COMMANDS = ("add", "priorities", "import", "wcl", "status")
 
 
 def import_preview(plan: ImportPlan, items_channel: str, page: str | None = None) -> str:
@@ -245,14 +247,17 @@ class LootCog(commands.Cog):
         if not await self.bot.remove_item(item_id, interaction.user.display_name, not_loot=not_loot):
             raise UserError(f"I couldn't delete **{name}**'s posts, so it's still on the list. "
                             "Try again in a minute (see the bot's log).")
+        self.bot.notify()  # the loot history loses it too
         if not_loot:
+            back = ("`/loot add` puts it back, and so does handing one out with the addon." if self.bot.config.loot_list
+                    else "Handing one out with the addon puts it back.")
             await reply(interaction, f"**{name}** ({item_id}) is off the list and stays off: what the game uploads "
-                                     "about it is left out from now on. `/loot add` puts it back, and so does "
-                                     "handing one out with the addon.", ephemeral=True)
+                                     f"about it is left out from now on. {back}", ephemeral=True)
             return
         await reply(interaction, f"**{name}** ({item_id}) is off the list: its posts, votes and "
                                  "priority are gone, and the game forgets its decision at the next login. "
-                                 "`/loot add` puts it back.", ephemeral=True)
+                                 "`/loot add` puts it back." if self.bot.config.loot_list else
+                                 f"**{name}** ({item_id}) is off the list until it drops for you.", ephemeral=True)
 
     @loot.command(name="otherguild", description="A raid night was with another guild: its drops don't count as ours")
     @app_commands.describe(raid="The raid night: pick it from the list",
@@ -283,8 +288,9 @@ class LootCog(commands.Cog):
             copies, items = store.set_other_raid(*key, interaction.user.display_name)
             text = (f"{label} was another guild's raid: what dropped there doesn't count as ours "
                     f"({copies} drop{'s' if copies != 1 else ''}, {items} item{'s' if items != 1 else ''}), now or "
-                    f"in later uploads. The items stay on the list as seen in another guild's raid, {hidden}. "
-                    "`ours: True` takes this back.")
+                    "in later uploads. "
+                    + (f"The items stay on the list as seen in another guild's raid, {hidden}. " if self.bot.config.loot_list else "")
+                    + "`ours: True` takes this back.")
         self.bot.notify()
         await reply(interaction, text, ephemeral=True)
 
@@ -341,4 +347,8 @@ class LootCog(commands.Cog):
 
 
 async def setup(bot: LootBot) -> None:
-    await bot.add_cog(LootCog(bot))
+    cog = LootCog(bot)
+    if not bot.config.loot_list:
+        for name in LIST_COMMANDS:
+            cog.loot.remove_command(name)  # this cog's own copy of the group
+    await bot.add_cog(cog)

@@ -43,6 +43,12 @@ class Config:
     notices: bool = False
 
     @property
+    def loot_list(self) -> bool:
+        """The list the officers vote on, and #loot-log. A guild that wants neither (the raid check and the
+        loot history alone, say) leaves all four loot channels blank."""
+        return bool(self.ch_officers or self.ch_items or self.ch_priorities or self.ch_log)
+
+    @property
     def page_on(self) -> bool:
         return bool(self.web_url and self.client_secret)
 
@@ -113,10 +119,16 @@ def load(require_discord: bool = True) -> Config:
         raise SystemExit("DISCORD_NOTICES in .env needs the loot page (WEB_URL and DISCORD_CLIENT_SECRET): "
                          "without it the posts in Discord are the list.")
     if require_discord:
-        missing = [name for name, value in (
-            ("DISCORD_TOKEN", cfg.token), ("GUILD_ID", cfg.guild_id), ("OFFICER_ROLE_ID", cfg.officer_role_id),
-            ("CHANNEL_LOOT_OFFICERS", cfg.ch_officers), ("CHANNEL_LOOT_ITEMS", cfg.ch_items),
-            ("CHANNEL_LOOT_PRIORITIES", cfg.ch_priorities), ("CHANNEL_LOOT_LOG", cfg.ch_log)) if not value]
+        needed = [("DISCORD_TOKEN", cfg.token), ("GUILD_ID", cfg.guild_id), ("OFFICER_ROLE_ID", cfg.officer_role_id)]
+        # All four loot channels or none, and none only when another channel gives the bot something to do:
+        # one left out is a slip, not a choice.
+        if cfg.loot_list or not (cfg.ch_raid_logs or cfg.ch_history or cfg.ch_progress or cfg.raid_summaries):
+            needed += [("CHANNEL_LOOT_OFFICERS", cfg.ch_officers), ("CHANNEL_LOOT_ITEMS", cfg.ch_items),
+                       ("CHANNEL_LOOT_PRIORITIES", cfg.ch_priorities), ("CHANNEL_LOOT_LOG", cfg.ch_log)]
+        missing = [name for name, value in needed if not value]
         if missing:
             raise SystemExit(f"Set {', '.join(missing)} in .env (copy .env.example to .env).")
+        if not cfg.loot_list and (cfg.web_url or cfg.notices or cfg.revealed_watch):
+            raise SystemExit("WEB_URL, DISCORD_NOTICES and REVEALED_WATCH in .env are parts of the loot list: "
+                             "they need the four CHANNEL_LOOT_ channels (OFFICERS, ITEMS, PRIORITIES, LOG).")
     return cfg
