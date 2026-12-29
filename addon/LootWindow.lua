@@ -144,7 +144,7 @@ function ns.DropState(drop, handed)
         return L["Done · %s"]:format(concat(texts, "; ")), "done"
     end
     local prefix = #got > 0 and L["%d of %d handed out · %s"]:format(#got, drop.n, AwardText(got[#got])) .. " · " or ""
-    if item.handling == "council" then
+    if ns.IsCouncilItem(item) then
         return prefix .. L["Council item"] .. (item.note and " · " .. item.note or ""), "council"
     elseif item.handling == "roll" then
         return prefix .. L["Roll item"] .. (item.note and " · " .. item.note or ""), "roll"
@@ -161,6 +161,9 @@ local function DecisionsLine()
     local council, roll = 0, 0
     for _, item in pairs(ns.db.items) do
         if item.handling == "council" then council = council + 1 elseif item.handling == "roll" then roll = roll + 1 end
+    end
+    if ns.CouncilAll() then
+        return roll > 0 and L["Every item goes to the council, except %d marked as roll items"]:format(roll) or L["Every item goes to the council"]
     end
     if ns.db.decisionsAt then
         return L["Decisions from %s · %d council, %d roll"]:format(date("%d %b, %H:%M", ns.db.decisionsAt), council, roll)
@@ -361,6 +364,8 @@ Refresh = function()
     frame.dropsPane:SetShown(drops)
     frame.text.scroll:SetShown(not drops)
     if drops then
+        frame.hint:SetText(ns.CouncilAll() and L["Council for every item is on (Settings, Council). Open roll: no main or off spec."]
+            or L["Council or roll is the officers' vote; you can change it here. Open roll: no main or off spec."])
         RefreshDrops()
         RefreshRoll()
     elseif tab == "items" then
@@ -520,7 +525,7 @@ local function CreateWindow()
     local hint = ns.Label(pane, "GameFontDisableSmall", ns.C.faint)
     hint:SetPoint("BOTTOMLEFT", pane, "BOTTOMLEFT", PAD + 2, 14)
     hint:SetWidth(LEFT_W)
-    hint:SetText(L["Council or roll is the officers' vote; you can change it here. Open roll: no main or off spec."])
+    f.hint = hint
     local split = pane:CreateTexture(nil, "BORDER")
     split:SetColorTexture(ns.C.line[1], ns.C.line[2], ns.C.line[3], 1)
     split:SetPoint("TOPLEFT", pane, "TOPLEFT", RIGHT_X - 8, 0)

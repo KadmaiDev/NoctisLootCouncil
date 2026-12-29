@@ -43,6 +43,8 @@ for _, step in ipairs(steps) do
         ns.StartItem(279486, ns.db.items[279486].link, "council")
     elseif step == "multivote" then -- the council may vote for several (before "council")
         ns.db.multiVote = true
+    elseif step == "councilall" then -- every item to the council but those marked as roll items
+        wow.type("/nlc councilall on")
     elseif step == "votetwo" then -- we vote for the first two candidates
         ns.SetVoteReason("fit", true)
         for i, key in ipairs(ns.CouncilPool(ns.CouncilSession())) do

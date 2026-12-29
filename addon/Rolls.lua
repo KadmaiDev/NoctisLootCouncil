@@ -629,8 +629,8 @@ ns.OnMessage("LH", function(m)
     end)
 end)
 
--- Starts the item's lane: an open roll if `how` is "open", the council for a council item (unless
--- it's "roll"), else a roll. Returns false if something is already running: a roll, or a council (whose bids are
+-- Starts the item's lane: an open roll if `how` is "open", the council for a council item (or any not
+-- marked as a roll item, with /nlc councilall on) unless it's "roll", else a roll. Returns false if something is already running: a roll, or a council (whose bids are
 -- rolls too, so a second item's rolls would be taken as bids on it), ours or another loot
 -- master's. drop is the drop it's for, when the loot master's window knows.
 function ns.StartItem(id, link, how, drop)
@@ -650,7 +650,7 @@ function ns.StartItem(id, link, how, drop)
         return false
     end
     local item = id and ns.db.items[id]
-    if how ~= "roll" and how ~= "open" and (how == "council" or (item and item.handling == "council")) and ns.StartCouncil then
+    if how ~= "roll" and how ~= "open" and (how == "council" or ns.IsCouncilItem(item)) then
         return ns.StartCouncil(id, link, drop)
     end
     return ns.StartRoll(id, link, { drop = drop, open = how == "open" or nil })

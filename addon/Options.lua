@@ -272,7 +272,10 @@ local function BuildCouncil()
     p.multi = Choice(p, { { "one", L["One"] }, { "several", L["Several"] } },
         function() return ns.db.multiVote and "several" or "one" end,
         function(v) ns.RunQuietly("multivote", v == "several" and "on" or "off") end)
-    p.widgets = { p.source, p.input, p.add, p.reread, p.multi }
+    p.all = Choice(p, OnOff(),
+        function() return ns.CouncilAll() and "on" or "off" end,
+        function(v) ns.RunQuietly("councilall", v) end)
+    p.widgets = { p.source, p.input, p.add, p.reread, p.multi, p.all }
     p.Fill = function(lay)
         local council, from = ns.Council()
         local list = from == "set" or ownList
@@ -325,6 +328,8 @@ local function BuildCouncil()
             p.add:Show()
             p.reread:Hide()
         end
+        lay.Next()
+        lay.Setting(L["Council for every item"], L["On: every item goes to the council unless it's marked as a roll item. Off: only council items do. On items you run as loot master, on this character."], p.all)
         lay.Next()
         lay.Setting(L["Candidates each may vote for"], L["One each, or as many as they like: the most votes still wins. On items you run as loot master."], p.multi)
         lay.Next()

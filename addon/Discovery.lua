@@ -199,7 +199,8 @@ local function Tell(killKey, itemID, item, new, src, n)
         ns.Say(("%s: %s"):format(item.link, how))
     elseif new then
         local from = BossName(src) or L["trash"]
-        ns.Say(L["First time seen: %s from %s. New items are rolled; /nlc council makes it a council item from its next drop."]:format(item.link, from))
+        ns.Say((ns.CouncilAll() and L["First time seen: %s from %s. It goes to the council, as every item does (/nlc councilall)."]
+            or L["First time seen: %s from %s. New items are rolled; /nlc council makes it a council item from its next drop."]):format(item.link, from))
     end
 end
 

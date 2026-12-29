@@ -257,3 +257,16 @@ test("council: one candidate each by default, several when the loot master says 
     button("One"):Click()
     eq(ns.db.multiVote, nil)
 end)
+
+test("council: every item to the council, off until it's switched on", function()
+    local ns = open("council")
+    wow.leader = true
+    wow.raid({})
+    wow.fire("GROUP_ROSTER_UPDATE")
+    assert(shows("Council for every item") and lit("Off"))
+    button("On"):Click()
+    eq(ns.CouncilAll(), true)
+    assert(lit("On"))
+    button("Off"):Click()
+    eq(ns.db.councilAll, nil)
+end)

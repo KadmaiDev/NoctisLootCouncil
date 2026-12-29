@@ -65,7 +65,7 @@ Tiers are worked out when the time is up, from the loot log as it is then: a win
 
 ## The council
 
-Council items go to the loot council instead of a roll.
+Council items go to the loot council instead of a roll. A guild that councils everything turns on **Council for every item** (Settings, Council, or `/nlc councilall on`) on its loot masters' characters: every item they run then goes to the council unless it's marked as a roll item.
 
 1. **Bids, 30 seconds.** The pop-up asks Main spec / Off spec / Pass, with optional tags (BIS, Big upgrade, Sidegrade, Situational) and a short note. The bid goes to the loot master and the council only, with what you wear in that slot; the winner's tags and note go with the award (raid chat's addon messages, the loot log and Discord's #loot-log). Raiders without the addon bid by rolling. The loot master's addon confirms each bid it takes: one it doesn't confirm within 5 seconds becomes a roll while bids are open. The pop-up closes when bids do.
 2. **The council votes**, up to 5 minutes, one vote each, ticking at least one reason from the rules: class fit, biggest upgrade, less loot so far, reliability, effort. A council member who bid on the item sits it out. Votes are for main-spec bidders only (off-spec bidders are candidates only when nobody bid main spec). A vote shows as sent until the loot master's addon confirms it; if it doesn't within 5 seconds, you're told, so you can whisper your vote instead. The loot master can let everyone vote for several candidates (`/nlc multivote on`, off by default); the votes are then counted once everyone has voted and none has changed for 10 seconds.
@@ -80,6 +80,7 @@ The council window shows each candidate's gear, earlier loot, tags, note and vot
 | `/nlc councillors` | who is on the council now, from the officer notes or as set |
 | `/nlc councillors First Last, First Last` | a council for this character instead of the officer notes (`none` goes back to them) |
 | `/nlc who` | who in your raid has the addon, and which version |
+| `/nlc councilall on\|off` | every item you run goes to the council unless it's marked as a roll item (off by default, each character's own) |
 | `/nlc multivote on\|off` | whether the council may vote for more than one candidate, on items you run (off by default) |
 | `/nlc award First Last, reason` | award the council item to a candidate |
 | `/nlc councilwindow` | open the council window again |

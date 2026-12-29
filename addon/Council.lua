@@ -665,6 +665,19 @@ function ns.Council()
     return tagged, #tagged > 0 and "notes" or "nobody"
 end
 
+-- /nlc councilall: this character's items go to the council unless they're marked as roll items. Its
+-- own to each character, as one in another guild may raid by other rules. Off: only council items do.
+function ns.CouncilAll()
+    local key = Me()
+    return key ~= nil and type(ns.db.councilAll) == "table" and ns.db.councilAll[key] == true
+end
+
+-- Whether an item (from ns.db.items; nil if it isn't listed) goes to the council when we start it.
+function ns.IsCouncilItem(item)
+    local handling = item and item.handling
+    return handling == "council" or handling ~= "roll" and ns.CouncilAll()
+end
+
 -- Joining a raid as an officer: the roster is asked for, so the notes are there for the first item.
 -- A council member's copy of a session ends when its loot master leaves, or we do.
 local wasInRaid
@@ -873,6 +886,20 @@ ns.Command("multivote", function(text)
         and L["Council members may vote for more than one candidate on items you run (from the next one on). The most votes still wins. /nlc multivote off goes back to one each."]
         or L["Council members have one vote each, for one candidate, on items you run (from the next one on). /nlc multivote on lets them vote for several."])
 end, L["on|off: whether council members may vote for more than one candidate, on items you run (off by default)"])
+
+ns.Command("councilall", function(text)
+    text = text:lower()
+    local key = Me()
+    if (text == "on" or text == "off") and key then
+        ns.db.councilAll = type(ns.db.councilAll) == "table" and ns.db.councilAll or {}
+        ns.db.councilAll[key] = text == "on" or nil
+        if next(ns.db.councilAll) == nil then ns.db.councilAll = nil end
+        if ns.DropsChanged then ns.DropsChanged() end
+    end
+    ns.Say(ns.CouncilAll()
+        and L["Every item you run goes to the council, except those marked as roll items (/nlc roll). On this character only. /nlc councilall off: only council items do."]
+        or L["Only council items go to the council; everything else is rolled. /nlc councilall on sends every item you run on this character to the council."])
+end, L["on|off: every item you run goes to the council unless it's marked as a roll item (off by default, each character's own)"])
 
 ns.Command("councillors", function(text)
     local key = Me()
