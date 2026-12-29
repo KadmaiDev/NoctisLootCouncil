@@ -111,6 +111,8 @@ class Controller:
     def _run(self) -> None:
         log.info("Companion %s. Watching %s every %d seconds.", __version__, self.settings.wow_dir,
                  self.settings.poll_seconds)
+        if line := self.companion.second_line():
+            log.info(line)
         while not self._stop.is_set():
             companion = self.companion
             self.run_pass()
@@ -129,6 +131,7 @@ class Controller:
             uploaded = companion.upload_changed(force=force)
             companion.upload_milestones(force=force)
             wrote = companion.update_decisions()
+            companion.upload_second(force=force)  # last: its trouble mustn't hold up our own bot's
         except client.TokenRefused:
             log.error("The bot didn't accept the token. Get a new one with /loot token in Discord.")
             self.notify("Not connected", "The bot didn't accept your token. Open Noctis Loot to paste a new one.")
@@ -206,7 +209,8 @@ class Controller:
             return {"ok": False, "field": problem[0], "error": problem[1]}
         poll = self._draft.poll_seconds if self._draft else config.POLL_SECONDS
         skip = self._draft.skip_update if self._draft else ""
-        settings = Settings(wow_dir=wow_dir, bot_url=url, token=token, poll_seconds=poll, skip_update=skip)
+        settings = Settings(wow_dir=wow_dir, bot_url=url, token=token, poll_seconds=poll, skip_update=skip,
+                            second=self._draft.second if self._draft else None)
         config.save(self.path, settings)
         if start_with_windows is not None:
             self.set_autostart(start_with_windows)

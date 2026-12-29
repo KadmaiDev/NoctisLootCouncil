@@ -455,7 +455,7 @@ It **writes**:
 - `companion.ini` (your settings and token) and `companion.log`, next to the app or in `%APPDATA%\NoctisLoot\`, with `companion.lock` and `companion.show` beside them, which keep it to one copy.
 - With **Start with Windows** on: one value, `Noctis Loot companion`, under `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, which starts it in the tray at sign-in. Turning it off removes the value.
 
-It **talks to** the bot address in `companion.ini`, and nowhere else:
+It **talks to** the bot address in `companion.ini` (and a second bot's, only if you add one there: see [below](#a-second-guilds-bot)), and nowhere else:
 
 - `POST /api/upload`, with what the saved file holds about raid loot: the items (name, link, quality, where and when they dropped, the decision and note), the drops it saw, who the game's loot chat said received each one (name and class), and the awards (who won what, their class, how, the roll, the note and bid tags; from addon 0.1.8 on also those another loot master made while you were in the raid) and those taken back with `/nlc undo`, the name of the guild whose raid each of these was from (addon 1.1.0 on, so the bot can leave out a raid with another guild), and the name of the character that uploaded. The account folder's name stays on your PC.
 - `GET /api/decisions`: the council and roll decisions, and the newest companion version (for the update notice).
@@ -464,6 +464,19 @@ It **talks to** the bot address in `companion.ini`, and nowhere else:
 All of these carry your token. It tells the bot the upload is yours, and does nothing else: the bot accepts it for these requests only, and it gives no access to your Discord or Battle.net account. `/loot token` replaces it, and the bot stops taking it when its owner is no longer an officer in Discord (checked at most once a minute). The app sends it only to the bot address it was entered for, over `https://` (plain `http://` only to your own PC), and doesn't follow the bot to another server: a new address needs its own token.
 
 The window loads nothing: its page, pictures and font are inside the app, shown by WebView2 in private mode (no cookies or history kept), and the page's Content-Security-Policy refuses to load anything from anywhere. There's no auto-update and no analytics. A new version is a new download, when you choose: the update notice only tells you one is out. To see the connections for yourself, Resource Monitor's Network tab (or Sysinternals TCPView) shows it connecting to the bot alone.
+
+### A second guild's bot
+
+For an officer who also raids with another guild that has its own copy of the bot. Quit the app, add this to `companion.ini` with the token from `/loot token` in that guild's Discord, and start it again:
+
+```
+[second]
+guild = Their Guild
+bot_url = https://loot.their-guild.example.org
+token = 
+```
+
+That bot gets a `POST /api/upload` with the loot of the raids the addon noted as that guild's (addon 1.1.0 on): the items that dropped there, the drops, who received them, and awards you made there and took back. It isn't sent anything else: not your own guild's raids, decisions or notes, not a raid with no guild noted, not level-ups. Nothing is read from it either: the game's decisions come from your own bot only. If it can't be reached or doesn't take the token, the app says so and carries on with yours.
 
 ### Checking the .exe
 

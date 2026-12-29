@@ -13,6 +13,7 @@ from . import client
 
 CONFIG_NAME = "companion.ini"
 SECTION = "companion"
+SECOND = "second"  # the section for another guild's bot (SecondBot)
 DEFAULT_WOW = Path(r"C:\Program Files (x86)\World of Warcraft\_forever_")
 POLL_SECONDS = 30
 
@@ -22,6 +23,19 @@ except ImportError:
     GUILD_BOT_URL = ""
 
 
+@dataclass(frozen=True)
+class SecondBot:
+    """Another guild's bot, for an officer who also raids with that guild: it gets the loot of the raids the
+    addon noted as that guild's, and nothing else goes to it or comes from it. Set by hand in companion.ini."""
+    bot_url: str
+    token: str
+    guild: str  # its name in game
+
+    @property
+    def complete(self) -> bool:
+        return bool(self.bot_url and self.token and self.guild)
+
+
 @dataclass
 class Settings:
     wow_dir: Path
@@ -29,6 +43,7 @@ class Settings:
     token: str
     poll_seconds: int = POLL_SECONDS
     skip_update: str = ""  # "Not now" on this version's update notice
+    second: SecondBot | None = None
 
     @property
     def complete(self) -> bool:
@@ -73,7 +88,7 @@ def load(path: Path) -> Settings | None:
     if not path.is_file():
         return None
     cp = configparser.ConfigParser(interpolation=None)
-    cp.read(path, encoding="utf-8")
+    cp.read(path, encoding="utf-8-sig")  # -sig: some editors start a file saved by hand with a mark
     if not cp.has_section(SECTION):
         return None
     s = cp[SECTION]
@@ -81,8 +96,14 @@ def load(path: Path) -> Settings | None:
         poll = max(5, int(s.get("poll_seconds", str(POLL_SECONDS))))
     except ValueError:
         poll = POLL_SECONDS
+    second = None
+    if cp.has_section(SECOND):
+        b = cp[SECOND]
+        second = SecondBot(bot_url=b.get("bot_url", "").strip().rstrip("/"), token=b.get("token", "").strip(),
+                           guild=b.get("guild", "").strip())
     return Settings(wow_dir=Path(s.get("wow_folder", "").strip()), bot_url=s.get("bot_url", "").strip().rstrip("/"),
-                    token=s.get("token", "").strip(), poll_seconds=poll, skip_update=s.get("skip_update", "").strip())
+                    token=s.get("token", "").strip(), poll_seconds=poll, skip_update=s.get("skip_update", "").strip(),
+                    second=second)
 
 
 def save(path: Path, settings: Settings) -> None:
@@ -95,6 +116,8 @@ def save(path: Path, settings: Settings) -> None:
     }
     if settings.skip_update:
         cp[SECTION]["skip_update"] = settings.skip_update
+    if settings.second:
+        cp[SECOND] = {"guild": settings.second.guild, "bot_url": settings.second.bot_url, "token": settings.second.token}
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write("# Noctis Loot companion app. Get a token with /loot token in Discord.\n")
@@ -179,4 +202,5 @@ def prompt(existing: Settings | None, ask: Callable[[str], str] = input,
             break
         print("  Type /loot token in Discord to get one.")
     return Settings(wow_dir=Path(wow), bot_url=url, token=token,
-                    poll_seconds=existing.poll_seconds if existing else POLL_SECONDS)
+                    poll_seconds=existing.poll_seconds if existing else POLL_SECONDS,
+                    second=existing.second if existing else None)

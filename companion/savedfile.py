@@ -82,6 +82,50 @@ def build_upload(db: dict) -> dict:
     }
 
 
+UNDO_WITHIN = 12 * 3600  # seconds after a drop that an award of it can have been made and taken back
+
+
+def only_guild(body: dict, guild: str) -> dict | None:
+    """An upload body cut down to the raids the addon noted as this guild's, for that guild's own bot, or None
+    if there are none. What has no guild noted (addons before 1.1.0) stays out, since it may be another's, and
+    so do our guild's decisions and notes and how often an item dropped elsewhere."""
+    want = guild.strip().casefold()
+    theirs = {k: [e for e in body[k] if isinstance(e.get("guild"), str) and e["guild"].strip().casefold() == want]
+              for k in ("drops", "got", "awards")}
+    entries = [e for rows in theirs.values() for e in rows if isinstance(e.get("id"), int) and isinstance(e.get("at"), int)]
+    if not want or not entries:
+        return None
+    items: dict[str, dict] = {}
+    for item_id in {e["id"] for e in entries}:
+        known = body["items"].get(str(item_id), {})
+        times = [e["at"] for e in entries if e["id"] == item_id]
+        drops = [d for d in theirs["drops"] if d.get("id") == item_id]
+        came_from: dict[str, int] = {}
+        for d in drops:
+            if isinstance(d.get("src"), str):
+                came_from[d["src"]] = came_from.get(d["src"], 0) + d.get("n", 1)
+        item = {k: known[k] for k in ("link", "q", "slot", "sub", "name") if k in known}
+        item.update({"first": min(times), "last": max(times), "seen": sum(d.get("n", 1) for d in drops), "from": came_from})
+        inst = next((e["inst"] for e in entries if e["id"] == item_id and isinstance(e.get("inst"), int)), None)
+        if inst is not None:
+            item["inst"] = inst
+        items[str(item_id)] = item
+    raids = {str(e["inst"]) for e in entries if isinstance(e.get("inst"), int)}
+    bosses = {src[1:] for it in items.values() for src in it["from"] if src.startswith("e")}
+    # An award taken back doesn't say whose it was: those of an item that dropped for them shortly before.
+    undone = [u for u in body["undone"] if any(d.get("id") == u.get("id") and 0 <= u.get("at", 0) - d.get("at", 0) < UNDO_WITHIN
+                                               for d in theirs["drops"])]
+    return {
+        "uploader": body["uploader"],
+        "items": items,
+        "encounters": {k: v for k, v in body["encounters"].items() if k in bosses},
+        "instances": {k: v for k, v in body["instances"].items() if k in raids},
+        **theirs,
+        "undone": undone,
+        "decisions_at": None,
+    }
+
+
 def read_saved_file(path: Path, variable: str = DB_VARIABLE) -> dict:
     """Parse a saved file and return its NoctisLootCouncilDB table (raises LuaError or ValueError)."""
     variables = luaparse.load_file(path)

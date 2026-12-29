@@ -17,6 +17,7 @@ from .luaparse import LuaError
 log = logging.getLogger("companion")
 DECISIONS = "decisions"  # the key of a failed decisions fetch among the problems
 MILESTONES = "milestones"  # the key of a failed milestones-settings fetch
+SECOND = "second:"  # the start of a problem's key for the second bot
 MILESTONES_RECHECK = 600  # seconds the bot's milestones answer (on/off, which guild) is kept
 
 
@@ -85,6 +86,9 @@ class Companion:
         self._ms_uploaded: dict[Path, tuple[int, int]] = {}  # the same for milestones files
         self._ms_guild: str | None = None  # the guild the bot takes milestones for (None: off)
         self._ms_checked_at: float | None = None
+        self._second_read: dict[Path, tuple[int, int]] = {}  # the saved files as last looked at for the second bot
+        self._second_sent: dict[Path, dict] = {}  # what it last took from each
+        self._second_refused = False
         # Standing problems by what failed (a saved file, or "decisions"): each is cleared only when
         # that same thing next works, so fetching decisions doesn't hide an upload that keeps failing.
         self._problems: dict[str, str] = {}
@@ -119,7 +123,7 @@ class Companion:
         done = 0
         paths = savedfile.find_saved_files(self.settings.wow_dir)
         self._cleared(*(k for k in self._problems  # loot files gone
-                        if k not in (DECISIONS, MILESTONES) and not k.startswith("ms:") and Path(k) not in paths))
+                        if k not in (DECISIONS, MILESTONES) and not k.startswith(("ms:", SECOND)) and Path(k) not in paths))
         for path in paths:
             try:
                 st = path.stat()
@@ -233,6 +237,55 @@ class Companion:
             done += 1
         return done
 
+    def upload_second(self, force: bool = False) -> int:
+        """Send another guild's own bot (config.SecondBot) the loot of the raids the addon noted as that
+        guild's, when there's something new. Nothing else goes to it and nothing is asked of it, and its
+        trouble is only told about: our own bot's connection and token don't depend on it. Returns how many
+        files had something for it."""
+        second = self.settings.second
+        if second is None or not second.complete or (self._second_refused and not force):
+            return 0
+        done = 0
+        paths = savedfile.find_saved_files(self.settings.wow_dir)
+        self._cleared(*(k for k in self._problems if k.startswith(SECOND) and Path(k[len(SECOND):]) not in paths))
+        for path in paths:
+            signature = self._signature(path)
+            if signature is None or (self._second_read.get(path) == signature and not force):
+                continue
+            try:
+                body = savedfile.only_guild(savedfile.build_upload(savedfile.read_saved_file(path)), second.guild)
+            except (LuaError, ValueError, OSError):
+                continue  # the upload to our own bot says so; read again at the next pass
+            what = f"{SECOND}{path}"
+            if body is not None and (force or body != self._second_sent.get(path)):
+                try:
+                    self._upload(second.bot_url, second.token, body)
+                except client.TokenRefused:
+                    self._second_refused = True
+                    self._problem(what, f"{second.guild}'s bot didn't accept its token. Get a new one with /loot token "
+                                        "in their Discord, put it in companion.ini and restart the app.")
+                    return done
+                except client.BotError as exc:
+                    self._problem(what, f"Upload to {second.guild}'s bot failed: {exc}. Trying again shortly.")
+                    continue
+                self._second_sent[path] = body
+                self._second_refused = False
+                log.info("Sent %s's raids to their bot: %d drops, %d received, %d awards.", second.guild,
+                         len(body["drops"]), len(body["got"]), len(body["awards"]))
+                done += 1
+            self._second_read[path] = signature
+            self._cleared(what)
+        return done
+
+    def second_line(self) -> str | None:
+        """For the start of the log: whether another guild's bot gets anything."""
+        second = self.settings.second
+        if second is None:
+            return None
+        if not second.complete:
+            return "companion.ini's [second] part isn't filled in (guild, bot_url and token), so nothing is sent there."
+        return f"{second.guild}'s raids also go to {second.bot_url}."
+
     def update_decisions(self) -> bool:
         """Fetch the decisions and rewrite the addon folder if `at` changed. Returns True if it wrote."""
         try:
@@ -268,10 +321,13 @@ class Companion:
         self.upload_changed()
         self.upload_milestones()
         self.update_decisions()
+        self.upload_second()
 
     def run_forever(self, sleep: Callable[[float], None] = time.sleep) -> None:
         log.info("Companion %s. Watching %s every %d seconds. Ctrl+C stops.", __version__, self.settings.wow_dir,
                  self.settings.poll_seconds)
+        if line := self.second_line():
+            log.info(line)
         while True:
             try:
                 self.run_once()
