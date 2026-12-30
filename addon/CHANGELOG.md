@@ -1,5 +1,13 @@
 # Changelog
 
+## Noctis Loot Council 1.8.0
+
+- **Change the winner of an item**, for one that was passed on or logged for the wrong raider. The main-spec win goes with it, so the next rolls are placed by whoever really has the item.
+  - Press Change winner on a drop that's done in the loot master's window, or Change on any line of its Loot log tab, then pick who gets it. Or type `/nlc winner <item> First Last`.
+  - You can change what it counts as too: main spec, off spec, an open roll or a disenchant. Nobody takes the item back, so it can be rolled for again.
+  - Raid chat is told, the other officers' addons follow, and so does Discord after the next upload. It's for the raid's leader, assistants and master looter.
+- The Loot log tab is a list now, newest first, with tonight's main-spec wins in gold.
+
 ## Noctis Loot Council 1.7.0
 
 - **Break timer, for anyone without one.** In Noctis Raid Tools: a small timer on your screen while the raid is on a break, with when you're due back, and a sound a minute before the end and at the end. On by default if you have no DBM, BigWigs or Fojji break timer switched on, off if you do. Change it under Settings, Windows ("Break timer"; for raiders it's on their one page), or with `/nlc break on` and `off`.

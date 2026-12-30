@@ -1,7 +1,7 @@
 -- The loot master's window (the mockup's "What the loot master sees"): tonight's drops on the
 -- left, each with its decision and state and a button to start it; the running roll on the
--- right, with each roll, its kind and why it's placed there. Other tabs show the item list
--- and the loot log as text. Opens on its own when the loot master loots a boss (or anything
+-- right, with each roll, its kind and why it's placed there. Other tabs show the item list as
+-- text, and the loot log, where the winner can be changed (Winner.lua). Opens on its own when the loot master loots a boss (or anything
 -- worth recording); /nlc show opens it any time.
 local ADDON, ns = ...
 if ns.disabled then return end
@@ -21,7 +21,12 @@ local BIS_W = 200                          -- the most room a drop's best in slo
 local frame
 local dropRows, rollRows = {}, {}
 local pickRows = {}                        -- the picker's names
-local picking                              -- nil, or { drop = drop|nil }: who disenchants is being picked; { looter = true }: the master looter; { threshold = true }: the loot threshold
+-- nil, or what's being picked: { drop = drop|nil } who disenchants; { looter = true } the master looter;
+-- { threshold = true } the loot threshold; { award = an entry of the log, kind = what it's to count as,
+-- from = the tab to go back to } who gets an item instead
+local picking
+local LOG_ROWS, LOG_H = 16, 26             -- the loot log's lines on a page
+local logRows, logFirst = {}, 0            -- how many newer ones are above the page
 local tab = "drops"
 local tick = 0
 local CLOCKS = 24 * 3600                   -- the oldest award taken from another PC (Share.lua)
@@ -119,10 +124,12 @@ end
 local HOW = { ms = L["main spec"], ms2 = L["second main spec"], os = L["off spec"], council = L["council"],
     open = L["open roll"], de = L["disenchanted"] }
 
+function ns.HowText(how) return HOW[how] or how end
+
 -- "Vespera Ashward, main spec 40", "Bran Holloway, disenchanted".
 local function AwardText(e)
     if not e.how then return e.who end -- how isn't known until the award comes
-    return ("%s, %s"):format(e.who, (HOW[e.how] or e.how) .. (e.roll and " " .. e.roll or ""))
+    return ("%s, %s"):format(e.who, ns.HowText(e.how) .. (e.roll and " " .. e.roll or ""))
 end
 
 -- "Council item · Warlock priority", "Rolling, 0:18", "Done · Bran Holloway, off spec 64"...
@@ -156,7 +163,7 @@ end
 ---------------------------------------------------------------------------
 -- The window
 ---------------------------------------------------------------------------
-local Refresh
+local Refresh, Settled
 
 local function DecisionsLine()
     local council, roll = 0, 0
@@ -186,12 +193,30 @@ local function Pick(name, quality)
         ns.SetMasterLooter(name) -- straight from the click: the game takes it from nothing else
         return Refresh()
     end
+    if picking and picking.award then
+        local p = picking
+        picking, tab = nil, p.from
+        if name then ns.ChangeAward(p.award, name, p.kind) else ns.AwardToNobody(p.award) end
+        return Refresh()
+    end
     local drop = picking and picking.drop
     picking = nil
     ns.db.disenchanter = name
     if ns.DisenchanterAnswered then ns.DisenchanterAnswered() end -- not asked again tonight
     if name and drop then ns.Disenchant(drop.id, drop.link, drop) end
     Refresh()
+end
+
+-- Opens the picker on who gets this item instead.
+local function PickWinner(e)
+    picking = { award = e, kind = ns.AwardKind(e), from = tab }
+    tab = "drops"
+    Refresh()
+end
+
+local function InLog(e)
+    for _, x in ipairs(ns.db.log) do if x == e then return true end end
+    return false
 end
 
 -- Who disenchants what nobody wants: the group's names in place of the drops. Opened by the
@@ -205,7 +230,8 @@ local function RefreshPicker()
     local leads = ns.MaySetLoot()
     local threshold = leads and SetLootThreshold and ns.ShownThreshold() or nil
     if picking and (picking.looter and not leads or picking.threshold and not threshold) then picking = nil end -- no longer the leader
-    local looter, quality = picking and picking.looter, picking and picking.threshold
+    if picking and picking.award and not (InLog(picking.award) and ns.MayChangeAwards()) then picking = nil end -- taken back meanwhile
+    local looter, quality, award = picking and picking.looter, picking and picking.threshold, picking and picking.award
     local on, master = ns.MasterLooter()
     frame.looter:SetText(on and L["Master looter: %s"]:format(master or "?") or L["Set a master looter"])
     frame.looter:SetStyle(on and "ghost" or nil)
@@ -216,15 +242,21 @@ local function RefreshPicker()
     frame.disenchanter:SetShown(not picking)
     frame.picker:SetShown(picking ~= nil)
     frame.dropsHead:SetText(not picking and (leads and L["DROPS"] or L["TONIGHT'S DROPS"])
-        or looter and L["WHO IS MASTER LOOTER?"] or quality and L["WHAT IS THE LOOT THRESHOLD?"] or L["WHO DISENCHANTS WHAT NOBODY WANTS?"])
+        or award and L["WHO GETS IT INSTEAD?"] or looter and L["WHO IS MASTER LOOTER?"] or quality and L["WHAT IS THE LOOT THRESHOLD?"] or L["WHO DISENCHANTS WHAT NOBODY WANTS?"])
     if not picking then return end
     if looter then name, now = master, master and ns.GroupMember(master) end
-    frame.pickFor:SetText(looter and L["Items at or above the loot threshold go to them, to hand out."]
+    if award then name, now = nil, { key = ns.NameKey(award.who) } end
+    for _, c in ipairs(frame.kinds) do
+        c:SetShown(award ~= nil)
+        c:SetChecked(award ~= nil and picking.kind == c.key)
+    end
+    frame.pickFor:SetText(award and L["%s went to %s (%s). Tick what it counts as, then pick who gets it."]:format(ns.ItemText(award.link or "?"), award.who, ns.HowText(award.how))
+        or looter and L["Items at or above the loot threshold go to them, to hand out."]
         or quality and (on and L["Items of this quality and up go to the master looter, to hand out."]
             or L["Items of this quality and up go to the master looter, or are rolled for in group loot."])
         or picking.drop and L["%s goes to whoever you pick, and so does the next item nobody wants."]:format(ns.ItemText(picking.drop.link))
         or L["Everyone in your group. Items go to them with the Disenchant button on a drop."])
-    local list = quality and ns.THRESHOLDS or ns.GroupMembers()
+    local list = quality and ns.THRESHOLDS or award and ns.AwardPeople(award) or ns.GroupMembers()
     for i = 1, max(#list, #pickRows) do
         local b, m = pickRows[i], list[i]
         if not b then
@@ -245,8 +277,14 @@ local function RefreshPicker()
             b:SetStyle(now and now.key == m.key and "primary" or nil)
         end
     end
-    frame.pickNobody:SetText(looter and L["Back to group loot"] or L["No disenchanter"])
-    frame.pickNobody:SetShown(looter and on or not looter and not quality and name ~= nil)
+    frame.pickNobody:SetText(award and L["Nobody"] or looter and L["Back to group loot"] or L["No disenchanter"])
+    frame.pickNobody:SetShown(award ~= nil or looter and on or not looter and not quality and name ~= nil)
+end
+
+-- Whether any of a drop's awards has come: another loot master's is known to have been made before.
+Settled = function(got)
+    for _, e in ipairs(got) do if e.how then return true end end
+    return false
 end
 
 local function RefreshDrops()
@@ -286,6 +324,7 @@ local function RefreshDrops()
             row.other:SetText(kind == "council" and (left > 1 and roll or L["Roll instead"]) or L["Council instead"])
             row.open:SetText(left > 1 and L["Open ×%d"]:format(left) or L["Open roll"])
             row.kind = kind
+            row.change:SetShown(kind == "done" and ns.MayChangeAwards() and Settled(handed[drop]))
             -- The one that's running stands out; what's been handed out steps back.
             row:Tint(kind == "running" and "running" or "card")
             row:SetAlpha(kind == "done" and 0.6 or 1)
@@ -357,14 +396,31 @@ local function AddonsLine()
     return L["Addon: %d of %d (/nlc who)"]:format(have, all)
 end
 
-local function LogText()
-    local lines = {}
-    for i = #ns.db.log, 1, -1 do
-        local e = ns.db.log[i]
-        lines[#lines + 1] = ("%s · %s · %s · %s%s%s"):format(date("%d %b %H:%M", e.at), e.who, e.link or "?",
-            HOW[e.how] or e.how, e.roll and " " .. e.roll or "", e.note and " · " .. e.note or "")
+-- The loot log, newest first, a page at a time.
+local function RefreshLog()
+    local log = ns.db.log
+    logFirst = max(0, math.min(logFirst, #log - LOG_ROWS))
+    local may, since = ns.MayChangeAwards(), ns.NightStart()
+    for i = 1, LOG_ROWS do
+        local row, e = logRows[i], log[#log - logFirst - i + 1]
+        row.award = e
+        row:SetShown(e ~= nil)
+        if e then
+            row.when:SetText(date("%d %b %H:%M", e.at))
+            row.who:SetText(ns.ClassName(nil, e.who, e.class))
+            row.item:SetText(ns.ItemText(e.link or "?"))
+            row.how:SetText(ns.HowText(e.how) .. (e.roll and " " .. e.roll or "") .. (e.note and " · " .. e.note or ""))
+            local win = e.at >= since and ns.CountsAsWin(e) -- those that count for the next rolls
+            local c = win and ns.C.gold or ns.C.dim
+            row.how:SetTextColor(c[1], c[2], c[3])
+            row.change:SetShown(may)
+        end
     end
-    return #lines > 0 and concat(lines, "\n") or L["The loot log is empty."]
+    frame.logEmpty:SetShown(#log == 0)
+    frame.newer:SetShown(logFirst > 0)
+    frame.older:SetShown(logFirst + LOG_ROWS < #log)
+    frame.logHint:SetText(#log == 0 and "" or ns.SecondMainRule() and L["In gold: tonight's main-spec wins, which put their winner's next main-spec rolls second."]
+        or L["In gold: tonight's main-spec wins."])
 end
 
 Refresh = function()
@@ -377,7 +433,8 @@ Refresh = function()
     end
     local drops = tab == "drops"
     frame.dropsPane:SetShown(drops)
-    frame.text.scroll:SetShown(not drops)
+    frame.text.scroll:SetShown(tab == "items")
+    frame.logPane:SetShown(tab == "log")
     if drops then
         frame.hint:SetText(ns.CouncilAll() and L["Council for every item is on (Settings, Council). Open roll: no main or off spec."]
             or L["Council or roll is the officers' vote; you can change it here. Open roll: no main or off spec."])
@@ -387,7 +444,7 @@ Refresh = function()
         local lines = ns.LootLines()
         frame.text:Fill(#lines > 0 and concat(lines, "\n") or L["No raid drops seen yet."])
     else
-        frame.text:Fill(LogText())
+        RefreshLog()
     end
 end
 ns.RollChanged = Refresh
@@ -426,7 +483,8 @@ local function CreateWindow()
     local after = f.title
     for i, t in ipairs(tabs) do
         local b = ns.Button(f, t[2], t[3], function()
-            tab = t[1]
+            tab, logFirst = t[1], 0
+            if picking and picking.award then picking = nil end
             Refresh()
         end, "tab")
         b:SetHeight(22)
@@ -451,6 +509,49 @@ local function CreateWindow()
     f.text = ns.CopyBox(f, "NoctisLootCouncilLootText", WIDTH - 56)
     f.text.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", PAD + 4, -ns.HEADER - 12)
     f.text.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -34, 14)
+
+    -- The loot log.
+    local lp = CreateFrame("Frame", nil, f)
+    lp:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -ns.HEADER)
+    lp:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", 0, 0)
+    f.logPane = lp
+    local lw = WIDTH - 2 * PAD
+    local at = { when = 10, who = 114, item = 278, how = 540 }
+    for _, h in ipairs({ { at.when, L["WHEN"] }, { at.who, L["WINNER"] }, { at.item, L["ITEM"] }, { at.how, L["HOW"] } }) do
+        local fs = ns.Label(lp, "GameFontDisableSmall", ns.C.faint)
+        fs:SetPoint("LEFT", lp, "TOPLEFT", PAD + h[1], -18)
+        fs:SetText(h[2])
+    end
+    for i = 1, LOG_ROWS do
+        local row = ns.Panel(lp, "none")
+        row:SetSize(lw, LOG_H)
+        row:SetPoint("TOPLEFT", lp, "TOPLEFT", PAD, -30 - (i - 1) * LOG_H)
+        ns.Rule(row, 0)
+        row.when = Cell(row, at.when, at.who - at.when - 8, "GameFontHighlightSmall", ns.C.dim)
+        row.who = Cell(row, at.who, at.item - at.who - 8)
+        row.item = Cell(row, at.item, at.how - at.item - 8)
+        row.how = Cell(row, at.how, lw - at.how - 90, "GameFontHighlightSmall", ns.C.dim)
+        row.itemTip = ns.TipOver(row.item, row, function() return row.award and row.award.link end)
+        row.change = ns.Button(row, L["Change"], 70, function() if row.award then PickWinner(row.award) end end, "ghost")
+        row.change:SetHeight(20)
+        row.change:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+        logRows[i] = row
+    end
+    f.logEmpty = ns.Label(lp, nil, ns.C.dim)
+    f.logEmpty:SetPoint("TOPLEFT", lp, "TOPLEFT", PAD + 10, -38)
+    f.logEmpty:SetText(L["The loot log is empty."])
+    f.logHint = ns.Label(lp, "GameFontDisableSmall", ns.C.faint)
+    f.logHint:SetPoint("BOTTOMLEFT", lp, "BOTTOMLEFT", PAD + 10, 18)
+    f.older = ns.Button(lp, L["Older"], 70, function()
+        logFirst = logFirst + LOG_ROWS
+        Refresh()
+    end)
+    f.older:SetPoint("BOTTOMRIGHT", lp, "BOTTOMRIGHT", -PAD - 6, 12)
+    f.newer = ns.Button(lp, L["Newer"], 70, function()
+        logFirst = logFirst - LOG_ROWS
+        Refresh()
+    end)
+    f.newer:SetPoint("RIGHT", f.older, "LEFT", -6, 0)
 
     -- Drops: the list on the left, a card each.
     local pane = CreateFrame("Frame", nil, f)
@@ -486,12 +587,24 @@ local function CreateWindow()
     f.pickFor:SetWidth(LEFT_W - 4)
     f.pickFor:SetWordWrap(false)
     local cancel = ns.Button(f.picker, L["Cancel"], 80, function()
+        if picking and picking.award then tab = picking.from end
         picking = nil
         Refresh()
     end, "ghost")
     cancel:SetPoint("BOTTOMRIGHT", f.picker, "BOTTOMRIGHT", 0, 0)
     f.pickNobody = ns.Button(f.picker, L["No disenchanter"], 130, function() Pick(nil) end, "ghost")
     f.pickNobody:SetPoint("RIGHT", cancel, "LEFT", -6, 0)
+    f.kinds = {} -- what a changed award counts as
+    for i, k in ipairs(ns.AWARD_KINDS) do
+        local c = ns.Chip(f.picker, k[2])
+        c.key = k[1]
+        c:SetScript("OnClick", function()
+            if picking then picking.kind = k[1] end
+            Refresh()
+        end)
+        if i == 1 then c:SetPoint("BOTTOMLEFT", f.picker, "BOTTOMLEFT", 0, 0) else c:SetPoint("LEFT", f.kinds[i - 1], "RIGHT", 6, 0) end
+        f.kinds[i] = c
+    end
     f.empty = ns.Label(pane, nil, ns.C.dim)
     f.empty:SetPoint("TOPLEFT", pane, "TOPLEFT", PAD + 2, -38)
     f.empty:SetText(L["No drops looted yet tonight."])
@@ -526,6 +639,15 @@ local function CreateWindow()
         end, "primary")
         row.start:SetHeight(22)
         row.start:SetPoint("RIGHT", row.open, "LEFT", -4, 0)
+        -- In the others' place once it's handed out. With several copies the log says which.
+        row.change = ns.Button(row, L["Change winner"], 110, function()
+            local got = row.drop and Handed()[row.drop] or {}
+            if #got == 1 and got[1].how then return PickWinner(got[1]) end
+            tab, logFirst = "log", 0
+            Refresh()
+        end)
+        row.change:SetHeight(22)
+        row.change:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -6)
         row.item = ns.Label(row, "GameFontNormal")
         row.item:SetPoint("TOPLEFT", row, "TOPLEFT", 50, -9)
         row.item:SetWidth(LEFT_W - 50 - 344)
@@ -631,7 +753,10 @@ end
 
 function ns.ShowLootWindow(which)
     if not frame then CreateWindow() end
-    tab = which or tab
+    if which then
+        tab, logFirst = which, 0
+        if picking and picking.award then picking = nil end
+    end
     if frame:IsShown() then Refresh() else frame:Show() end
 end
 

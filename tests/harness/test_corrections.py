@@ -1,7 +1,9 @@
 """What one officer's game records differently from another's, or takes back, reaching the bot right:
-copies of a drop seen in the loot window and in chat, and an award undone after it was uploaded."""
+copies of a drop seen in the loot window and in chat, and an award undone, or its winner changed, after it was
+uploaded."""
 from __future__ import annotations
 
+import time
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -75,3 +77,49 @@ async def test_an_award_undone_after_its_upload_leaves_the_loot_log(guild, runni
     await guild.wait_until(lambda: "Doran Pike" not in log.find("Bran Holloway").text, what="the undone award gone")
     assert len(log.posts) == 1 and log.posts[0].id == post.id
     assert [row["who"] for row in running.bot.store.conn.execute("SELECT who FROM awards")] == ["Bran Holloway"]
+
+
+async def test_a_changed_winner_takes_the_win_along_everywhere(guild, running, realm):
+    """The other addons in the raid, the next roll and Discord all go by the new winner."""
+    r = realm
+    r.clock = int(time.time())
+    token = await token_for(guild, guild.officers[2])
+    r.login()
+    r.kill(663, "Lucifron")
+    r.loot(r.lm, [(HELM, 4), (SASH, 4)])
+    r.set_rolls(r.doran, 71, 60)
+    r.set_rolls(r.vespera, 30, 90)
+    r.lm.type("/nlc start " + HELM)
+    r.doran.roll()
+    r.vespera.roll()
+    r.wait(31)
+    r.wait(20)
+    # Seren's PC has the companion too, and uploads the first winner.
+    r.logout(r.seren)
+    seren = await token_for(guild, guild.officers[0])
+    await companion_pass(r.seren, running.api_url, seren)
+    log = guild.channel("loot-log")
+    first = await guild.wait_until(lambda: log.find("Doran Pike"), what="the first winner in the loot log")
+    r.login()
+
+    r.lm.click("Change winner", near="Helm of Might")
+    r.lm.click("Vespera Ashward")
+    assert f"{HELM} goes to Vespera Ashward (main spec), not Doran Pike." in r.said()
+    r.wait(30)
+    for p in (r.lm, r.seren, r.ilsa):
+        assert [(a["who"], a["how"]) for a in p.query("ns.db.log")] == [("Vespera Ashward", "ms")], p.name
+        assert p.query("ns.WonTonight('vespera ashward')") and not p.query("ns.WonTonight('doran pike')"), p.name
+
+    r.lm.type("/nlc start " + SASH)
+    r.doran.roll()
+    r.vespera.roll()
+    r.wait(31)
+    assert f"Doran Pike wins {SASH}" in r.said()  # 60 against 90, but the helm is Vespera's now
+    r.wait(20)
+    r.logout()
+    for p, t in ((r.lm, token), (r.seren, seren)):
+        await companion_pass(p, running.api_url, t)
+        await guild.wait_until(lambda: "Vespera Ashward" in log.posts[0].text, what="the changed winner")
+        rows = running.bot.store.conn.execute("SELECT item_id, who, how FROM awards ORDER BY at").fetchall()
+        assert [tuple(row) for row in rows] == [(16866, "Vespera Ashward", "ms"), (18000, "Doran Pike", "ms")]
+    assert len(log.posts) == 1 and log.posts[0].id == first.id

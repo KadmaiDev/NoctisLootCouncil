@@ -178,6 +178,24 @@ for _, step in ipairs(steps) do
     elseif step:match("^deprompt") then -- the loot master asked who disenchants, last time's set
         ns.db.disenchanter = step:match("^deprompt:(.+)$") or "Vespera Ashward"
         ns.AskDisenchanter()
+    elseif step == "log" then -- the loot log of a raid we lead, with a council's award, a long bid and a disenchant
+        wow.leader = true
+        local at = time()
+        for i, e in ipairs({
+            { id = 16805, link = "|cnIQ4:|Hitem:16805::::::::60::::::::::|h[Felheart Boots]|h|r", who = "Vespera Ashward", class = "WARLOCK", how = "ms", roll = 88 },
+            { id = 16866, link = "|cnIQ4:|Hitem:16866::::::::60::::::::::|h[Helm of Might]|h|r", who = "Bran Holloway", class = "MAGE", how = "de" },
+            { id = 18000, link = "|cnIQ4:|Hitem:18000::::::::60::::::::::|h[Corrupted Chestguard of the Warden]|h|r", who = "Ilsa Marrow", class = "DRUID", how = "council",
+                note = 'council vote, 3 of 4: biggest upgrade, less loot so far; bid: BIS, Big upgrade "first upgrade in weeks, would be used every raid"' },
+            { id = 16805, link = "|cnIQ4:|Hitem:16805::::::::60::::::::::|h[Felheart Boots]|h|r", who = "Doran Pike", class = "WARRIOR", how = "ms", note = "changed by the loot master, was Vespera Ashward" },
+        }) do
+            e.at = at + i
+            ns.db.log[#ns.db.log + 1] = e
+        end
+        ns.ShowLootWindow("log")
+    elseif step == "winner" then -- who gets the newest award instead (after "log")
+        for _, f in ipairs(wow.frames) do
+            if f.award and f:IsVisible() then f.change:Click() break end
+        end
     elseif step:match("^options:") then
         ns.ShowOptions(step:sub(9))
     elseif step:match("^click:") then -- a shown button of the settings window, by its text

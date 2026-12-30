@@ -44,7 +44,7 @@ Fields the companion uses (others may exist; ignore them):
 | `drops` | list of `{ id, at, src, inst, n, guild }` | each sighting that added to `seen`: item ID, unix time, source (as in `from`, may be missing), instance, copies, and whose raid it was (`guild`, see below; may be missing) |
 | `got` | list of `{ id, who, class, at, inst, guild }` | who the game's loot chat said received a raid drop: item ID, "First Last", class file name (may be missing), unix time, instance (missing in files from before addon 0.1.7) |
 | `log` | list of awards, oldest first | see below |
-| `undone` | list of `{ id, who, at }` | awards taken back with `/nlc undo`: the item ID, winner and time of the award as it was in `log` (missing in files from before 2026-10-29) |
+| `undone` | list of `{ id, who, at }` | awards taken back with `/nlc undo`, or whose winner was changed (addon 1.8 on: the old award is taken back, and a new one, from a second or so later, is in `log`): the item ID, winner and time of the award as it was in `log` (missing in files from before 2026-10-29) |
 
 An award (`log` entry):
 
@@ -57,7 +57,7 @@ An award (`log` entry):
 | `at` | number | unix time |
 | `how` | string | `ms` main spec roll, `ms2` second main spec, `os` off spec, `council` council award, `open` an open roll (addon 1.3 on: no main or off spec, everyone's roll the same; not a main-spec win; no `nms` or `nos`), `de` given to the disenchanter because nobody wanted it (`who` is the disenchanter; never a win) |
 | `roll` | number / nil | the winning roll |
-| `note` | string / nil | council awards: how it was decided, then `; bid: ` and the winner's bid tags and note if any. How: `council vote, 3 of 4` with `: ` and the reasons the winner's voters ticked (`class fit`, `biggest upgrade`, `less loot so far`, `reliability`, `effort`), `roll-off after a split vote, 87`, `the only main-spec bid` (or since 1.0 `the only off-spec bid`, `the only candidate`), or the loot master's own reason |
+| `note` | string / nil | council awards: how it was decided, then `; bid: ` and the winner's bid tags and note if any. How: `council vote, 3 of 4` with `: ` and the reasons the winner's voters ticked (`class fit`, `biggest upgrade`, `less loot so far`, `reliability`, `effort`), `roll-off after a split vote, 87`, `the only main-spec bid` (or since 1.0 `the only off-spec bid`, `the only candidate`), or the loot master's own reason. An award whose winner was changed (any `how`; addon 1.8 on): `changed by the loot master, was First Last` |
 | `tags` | string / nil | council awards: the winner's bid tags, e.g. "BIS, Big upgrade" |
 | `inst` | string / nil | raid name, e.g. "Molten Core" |
 | `boss` | string / nil | boss name: the boss of the drop it was given from (addon 1.0 on), else of the last kill if recent |

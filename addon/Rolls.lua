@@ -778,6 +778,24 @@ ns.Command("newnight", function()
     ns.Say(L["New raid night: earlier wins no longer count."])
 end, L["start a new raid night (wins reset after 12 hours anyway)"])
 
+-- Takes an award (an entry of the log) out of it. False if it's not there any more.
+function ns.TakeBackAward(e)
+    local log = ns.db.log
+    for i = #log, 1, -1 do
+        if log[i] == e then
+            table.remove(log, i)
+            -- The bot may have the award from an earlier upload: the next one tells it to take it back.
+            if e.id then
+                local undone = ns.db.undone
+                undone[#undone + 1] = { id = e.id, who = e.who, at = e.at }
+                ns.ShareUndo(e)
+            end
+            return true
+        end
+    end
+    return false
+end
+
 ns.Command("undo", function()
     -- Our own last award: one another loot master made is theirs to take back.
     local log = ns.db.log
@@ -788,13 +806,7 @@ ns.Command("undo", function()
         ns.Say(#log > 0 and L["Nothing of yours to undo: %s gave out the last item."]:format(log[#log].by) or L["Nothing to undo."])
         return
     end
-    table.remove(log, n)
-    -- The bot may have the award from an earlier upload: the next one tells it to take it back.
-    if e.id then
-        local undone = ns.db.undone
-        undone[#undone + 1] = { id = e.id, who = e.who, at = e.at }
-        ns.ShareUndo(e)
-    end
+    ns.TakeBackAward(e)
     ns.Say(L["Removed: %s won %s."]:format(e.who, e.link or "?"))
     if ns.RollChanged then ns.RollChanged() end
 end, L["remove your last award (it no longer counts as a win)"])

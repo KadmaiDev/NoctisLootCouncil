@@ -100,6 +100,12 @@ test("not the loot master: it doesn't open by itself; /nlc autoopen off stops it
     assert(window():IsShown())
 end)
 
+local function logLine() -- the newest award in the loot log tab
+    for _, f in ipairs(wow.frames) do
+        if f.award and f:IsVisible() then return f.who:GetText() .. " · " .. f.item:GetText() .. " · " .. f.how:GetText() end
+    end
+end
+
 test("the item list and loot log tabs", function()
     local ns = lootBoss()
     wow.wait(1)
@@ -109,8 +115,7 @@ test("the item list and loot log tabs", function()
     assert(text:find("Lucifron", 1, true) and text:find("Warlock priority", 1, true), text)
     assert(not window().dropsPane:IsShown())
     window().tabs.log:Click()
-    text = NoctisLootCouncilLootText:GetText()
-    assert(text:find("Ilsa Marrow · " .. SASH .. " · council · Warlock priority", 1, true), text)
+    eq(logLine(), "Ilsa Marrow · " .. ns.ItemText(SASH) .. " · council · Warlock priority")
     window().tabs.drops:Click()
     assert(window().dropsPane:IsShown())
 end)
@@ -141,7 +146,7 @@ test("Disenchant gives an item nobody wants to the disenchanter: announced, logg
     wow.type("/nlc wins")
     assert(printed():find("No main-spec wins tonight.", 1, true), printed())
     window().tabs.log:Click()
-    assert(NoctisLootCouncilLootText:GetText():find("Bran Holloway · " .. GLOVES .. " · disenchanted", 1, true))
+    assert(logLine():find("Bran Holloway", 1, true) and logLine():find(ns.ItemText(GLOVES) .. " · disenchanted", 1, true), logLine())
     window().tabs.drops:Click()
     wow.type("/nlc undo")
     eq(#ns.db.log, 0)
