@@ -88,7 +88,8 @@ local function PhaseText(s)
     end
     if s.phase == "vote" and not s.ends and not s.settles then return L["The loot master decides: award it, or roll off."] end
     if s.phase == "vote" and s.settles then
-        return L["All votes in: counted in %s unless one changes"]:format(ns.Clock(s.settles - time()))
+        local at = s.ends and s.ends < s.settles and s.ends or s.settles -- the vote's own end may come first
+        return L["All votes in: counted in %s unless one changes"]:format(ns.Clock(at - time()))
     end
     local left = s.ends and s.ends - time() or 0
     if left < 0 then left = 0 end

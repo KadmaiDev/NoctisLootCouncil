@@ -66,7 +66,8 @@ for i, r in ipairs(ns.VOTE_REASONS) do REASON[r.key] = i end
 --   are the candidates: main spec, or off spec when nobody bid main spec), drop (the drop it's
 --   for), acks = true if the loot master's addon confirms (1.0 on), sent = the number of our
 --   last vote message, confirmed = the number of the last one it confirmed, expires = when a
---   council member's copy gives up waiting }
+--   council member's copy gives up waiting, times = { bids, vote, roll, warning }: the loot master's
+--   clocks (Timers.lua) as they were when it started }
 -- bid = { name, key, unit, resp = "ms"|"os", tags, note, gear = { itemIDs }, score = their gear
 --   score, tab = their talent tab, have = how many best in slot pieces they wear, roll }
 -- s.scores, s.counts = true if the council is shown gear scores and best in slot counts (the loot
@@ -244,7 +245,7 @@ local function AddBid(m, resp, tags, note, gear, roll)
         b.resp = resp
         b.tags = tags or b.tags
         b.note = note or b.note
-        b.gear = gear or b.gear
+        b.gear = gear and #gear > 0 and gear or b.gear or gear
         local worn = s.worn and s.worn[m.key]
         if worn then AddWorn(s, b, worn.gear, worn.score, worn.tab, worn.have) end
         b.roll = roll or b.roll
@@ -594,7 +595,11 @@ local function RollOff(s, keys, reasonFmt, single)
     end
     sort(names)
     Phase(s, "rolloff")
+    -- Pop-ups close and council members stop voting; said again at each tie, or their copies (and
+    -- other loot masters' addons) would take a long roll-off for over.
+    local function Rolling(seconds) ns.Broadcast("P", s.sid, "rolloff", seconds, s.pool or "ms") end
     local ok = ns.StartRoll(s.id, s.link, { only = only, names = names, drop = s.drop,
+        seconds = s.times.roll, warning = s.times.warning, onTie = Rolling,
         onAward = function(e, roll) ns.CouncilAward(e.key, reasonFmt:format(roll), roll) end,
         onNobody = function() End(s) end,
         -- Called off, or a tie nobody re-rolled.
@@ -604,7 +609,7 @@ local function RollOff(s, keys, reasonFmt, single)
             ns.Say(L["The roll-off for %s is off. Award it from the council window (or /nlc award), roll off again, or /nlc cancel."]:format(s.link))
         end })
     if ok then
-        ns.Broadcast("P", s.sid, "rolloff", ns.CurrentRoll().seconds, s.pool or "ms") -- pop-ups close; council members stop voting
+        Rolling(s.times.roll)
     else
         ns.Say(L["Another item's roll is running: when it's over, roll off again or award %s from the council window."]:format(s.link))
         BackToVote(s)
@@ -671,7 +676,7 @@ local function CloseBids()
         return End(s)
     end
     s.pool = "ms"
-    local seconds = ns.Timer("vote")
+    local seconds = s.times.vote
     Phase(s, "vote", seconds)
     ns.Announce(L["Bids closed for %s: %d main spec. The council has %s."]:format(s.link, #ms, ns.Span(seconds)))
     ns.Broadcast("P", s.sid, "vote", seconds, "ms") -- nothing private: the vote has started
@@ -771,6 +776,25 @@ ns.On("PLAYER_LOGIN", function()
     end
 end)
 
+-- The session start's fields: the link is left empty if the message would be too long (raiders'
+-- addons look the item up by its ID then); "k" after it says this addon confirms each bid and vote it
+-- takes, "m" after that that each may vote for several candidates (1.4 on; an older council member's
+-- window goes on allowing one), and after that what the council is shown of the candidates' gear, so
+-- raiders' addons send theirs: "g" gear scores, "c" best in slot counts (1.5 on; with a council
+-- so long that even that has no room, ours looks for itself). nil if it doesn't fit in one message.
+local function StartFields(s)
+    local shown = (s.scores and "g" or "") .. (s.counts and "c" or "")
+    local function Fields(link, want)
+        local f = { s.sid, s.id or "", "council", s.times.bids, s.lm, concat(s.council, ","), link, "k" }
+        if s.multi or want ~= "" then f[#f + 1] = s.multi and "m" or "" end
+        if want ~= "" then f[#f + 1] = want end
+        return f
+    end
+    for _, f in ipairs({ Fields(s.link, shown), Fields("", shown), Fields("", "") }) do
+        if #ns.Encode("S", unpack(f)) <= 255 then return f end
+    end
+end
+
 function ns.StartCouncil(id, link, drop)
     if session and session.phase ~= "done" and (session.mine or not ns.CouncilStale(session)) then
         ns.Say(L["The council is still on %s. /nlc stop moves it on, /nlc cancel calls it off."]:format(session.link))
@@ -796,22 +820,27 @@ function ns.StartCouncil(id, link, drop)
     AskRoster() -- for the next item: notes changed since are read then
     local voters = {}
     for _, name in ipairs(council) do voters[ns.NameKey(name)] = true end
-    session = { sid = ns.NewSession(), id = id, link = link, lm = me, council = council, voters = voters,
+    local s = { sid = ns.NewSession(), id = id, link = link, lm = me, council = council, voters = voters,
         bids = {}, votes = {}, why = {}, mine = true, drop = drop, acks = true, multi = ns.db.multiVote,
-        scores = ns.GearScoresOn() or nil, counts = ns.BisCountsOn() or nil, bidTime = ns.Timer("bids") }
-    local seconds = session.bidTime
-    Phase(session, "bids", seconds)
+        scores = ns.GearScoresOn() or nil, counts = ns.BisCountsOn() or nil,
+        times = { bids = ns.Timer("bids"), vote = ns.Timer("vote"), roll = ns.Timer("roll"), warning = ns.Timer("warning") } }
+    local start = StartFields(s)
+    if not start then -- before a word is said of it: nobody's addon would hear of the item
+        ns.Say(L["That's more council members (%d) than one message can name, so %s isn't started. Name fewer: /nlc councillors."]:format(#council, link))
+        return false
+    end
+    session = s
+    local seconds = s.times.bids
+    Phase(s, "bids", seconds)
     ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %s."]:format(link, ns.Span(seconds)))
-    ns.SendSession(session)
-    local s0 = session
-    local at, left = ns.Reminder(seconds)
+    ns.Broadcast("S", unpack(start))
+    local at, left = ns.Reminder(seconds, s.times.warning)
     if at then
         After(at, function()
-            if s0.phase == "bids" then ns.Announce(L["%s left to bid on %s."]:format(ns.Span(left), link)) end
+            if s.phase == "bids" then ns.Announce(L["%s left to bid on %s."]:format(ns.Span(left), link)) end
         end)
     end
     -- Its own timer token: the warning's would replace it.
-    local s = session
     if C_Timer and C_Timer.After then
         C_Timer.After(seconds, function()
             if session == s and s.phase == "bids" then CloseBids() end
@@ -819,22 +848,6 @@ function ns.StartCouncil(id, link, drop)
     end
     if ns.ShowCouncilWindow then ns.ShowCouncilWindow() end
     return true
-end
-
--- The session start, raid-wide: the link is left empty if the message would be too long
--- (raiders' addons look the item up by its ID then); "k" after it says this addon confirms
--- each bid and vote it takes, "m" after that that each may vote for several candidates (1.4 on; an
--- older council member's window goes on allowing one), and after that what the council is shown of
--- the candidates' gear, so raiders' addons send theirs: "g" gear scores, "c" best in slot counts (1.5 on).
-function ns.SendSession(s)
-    local council = concat(s.council, ",")
-    local function Send(send, link)
-        local want = (s.scores and "g" or "") .. (s.counts and "c" or "")
-        if want ~= "" then return send("S", s.sid, s.id, "council", s.bidTime, s.lm, council, link, "k", s.multi and "m" or "", want) end
-        if s.multi then return send("S", s.sid, s.id, "council", s.bidTime, s.lm, council, link, "k", "m") end
-        return send("S", s.sid, s.id, "council", s.bidTime, s.lm, council, link, "k")
-    end
-    Send(ns.Broadcast, #Send(ns.Encode, s.link) > 255 and "" or s.link)
 end
 
 function ns.StopCouncil()

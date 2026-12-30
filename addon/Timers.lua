@@ -44,9 +44,9 @@ function ns.SetTimer(key, seconds)
 end
 
 -- When the reminder comes in something lasting this long: seconds from its start, and how many are
--- left then. nil if it's off, or there'd be hardly any time before it.
-function ns.Reminder(seconds)
-    local left = ns.Timer("warning")
+-- left then (as set now, unless given). nil if it's off, or there'd be hardly any time before it.
+function ns.Reminder(seconds, left)
+    left = left or ns.Timer("warning")
     if left <= 0 or seconds - left < 5 then return nil end
     return seconds - left, left
 end

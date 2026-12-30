@@ -159,3 +159,15 @@ test("best in slot: the council window names the specs, and marks the candidates
     eq(said["Vespera Ashward"], "no note", "a warlock of another spec")
     eq(said["Odo Fenwick"], '"so pretty"')
 end)
+
+test("best in slot: a tooltip's item ID the game hides is never tested for truth", function()
+    local ns = start()
+    -- Reading a secret's truth is an error in the game, which the fake one can't show: so the source
+    -- must check the ID with ns.Plain before anything else looks at it.
+    local f = assert(io.open("BestInSlot.lua"))
+    local source = f:read("*a")
+    f:close()
+    assert(not source:find("data%.id%s+or") and not source:find("and%s+data%.id"), "data.id is used before ns.Plain has seen it")
+    wow.afterItem[1](GameTooltip, { type = 0, id = wow.SECRET })
+    wow.afterItem[1](GameTooltip, {})
+end)

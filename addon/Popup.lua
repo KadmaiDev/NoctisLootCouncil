@@ -102,10 +102,14 @@ local function Choose(resp)
         pending = p
         -- The empty field is where 0.1.0 sent an upgrade %, kept so its council windows still read the rest.
         -- With what we wear, and our gear score and best in slot count if the loot master shows the
-        -- council those (Gear.lua).
-        local missed = ns.SendTo(names, "B", o.sid, resp, resp == "pass" and "" or Tags(), resp == "pass" and "" or note,
-            "", ns.MyGear(o.link, o.want))
-        if not missed and resp ~= "pass" then ns.GearSent(o.sid) end
+        -- council those (Gear.lua). A pass says nothing but that.
+        local missed
+        if resp == "pass" then
+            missed = ns.SendTo(names, "B", o.sid, resp, "", "", "", "")
+        else
+            missed = ns.SendTo(names, "B", o.sid, resp, Tags(), note, "", ns.MyGear(o.link, o.want))
+            if not missed then ns.GearSent(o.sid) end
+        end
         if missed and pending == p then pending = nil end
         -- Not everyone got it privately: a roll is a bid everyone's addon reads, without the
         -- tags and note (kept private), as if bidding without the addon.
@@ -318,7 +322,7 @@ ns.OnMessage("S", function(m, sid, a, b, c, d, e, f, g, _, i)
     -- A roll:    sid, link, "roll", seconds, "2" when the second main spec rule is on (1.0) or
     --            "open" for an open roll (1.3)
     -- A council: sid, itemID, "council", seconds, loot master, council names, link (may be missing),
-    --            "k", "m", "g" (Council.lua's SendSession)
+    --            "k", "m", "g" (Council.lua's StartFields)
     -- A council's bids go to the loot master it names, so that must be who sent it.
     if b == "council" and ns.NameKey(d) ~= m.key then return end
     local o

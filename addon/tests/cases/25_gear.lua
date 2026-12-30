@@ -335,3 +335,130 @@ test("the settings' council tab says what the council sees of the candidates' ge
     eq(ns.db.bisCountOff, nil)
     eq(ns.db.gearScoreOff, nil)
 end)
+
+test("nothing is sent for a roll once the council takes no more bids, however it ended", function()
+    local function Rolled(fn)
+        local ns = raider()
+        ns.db.popupOff = true
+        starts("", "gc")
+        fn(ns)
+        RandomRoll(1, 100)
+        return #wow.messages("G")
+    end
+    eq(Rolled(function() end), 2)
+    eq(Rolled(function() wow.message("Seren Vale", "RAID", "E", 201, "") end), 0, "called off")
+    eq(Rolled(function() wow.message("Seren Vale", "RAID", "P", 201, "vote", 300, "ms") end), 0, "bids closed early")
+    eq(Rolled(function() wow.message("Seren Vale", "RAID", "S", 202, BLADE, "roll", 30) end), 0, "a roll for something else")
+    eq(Rolled(function()
+        wow.message("Seren Vale", "RAID", "E", 201, "")
+        wow.message("Seren Vale", "RAID", "S", 202, BLADE, "roll", 30)
+    end), 0, "called off, then a roll")
+    -- Not ended by another number, someone else's word, or a raider who doesn't run the loot.
+    eq(Rolled(function()
+        wow.message("Seren Vale", "RAID", "E", 200, "")
+        wow.message("Doran Pike", "RAID", "E", 201, "")
+        wow.message("Doran Pike", "RAID", "S", 202, BLADE, "roll", 30)
+    end), 2)
+    -- Out of the group, or its loot master is.
+    eq(Rolled(function()
+        table.remove(wow.group, 2)
+        wow.fire("GROUP_ROSTER_UPDATE")
+    end), 0)
+    eq(Rolled(function(ns) ns.DropGear() end), 0, "the preview ending")
+end)
+
+test("the preview leaves no council item behind for our rolls to answer", function()
+    local ns = start()
+    Equip()
+    wow.type("/nlc preview raider")
+    wow.wait(60)
+    wow.type("/nlc preview off")
+    wow.raid({ SEREN })
+    RandomRoll(1, 100)
+    eq(#wow.messages("G"), 0)
+end)
+
+test("an item our client hasn't loaded is still sent, by its ID; the score is left for the council to find", function()
+    raider()
+    wow.unloaded[18502] = true
+    starts("", "g")
+    NoctisLootCouncilPopup.ms:Click()
+    local b = wow.messages("B")[1]
+    eq(b[7], "18501,18502")
+    eq(b[8], "")
+    -- A slot the game won't tell us about: nothing rather than "nothing worn".
+    raider()
+    local ID = GetInventoryItemID
+    GetInventoryItemID = function(unit, slot) if slot == 12 then return wow.SECRET end return ID(unit, slot) end
+    wow.gear[12] = nil
+    starts("", "gc")
+    NoctisLootCouncilPopup.ms:Click()
+    b = wow.messages("B")[1]
+    eq(b[7], "")
+    eq(b[8], "")
+    eq(b[10], "")
+end)
+
+test("what a raider's addon couldn't say is found by inspecting them", function()
+    local ns = lootMaster(Bidder())
+    ns.StartItem(18500, RING, "council")
+    wow.message("Ilsa Marrow", "WHISPER", "B", ns.CouncilSession().sid, "ms", "", "", "", "", "", "1", "")
+    wow.wait(4)
+    local row = rowOf("Ilsa Marrow")
+    eq(row.worn[1].id, 18501)
+    eq(row.worn[2].id, 18502)
+    eq(row.score:GetText(), ("%.1f"):format((58 + 63) / 16))
+end)
+
+test("a pass says nothing of what we wear", function()
+    raider()
+    starts("", "gc")
+    NoctisLootCouncilPopup.pass:Click()
+    local b = wow.messages("B")[1]
+    eq(b[3], "pass")
+    for i = 4, 10 do assert(b[i] == nil or b[i] == "", "field " .. i .. ": " .. tostring(b[i])) end
+end)
+
+test("an inspect that goes wrong is tried again, and the next in line has their turn", function()
+    local ns = lootMaster(Bidder(), { "Odo", "Fenwick", rank = "Raider", class = "MAGE", gear = { [11] = BANDS[2] } })
+    local Link, failed = GetInventoryItemLink, 0
+    GetInventoryItemLink = function(unit, slot)
+        if unit == "raid3" and failed < 1 then
+            failed = failed + 1
+            error("not now")
+        end
+        return Link(unit, slot)
+    end
+    ns.StartItem(18500, RING, "council")
+    wow.roll("Ilsa Marrow", 40)
+    wow.roll("Odo Fenwick", 30)
+    wow.wait(6)
+    eq(failed, 1)
+    eq(#wow.errors, 1, "told like any other error")
+    assert(wow.errors[1]:find("not now", 1, true))
+    wow.errors = {}
+    eq(rowOf("Ilsa Marrow").wears:GetText(), "-")
+    eq(rowOf("Odo Fenwick").worn[1].id, 18502)
+    wow.wait(8)
+    eq(rowOf("Ilsa Marrow").worn[2].id, 18502)
+end)
+
+test("a raider the game hides: whether they're near or who they are doesn't stop the others", function()
+    local ns = lootMaster(Bidder(), { "Odo", "Fenwick", rank = "Raider", class = "MAGE", gear = { [11] = BANDS[2] } })
+    local GUID, Visible = UnitGUID, UnitIsVisible
+    UnitIsVisible = function(unit) if unit == "raid3" then return wow.SECRET end return Visible(unit) end
+    local hides = false
+    UnitGUID = function(unit) if unit == "raid3" and hides then return wow.SECRET end return GUID(unit) end
+    ns.StartItem(18500, RING, "council")
+    wow.roll("Ilsa Marrow", 40)
+    wow.roll("Odo Fenwick", 30)
+    wow.wait(2.1)
+    eq(wow.inspects[1], "Ilsa Marrow", "asked about all the same")
+    hides = true -- by the time the game answers
+    wow.wait(5)
+    eq(rowOf("Odo Fenwick").worn[1].id, 18502)
+    eq(rowOf("Ilsa Marrow").wears:GetText(), "-")
+    hides = false
+    wow.wait(10)
+    eq(rowOf("Ilsa Marrow").worn[1].id, 18501)
+end)

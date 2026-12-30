@@ -38,9 +38,10 @@ end
 
 local CHAT_MAX = 255     -- the longest line raid chat takes
 
--- The roll running now: { link, id, sid, round, seconds = how long a round lasts (Timers.lua), tied = { [key] = true }|nil, rolls = { [key] = entry },
+-- The roll running now: { link, id, sid, round, seconds = how long a round lasts, warning = when the
+-- reminder comes (Timers.lua), tied = { [key] = true }|nil, rolls = { [key] = entry },
 -- only = { [key] = true }|nil (a roll-off: only these count, all as equals), open = true|nil (an
--- open roll: anyone, all as equals), onAward = fn|nil }
+-- open roll: anyone, all as equals), onAward, onTie, onNobody, onCancel = fn|nil (ns.StartRoll) }
 local current
 local others = {} -- other loot masters' items (below)
 local token = 0  -- each round's timer checks it's still the round it was started for
@@ -187,7 +188,7 @@ local function Schedule(r)
     r.ends = time() + r.seconds
     Changed()
     if C_Timer and C_Timer.After then
-        local at, left = ns.Reminder(r.seconds)
+        local at, left = ns.Reminder(r.seconds, r.warning)
         if r.round == 1 and at then
             C_Timer.After(at, function()
                 if current == r and token == mine then
@@ -396,7 +397,9 @@ Finish = function()
     end
     AnnounceNames(L["Tie for %s: %s. Roll again, %s."]:format(r.link, concat(names, ", "), ns.Span(r.seconds)),
         L["Tie for %s. Roll again if you're named below, %s:"]:format(r.link, ns.Span(r.seconds)), names)
-    if r.sid then ns.Broadcast("P", r.sid, "tie", r.seconds) end -- still going, for other loot masters' addons
+    -- Still going, for the others' addons, which stop waiting after a while. A council's roll-off is
+    -- under the council's number there (nobody was told this roll's own), so the council says it.
+    if r.onTie then r.onTie(r.seconds) elseif r.sid then ns.Broadcast("P", r.sid, "tie", r.seconds) end
     Schedule(r)
 end
 
@@ -485,16 +488,18 @@ function ns.RollStandings()
 end
 
 -- Starts a roll. opts: only = { key = true }, names = { names } and onAward = fn(entry, roll)
--- for a council roll-off; onNobody = fn; onCancel = fn, if it's called off or a tie is never
--- re-rolled; open = true for an open roll; drop = the drop it's for. Returns false if a roll is already running, ours or another
--- loot master's.
+-- for a council roll-off; onTie = fn(seconds), as each re-roll starts; onNobody = fn; onCancel = fn,
+-- if it's called off or a tie is never re-rolled; seconds and warning = how long a round lasts and
+-- when the reminder comes, if not as set now; open = true for an open roll; drop = the drop it's
+-- for. Returns false if a roll is already running, ours or another loot master's.
 function ns.StartRoll(id, link, opts)
     if current or ns.OtherLoot() then return false end
     opts = opts or {}
-    local seconds = ns.Timer("roll")
+    local seconds = opts.seconds or ns.Timer("roll")
     local span = ns.Span(seconds)
     current = { id = id, link = link, round = 1, seconds = seconds, rolls = {}, sid = ns.NewSession(), only = opts.only, open = opts.open,
-        onAward = opts.onAward, onNobody = opts.onNobody, onCancel = opts.onCancel, drop = opts.drop }
+        warning = opts.warning or ns.Timer("warning"),
+        onAward = opts.onAward, onTie = opts.onTie, onNobody = opts.onNobody, onCancel = opts.onCancel, drop = opts.drop }
     if opts.only then
         AnnounceNames(L["Roll-off for %s between %s: /roll. %s."]:format(link, concat(opts.names, ", "), span),
             L["Roll-off for %s: /roll if you're named below, %s:"]:format(link, span), opts.names)

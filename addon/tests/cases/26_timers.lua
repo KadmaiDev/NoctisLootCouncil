@@ -162,3 +162,111 @@ test("timers: the settings' tab steps each one, and the preview keeps to the def
     eq(ns.Timer("roll"), 30)
     ns.previewing = nil
 end)
+
+-- A council's roll-off of three rounds, two minutes each, from the loot master's side: every message
+-- of the council's sent after the start, with the second it went at. (The roll under it ends with a
+-- message of its own, under a number nobody was told.)
+local function LongRollOff()
+    local ns = lootMaster()
+    wow.type("/nlc timers roll 120")
+    wow.type("/nlc start " .. SASH .. " council")
+    local sid = ns.CouncilSession().sid
+    wow.roll("Ilsa Marrow", 80)
+    wow.roll("Vespera Ashward", 70)
+    wow.wait(30)
+    local began, out, seen = time(), {}, #wow.addon
+    local function Note()
+        for i = seen + 1, #wow.addon do
+            local a = wow.addon[i]
+            local f = ns.Decode(a.text)
+            if a.prefix == "NoctisLC" and f[2] == tostring(sid) then out[#out + 1] = { at = time() - began, f = f } end
+        end
+        seen = #wow.addon
+    end
+    wow.type("/nlc stop") -- no votes: they roll off
+    Note()
+    for _ = 1, 2 do
+        wow.wait(119)
+        wow.roll("Ilsa Marrow", 50)
+        wow.wait(0.5)
+        wow.roll("Vespera Ashward", 50)
+        wow.wait(0.5)
+        Note()
+    end
+    wow.wait(119)
+    wow.roll("Ilsa Marrow", 60)
+    wow.roll("Vespera Ashward", 50)
+    wow.wait(1)
+    Note()
+    eq(ns.CouncilSession().phase, "done")
+    eq(ns.db.log[1].who, "Ilsa Marrow")
+    return sid, out
+end
+
+test("a council's roll-off is said again at each tie, under the number the raid knows", function()
+    local _, out = LongRollOff()
+    local at = {}
+    for _, m in ipairs(out) do
+        if m.f[1] == "P" then
+            eq(m.f[3], "rolloff")
+            eq(m.f[4], "120")
+            eq(m.f[5], "ms")
+            at[#at + 1] = m.at
+        end
+    end
+    eq(#at, 3)
+    eq(at[1], 0)
+    -- An older council member's addon gives up on a roll-off 180 seconds after hearing of it.
+    for i = 2, 3 do assert(at[i] - at[i - 1] < 180, at[i] - at[i - 1]) end
+    local last = out[#out]
+    eq(last.f[1], "E")
+    assert(last.at - at[3] < 180, last.at - at[3])
+end)
+
+test("a long roll-off holds a council member's window and another loot master to its end", function()
+    local sid, out = LongRollOff()
+    -- What the raid heard, played to Doran's place: on the council, or (without) running loot too.
+    for _, councillor in ipairs({ true, false }) do
+        local ns = start()
+        wow.raid({ SEREN, ILSA, VESPERA })
+        wow.message("Seren Vale", "RAID", "S", sid, 18000, "council", 30, "Seren Vale", councillor and "Seren Vale,Kadmai Moonwhisper" or "Seren Vale", SASH, "k")
+        wow.wait(30)
+        local now = 0
+        for _, m in ipairs(out) do
+            wow.wait(m.at - now)
+            now = m.at
+            if councillor then eq(ns.CouncilSession().phase, m.at == 0 and "bids" or "rolloff", "at " .. m.at)
+            else eq(ns.CouncilSession(), nil) end
+            assert(ns.OtherLoot(18000), "held at " .. m.at)
+            wow.message("Seren Vale", "RAID", unpack(m.f))
+        end
+        assert(now > 330, now)
+        eq(ns.OtherLoot(), nil)
+        if councillor then eq(ns.CouncilSession().phase, "done") end
+    end
+end)
+
+test("timers: changing them while a council runs is for the next one", function()
+    local ns = lootMaster()
+    wow.type("/nlc start " .. SASH .. " council")
+    wow.type("/nlc timers vote 60")
+    wow.type("/nlc timers roll 90")
+    wow.type("/nlc timers warning 20")
+    wow.roll("Ilsa Marrow", 80)
+    wow.roll("Vespera Ashward", 70)
+    wow.wait(15)
+    notSaid("left to bid")
+    wow.wait(5)
+    said("10 seconds left to bid on " .. SASH)
+    wow.wait(10)
+    eq(wow.messages("P")[1][4], "300")
+    wow.wait(300)
+    eq(wow.messages("P")[2][3], "rolloff")
+    eq(wow.messages("P")[2][4], "30")
+    wow.wait(20)
+    said("10 seconds left to roll for " .. SASH)
+    wow.type("/nlc cancel")
+    wow.type("/nlc cancel")
+    wow.type("/nlc start " .. SASH .. " council")
+    eq(ns.CouncilSession().times.vote, 60)
+end)

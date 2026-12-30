@@ -15,7 +15,9 @@ if ns.disabled then return end
 local L = ns.L
 
 local ipairs, type, tostring, tonumber, concat, time, pcall = ipairs, type, tostring, tonumber, table.concat, time, pcall
+local xpcall = xpcall
 local Plain = ns.Plain
+local issecretvalue = issecretvalue or function() return false end
 
 local MAIN, OFF, RANGED = 16, 17, 18
 local SLOTS = {
@@ -29,13 +31,16 @@ local SLOTS = {
 }
 local ARMOUR = { 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 } -- no shirt (4) or tabard (19)
 
--- The link of what a unit wears in a slot; nil and true if they wear something the client hasn't
--- loaded yet.
+-- What a unit wears in a slot: its link (nil while the client is still loading the item), its item ID,
+-- and true if the game won't say. Nothing at all for an empty slot.
 local function Worn(unit, slot)
     local link = GetInventoryItemLink and GetInventoryItemLink(unit, slot)
-    if Plain(link) and type(link) == "string" then return link end
     local id = GetInventoryItemID and GetInventoryItemID(unit, slot)
-    return nil, Plain(id) and id ~= 0
+    local hidden = issecretvalue(link) or issecretvalue(id)
+    if not Plain(link) or type(link) ~= "string" then link = nil end
+    if not Plain(id) or type(id) ~= "number" or id <= 0 then id = nil end
+    id = link and ns.ItemID(link) or id
+    return link, id, hidden and not id
 end
 
 local function EquipLoc(link)
@@ -51,15 +56,15 @@ function ns.ItemSlots(link)
 end
 
 -- The item IDs worn in an item's slots, comma-separated (0 for an empty slot): ours, or a unit's
--- being inspected. The second value is true while the client is still loading one.
+-- being inspected. "" for an item that isn't worn, or if the game won't say what's in one of them.
 function ns.WornIDs(link, unit)
-    local ids, loading = {}, false
+    local ids = {}
     for _, slot in ipairs(ns.ItemSlots(link) or {}) do
-        local w, wait = Worn(unit or "player", slot)
-        ids[#ids + 1] = w and tostring(ns.ItemID(w) or 0) or "0"
-        loading = loading or wait
+        local _, id, hidden = Worn(unit or "player", slot)
+        if hidden then return "" end
+        ids[#ids + 1] = tostring(id or 0)
     end
-    return concat(ids, ","), loading
+    return concat(ids, ",")
 end
 
 local function ItemLevel(link)
@@ -79,9 +84,9 @@ function ns.GearScore(unit)
     unit = unit or "player"
     local total, slots, waiting = 0, #ARMOUR + 2, false
     local function Level(slot)
-        local link, wait = Worn(unit, slot)
+        local link, id, hidden = Worn(unit, slot)
         local level = link and ItemLevel(link)
-        if wait or (link and not level) then waiting = true end
+        if hidden or (id and not level) then waiting = true end
         return level or 0, link
     end
     for _, slot in ipairs(ARMOUR) do total = total + Level(slot) end
@@ -110,20 +115,21 @@ ns.Command("gearscore", function(text)
 end, L["on|off: whether the council sees each candidate's gear score, on items you run (on by default)"])
 
 -- The pieces a unit wears (us, or whoever is being inspected) that are best in slot for their spec:
--- their IDs. nil if their spec can't be told, or nothing can be seen on them.
+-- their IDs. nil if their spec can't be told, or the game won't say all they wear, or shows nothing.
 function ns.BisWorn(unit)
     local tab = ns.TalentTab(unit ~= "player")
     local _, class
     if UnitClass then _, class = UnitClass(unit) end
     if not tab or not Plain(class) then return nil end
-    local ids = {}
+    local ids, unsaid = {}, false
     local function Add(slot)
-        local id = GetInventoryItemID and GetInventoryItemID(unit, slot)
-        if Plain(id) and type(id) == "number" and id > 0 then ids[#ids + 1] = id end
+        local _, id, hidden = Worn(unit, slot)
+        ids[#ids + 1] = id
+        unsaid = unsaid or hidden
     end
     for _, slot in ipairs(ARMOUR) do Add(slot) end
     for slot = MAIN, RANGED do Add(slot) end
-    return #ids > 0 and ns.BisAmong(ids, class, tab) or nil
+    return #ids > 0 and not unsaid and ns.BisAmong(ids, class, tab) or nil
 end
 
 function ns.BisCountsOn() return not ns.db.bisCountOff end
@@ -146,7 +152,7 @@ end, L["on|off: whether the council sees how many best in slot pieces each candi
 function ns.MyGear(link, want)
     local score = want.scores and ns.GearScore()
     local have = want.counts and ns.BisWorn("player")
-    return (ns.WornIDs(link)), score and ns.ScoreText(score) or "", ns.TalentTab() or "", have and #have or ""
+    return ns.WornIDs(link), score and ns.ScoreText(score) or "", ns.TalentTab() or "", have and #have or ""
 end
 
 -- What the loot master wants of it, from the last field of a council's start: "g" gear scores, "c"
@@ -156,17 +162,35 @@ function ns.WantedGear(text)
     return { scores = text:find("g", 1, true) ~= nil, counts = text:find("c", 1, true) ~= nil }
 end
 
--- The council item taking bids, from its loot master's message: { sid, item = link or ID, names =
--- who bids go to, ends, want (ns.WantedGear), sent = true once ours has gone }.
+-- The council item taking bids, from its loot master's message: { sid, from = their NameKey, item =
+-- link or ID, names = who bids go to, ends, want (ns.WantedGear), sent = true once ours has gone }.
+-- Only while it takes bids: a roll after that is for something else, and nobody's business.
 local asked
 
+-- Forgets it (the preview starting or ending).
+function ns.DropGear() asked = nil end
+
 ns.OnMessage("S", function(m, sid, id, kind, seconds, lm, council, link, _, _, want)
+    if not ns.MayRunLoot(m.unit) then return end
+    if kind == "roll" then asked = nil return end -- rolls are for that item now
     sid, id = tonumber(sid), tonumber(id)
-    if kind ~= "council" or not sid or not id or ns.NameKey(lm) ~= m.key or not ns.MayRunLoot(m.unit) then return end
+    if kind ~= "council" or not sid or not id or ns.NameKey(lm) ~= m.key then return end
     local names = { lm }
     for name in (council or ""):gmatch("[^,]+") do names[#names + 1] = name end
-    asked = { sid = sid, item = link and link ~= "" and link or "item:" .. id, names = names,
+    asked = { sid = sid, from = m.key, item = link and link ~= "" and link or "item:" .. id, names = names,
         ends = time() + (tonumber(seconds) or 30), want = ns.WantedGear(want) }
+end)
+
+-- Bids closed (P), or it's over (E).
+local function Closed(m, sid)
+    if asked and tonumber(sid) == asked.sid and m.key == asked.from then asked = nil end
+end
+ns.OnMessage("P", Closed)
+ns.OnMessage("E", Closed)
+
+-- We left the group, or its loot master did.
+ns.On("GROUP_ROSTER_UPDATE", function()
+    if asked and not (IsInGroup and IsInGroup() and ns.GroupMember(asked.names[1])) then asked = nil end
 end)
 
 -- Our bid from the pop-up has gone, with our gear in it.
@@ -217,28 +241,40 @@ end
 local function CanLook(unit)
     if InspectFrame and InspectFrame.IsShown and InspectFrame:IsShown() then return false end
     if not (NotifyInspect and CanInspect and UnitGUID) then return false end
-    if UnitIsVisible and not UnitIsVisible(unit) then return false end
+    local near = true
+    if UnitIsVisible then near = UnitIsVisible(unit) end
+    if Plain(near) and not near then return false end
     local ok, can = pcall(CanInspect, unit)
     return ok and Plain(can) and can and true or false
 end
 
--- The game has their gear: what's worn is read once every item in it has loaded.
-local function Read(q, loads)
-    if asking ~= q then return end
+-- What the game shows of them now: { ids, score, tab, have }, each nil if it can't be told; nil if it
+-- isn't theirs it has (another addon may have asked about someone else since).
+local function Seen(q)
     local m = ns.GroupMember(q.name)
     local unit = m and m.unit
-    -- Another addon may have asked about someone else since.
-    if not unit or q.guid ~= lastReady or q.guid ~= UnitGUID(unit) then return Again(q) end
-    local ids, loading = ns.WornIDs(q.item, unit)
-    local score = q.want.scores and ns.GearScore(unit) or nil
-    if (loading or (q.want.scores and not score)) and loads < LOADS then
+    local guid
+    if unit then guid = UnitGUID(unit) end
+    if not Plain(guid) or guid ~= q.guid or guid ~= lastReady then return nil end
+    local have = q.want.counts and ns.BisWorn(unit)
+    return { ids = ns.WornIDs(q.item, unit), score = q.want.scores and ns.GearScore(unit) or nil,
+        tab = ns.TalentTab(true), have = have and #have or nil }
+end
+
+-- The game has their gear: read again for a moment while it can't give a score, as the client is
+-- still loading items. An error is told like any other, and they wait for another turn: whatever
+-- happens to one, the rest of the queue goes on.
+local function Read(q, loads)
+    if asking ~= q then return end
+    local ok, seen = xpcall(function() return Seen(q) end, geterrorhandler())
+    if not ok or not seen then return Again(q) end
+    if q.want.scores and not seen.score and loads < LOADS then
         C_Timer.After(LOADING, function() Read(q, loads + 1) end)
         return
     end
     asking = nil
-    local have = q.want.counts and ns.BisWorn(unit)
-    q.done(not loading and ids or nil, score, ns.TalentTab(true), have and #have or nil)
     Later(GAP)
+    q.done(seen.ids, seen.score, seen.tab, seen.have)
 end
 
 ns.On("INSPECT_READY", function(guid)
@@ -268,8 +304,9 @@ Work = function()
         if q.tries < TRIES then queue[#queue + 1] = q end
         return Work()
     end
-    asking, q.answered, q.guid = q, nil, UnitGUID(m.unit)
-    if not Plain(q.guid) or not pcall(NotifyInspect, m.unit) then return Again(q) end
+    local guid = UnitGUID(m.unit)
+    asking, q.answered, q.guid = q, nil, Plain(guid) and guid or nil
+    if not q.guid or not pcall(NotifyInspect, m.unit) then return Again(q) end
     C_Timer.After(ANSWER, function()
         if asking == q and not q.answered then Again(q) end
     end)

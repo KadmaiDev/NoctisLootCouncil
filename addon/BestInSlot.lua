@@ -201,7 +201,8 @@ end
 local function OnItem(tip, data)
     if tip ~= GameTooltip and tip ~= ItemRefTooltip then return end
     if tip.IsForbidden and tip:IsForbidden() then return end
-    local id = Plain(data) and type(data) == "table" and data.id or nil
+    if not Plain(data) or type(data) ~= "table" then return end
+    local id = data.id
     if Plain(id) and type(id) == "number" then AddLines(tip, id) end
 end
 

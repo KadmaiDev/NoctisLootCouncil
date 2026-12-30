@@ -980,6 +980,65 @@ test("multivote: more names than a message holds aren't sent, and the vote befor
     assert(printed():find("more candidates than one vote can hold", 1, true), printed())
 end)
 
+test("multivote: with all votes in, the clock is the vote's own when that runs out first", function()
+    local ns, s = threeBids(true)
+    wow.wait(s.ends - time() - 6) -- six seconds to go
+    vote("Seren Vale", "ilsa marrow", "fit")
+    vote("Doran Pike", "ilsa marrow", "fit")
+    ns.SetVoteReason("fit", true)
+    ns.ToggleVote("ilsa marrow")
+    eq(s.settles - time(), 10)
+    eq(NoctisLootCouncilCouncil.phase:GetText(), "All votes in: counted in 0:06 unless one changes")
+    wow.wait(6)
+    eq(s.phase, "done")
+end)
+
+-- A council so long that its start only just fits in a message, or doesn't. extra: letters on the
+-- last councillor's name.
+local function longCouncil(extra)
+    local ns = start()
+    local names, members = {}, {}
+    for i = 1, 8 do
+        members[i] = { "Longname" .. i, "Of The Mountain" .. (i == 8 and ("x"):rep(extra) or ""), rank = "Raider", class = "MAGE" }
+        names[i] = members[i][1] .. " " .. members[i][2]
+    end
+    wow.raid(members)
+    ns.db.councils = { ["kadmai moonwhisper"] = names }
+    clearPrinted()
+    return ns, ns.StartItem(18000, SASH, "council")
+end
+
+test("a council's start fits in one message, whatever it has to leave out, or nothing is announced", function()
+    local _, ok = longCouncil(0)
+    eq(ok, true)
+    local s = wow.messages("S")[1]
+    eq(s[8], "", "no room for the link")
+    eq(s[11], "gc")
+    local room = 255 - #wow.addon[#wow.addon].text
+    assert(room > 0 and room < 40, room)
+    longCouncil(room)
+    s = wow.messages("S")[1]
+    eq(#wow.addon[#wow.addon].text, 255)
+    eq(s[11], "gc")
+    -- One letter more: what the council is shown goes, as 1.4.0's had none.
+    _, ok = longCouncil(room + 1)
+    eq(ok, true)
+    s = wow.messages("S")[1]
+    eq(s[9], "k")
+    eq(#s, 9)
+    eq(#wow.addon[#wow.addon].text, 252)
+    longCouncil(room + 4)
+    eq(#wow.addon[#wow.addon].text, 255)
+    -- And one too many: not started, and nobody hears of it.
+    local ns
+    ns, ok = longCouncil(room + 5)
+    eq(ok, false)
+    eq(ns.CouncilSession(), nil)
+    eq(#wow.addon, 0)
+    eq(#wow.sent, 0)
+    assert(printed():find("more council members (8) than one message can name", 1, true), printed())
+end)
+
 test("/nlc multivote says how it stands, and the running item keeps what it started with", function()
     local ns, s = threeBids()
     clearPrinted()
