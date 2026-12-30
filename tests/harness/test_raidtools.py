@@ -26,12 +26,12 @@ def test_the_raid_check_shows_the_durability_everyones_addon_tells(realm):
     assert {r.seren.name, r.ilsa.name} <= set(answers)
 
 
-def test_a_break_shows_for_those_who_want_it_and_is_said_for_those_with_nothing(realm):
+def test_a_break_shows_for_those_with_no_other_timer_and_is_said_for_those_with_nothing(realm):
     r = realm
     r.login()
-    r.ilsa.type("/nlc break on")
+    r.seren.type("/nlc break off")
+    # Vespera's DBM shows it already; what it doesn't hear of is asked for.
     r.vespera.type("/nlc break on")
-    # Vespera's DBM shows it already.
     r.vespera.query("(function() DBM = { Options = {} } return true end)()")
     r.lm.type("/nlc break 10")
     r.wait(10)

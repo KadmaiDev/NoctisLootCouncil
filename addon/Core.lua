@@ -94,7 +94,7 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   bisCountOff = true|nil,             -- /nlc biscount off: nor how many best in slot pieces each candidate has
 --   timers = { roll, bids, vote, warning = seconds }|nil, -- /nlc timers, those changed from the default (Timers.lua)
 --   bisOff = true|nil,                  -- /nlc bis off: no best in slot on tooltips or in our windows (BestInSlot.lua)
---   breakTimer = true|nil,              -- /nlc break on: breaks show on our screen (raidtools/Break.lua)
+--   breakTimer = true|false|nil,        -- /nlc break on|off: whether breaks show on our screen (nil: if no other addon does it) (raidtools/Break.lua)
 --   breakNow = { ends, seconds, by, ... }|nil, -- the break running, kept over a /reload
 --   popupOff = true|nil,                -- no Main spec / Off spec / Pass pop-up (Popup.lua)
 --   autoOpenOff = true|nil,             -- the loot master's window doesn't open by itself (LootWindow.lua)

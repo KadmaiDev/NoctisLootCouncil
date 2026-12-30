@@ -2,7 +2,7 @@
 
 ## Noctis Loot Council 1.7.0
 
-- **Break timer, for anyone without one.** In Noctis Raid Tools: a small timer on your screen while the raid is on a break, with when you're due back, and a sound a minute before the end and at the end. Off until you turn it on under Settings, Windows ("Break timer"; for raiders it's on their one page), or with `/nlc break on`.
+- **Break timer, for anyone without one.** In Noctis Raid Tools: a small timer on your screen while the raid is on a break, with when you're due back, and a sound a minute before the end and at the end. On by default if you have no DBM, BigWigs or Fojji break timer switched on, off if you do. Change it under Settings, Windows ("Break timer"; for raiders it's on their one page), or with `/nlc break on` and `off`.
   - It shows breaks started with DBM, BigWigs, Fojji or this addon, and stays away from any that your own DBM, BigWigs or Fojji break timer is already showing you.
   - The leader or an assistant can start one for everyone with `/nlc break 10` (`/nlc break stop` ends it). DBM, BigWigs and Fojji users see it as one of theirs, and raid chat says when to be back, when a minute is left and when it's over, for those with none of them.
   - On your own, `/nlc break 1` shows what it looks like.

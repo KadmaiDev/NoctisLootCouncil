@@ -1,5 +1,6 @@
--- Breaks, for those whose boss mod doesn't show them: a small timer on the screen, for whoever turns
--- it on (/nlc break on, Settings), and /nlc break 10 for the raid's leader and assistants.
+-- Breaks, for those whose boss mod doesn't show them: a small timer on the screen, on by itself for
+-- whoever has none of the addons below showing breaks (/nlc break on|off, Settings), and /nlc break 10
+-- for the raid's leader and assistants.
 --
 -- A break is told in the messages other addons already use, each its own:
 --   DBM      D5               "<anything>\t<version>\tBT\t<seconds>", 0 = called off
@@ -78,6 +79,13 @@ local function FojjiShows()
     return false
 end
 
+-- Whether breaks show on this player's screen: as they set it, or else if none of those addons is
+-- there to do it.
+function ns.BreakTimerOn()
+    if ns.db.breakTimer ~= nil then return ns.db.breakTimer end
+    return not (BossModShows() or FojjiShows())
+end
+
 local function ShownElsewhere(b)
     return not b.solo and (b.dbm and BossModShows() or b.fojji and FojjiShows()) or false
 end
@@ -136,7 +144,7 @@ end
 -- Shows or hides the timer as things are now.
 local function Refresh()
     local b = ns.db.breakNow
-    local show = b and b ~= hidden and (b.solo or ns.db.breakTimer and InGroup()) and not ShownElsewhere(b)
+    local show = b and b ~= hidden and (b.solo or InGroup() and ns.BreakTimerOn()) and not ShownElsewhere(b)
     if not show then
         if frame and not over then frame:Hide() end
         return
@@ -302,8 +310,6 @@ local function StopBreak()
     if running then ns.Announce(L["The break is called off."]) else ns.Say(L["No break is running."]) end
 end
 
-function ns.BreakTimerOn() return ns.db.breakTimer == true end
-
 ns.Command("break", function(text)
     text = (text or ""):lower():match("^%s*(.-)%s*$")
     local minutes = tonumber(text:match("^(%d+)%s*m?i?n?u?t?e?s?$"))
@@ -313,11 +319,15 @@ ns.Command("break", function(text)
         return StartBreak(minutes)
     end
     if text == "on" or text == "off" then
-        ns.db.breakTimer = text == "on" or nil
+        ns.db.breakTimer = text == "on"
+        Refresh()
+    elseif text == "auto" then
+        ns.db.breakTimer = nil
         Refresh()
     end
     local b = ns.db.breakNow
     if text == "" and b then ns.Say(L["Break: %s left (%s)."]:format(ns.Clock(b.ends - time()), b.by or "?")) end
-    ns.Say(ns.db.breakTimer and L["Breaks show on your screen, unless your own DBM, BigWigs or Fojji timer shows them. /nlc break off turns this off."]
+    ns.Say(ns.BreakTimerOn() and L["Breaks show on your screen, unless your own DBM, BigWigs or Fojji timer shows them. /nlc break off turns this off."]
+        or ns.db.breakTimer == nil and L["Breaks are left to your own DBM, BigWigs or Fojji timer. /nlc break on shows those it doesn't hear of too."]
         or L["Breaks don't show on your screen. /nlc break on shows them, whichever addon they're started with, unless your own DBM, BigWigs or Fojji timer does."])
-end, L["<minutes>|stop|on|off: start a break for the whole raid (leader or assistant), or end it; on|off: whether breaks show on your own screen"])
+end, L["<minutes>|stop|on|off|auto: start a break for the whole raid (leader or assistant), or end it; on|off: whether breaks show on your own screen (auto, the default: if you have no DBM, BigWigs or Fojji timer)"])

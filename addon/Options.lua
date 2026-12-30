@@ -267,7 +267,7 @@ local function BreakChoice(p)
     return Choice(p, OnOff(), function() return ns.BreakTimerOn() and "on" or "off" end, function(v) ns.RunQuietly("break", v) end)
 end
 local function BreakSetting(lay, control)
-    lay.Setting(L["Break timer"], L["Shows breaks on your screen, whichever addon they're started with, unless your own DBM, BigWigs or Fojji timer does. To start one as leader or assistant: /nlc break 10."], control)
+    lay.Setting(L["Break timer"], L["Shows breaks your own DBM, BigWigs or Fojji timer doesn't, whichever addon they're started with. On by default if you have none of those. To start one as leader or assistant: /nlc break 10."], control)
 end
 
 ---------------------------------------------------------------------------

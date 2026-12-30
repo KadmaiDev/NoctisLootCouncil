@@ -28,13 +28,12 @@ local function sent(prefix)
     return table.concat(out, ", ")
 end
 
-test("break: off until it's turned on, then shown whichever addon it's started with", function()
+test("break: on by itself for those with no other timer, whichever addon it's started with", function()
     local ns = raid(false)
+    eq(ns.db.breakTimer, nil)
+    eq(ns.BreakTimerOn(), true)
     dbm(600)
-    assert(not shown(), "nobody asked for it")
-    wow.type("/nlc break on")
-    eq(ns.db.breakTimer, true)
-    assert(shown(), "the one running shows at once")
+    assert(shown())
     local f = NoctisRaidToolsBreak
     eq(f.clock:GetText(), "10:00")
     eq(f.back:GetText(), "Back at 21:40 server time")
@@ -42,14 +41,44 @@ test("break: off until it's turned on, then shown whichever addon it's started w
     wow.wait(61)
     eq(f.clock:GetText(), "8:59")
     wow.type("/nlc break off")
-    eq(ns.db.breakTimer, nil)
+    eq(ns.db.breakTimer, false)
     assert(not shown())
+    wow.type("/nlc break on")
+    assert(shown(), "the one running shows at once")
+    wow.type("/nlc break auto")
+    eq(ns.db.breakTimer, nil)
     for _, start in ipairs({ dbm, bigwigs, fojji }) do
-        raid()
+        raid(false)
         start(300)
         assert(shown())
         eq(NoctisRaidToolsBreak.clock:GetText(), "5:00")
     end
+end)
+
+test("break: off by itself for those with DBM, BigWigs or Fojji's aura on, until they turn it on", function()
+    for name, set in pairs({
+        dbm = function() DBM = { Options = {} } end,
+        bigwigs = function() BigWigsLoader = {} end,
+        fojji = function() FojjiCore, ForeverAurasSaved = {}, { displays = { ["Break"] = AURA } } end,
+    }) do
+        local ns = raid(false)
+        set()
+        eq(ns.BreakTimerOn(), false, name)
+        dbm(600)
+        assert(not shown())
+        wow.wait(5)
+        fojji(300)
+        assert(not shown(), "nor one theirs doesn't hear of")
+        clearPrinted()
+        wow.type("/nlc break")
+        assert(printed():find("left to your own DBM, BigWigs or Fojji timer", 1, true), printed())
+        wow.type("/nlc break on")
+        eq(shown(), name ~= "fojji", "but asked for, that one shows")
+    end
+    -- DBM told not to show breaks, or Fojji's addon without its aura: nothing shows them, so ours does.
+    local ns = raid(false)
+    DBM, FojjiCore = { Options = { DontShowUserTimers = true } }, {}
+    eq(ns.BreakTimerOn(), true)
 end)
 
 test("break: a sound at one minute and at the end, which is said for a while", function()

@@ -283,10 +283,10 @@ test("the break timer is on the raider's page and the windows tab, and gone with
         wow.player.officer, wow.player.rank = officer, officer and "Officer" or "Raider"
         wow.type("/nlc options windows")
         assert(shows("Break timer"))
+        press("Off") -- on by default, with no other addon to show breaks
+        eq(ns.db.breakTimer, false)
         press("On")
         eq(ns.db.breakTimer, true)
-        press("Off")
-        eq(ns.db.breakTimer, nil)
         wow.noRaidTools = true
         start()
         wow.noRaidTools = nil
