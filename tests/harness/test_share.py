@@ -14,6 +14,34 @@ from .helpers import COUNCIL, HELM, SASH, companion_pass, decide, token_for
 pytestmark = pytest.mark.skipif(find_luajit() is None, reason="LuaJIT not found (set LUAJIT)")
 
 
+async def test_two_of_an_item_in_one_roll(guild, running, realm):
+    """Both winners reach the others' addons, and Discord from whoever's PC has the companion."""
+    r = realm
+    r.clock = int(time.time())
+    r.login()
+    r.lm.type("/nlc copies on")
+    r.kill(663, "Lucifron")
+    r.loot(r.lm, [(HELM, 4), (HELM, 4)])
+    r.set_rolls(r.ilsa, 40, 7)
+    r.set_rolls(r.vespera, 90)
+    r.set_rolls(r.doran, 40, 60)
+    r.lm.click("Roll ×2", near="Helm of Might")
+    assert "top 2 win" in "\n".join(r.ilsa.screen())
+    for p in (r.ilsa, r.vespera, r.doran):
+        p.click("Main spec")
+    r.wait(31)
+    r.ilsa.roll()
+    r.doran.roll()
+    r.wait(20)
+    for p in (r.lm, r.seren, r.ilsa):
+        log = p.query("ns.db.log")
+        assert [(a["who"], a["roll"]) for a in log] == [("Vespera Ashward", 90), ("Doran Pike", 60)], p.name
+    r.logout()
+    await companion_pass(r.seren, running.api_url, await token_for(guild, guild.officers[0]))
+    post = await guild.wait_until(lambda: guild.channel("loot-log").find("Doran Pike"), what="the loot log")
+    assert "Vespera Ashward" in post.text
+
+
 async def test_only_another_officer_runs_the_companion(guild, running, realm):
     r = realm
     r.clock = int(time.time())  # as the bot's: decisions from the future aren't taken

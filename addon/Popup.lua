@@ -285,13 +285,14 @@ local function Show(o)
     f.bis:SetTextColor(c[1], c[2], c[3])
     Place(f, bis and BIS_H or 0)
     f:SetHeight((council and f.councilHeight or HEIGHT + (won and WON_HEIGHT + 12 or 0)) + f.down)
-    f.what:SetText(council and L["Council item"] or o.open and L["Open roll"] or L["Roll"])
+    local what = council and L["Council item"] or o.open and L["Open roll"] or L["Roll"]
+    f.what:SetText(o.copies and L["%s · top %d win"]:format(what, o.copies) or what)
     f.ms:SetText(o.open and L["Roll"] or L["Main spec"])
     f.os:SetShown(not o.open)
     for _, b in ipairs({ f.ms, f.pass }) do b:SetWidth(o.open and f.half or f.third) end
     f.pass:ClearAllPoints()
     f.pass:SetPoint("LEFT", o.open and f.ms or f.os, "RIGHT", 6, 0)
-    f.item:SetText(ns.ItemText(o.link))
+    f.item:SetText(ns.ItemText(o.link) .. (o.copies and " ×" .. o.copies or ""))
     f.icon:SetItem(o.link:find("|Hitem:") and o.link or o.id)
     f.sub:SetText(ns.ItemLine(o.link:find("|Hitem:") and o.link or o.id, council and L["Council item"] or o.open and L["Open roll"] or L["Roll item"]))
     ShowWorn(o.link)
@@ -320,7 +321,7 @@ ns.OnMessage("S", function(m, sid, a, b, c, d, e, f, g, _, i)
     if pending and tonumber(sid) ~= pending.sid then DropPending() end -- another item now
     if ns.db.popupOff then return end
     -- A roll:    sid, link, "roll", seconds, "2" when the second main spec rule is on (1.0) or
-    --            "open" for an open roll (1.3)
+    --            "open" for an open roll (1.3), how many of them it's for if more than one (1.6)
     -- A council: sid, itemID, "council", seconds, loot master, council names, link (may be missing),
     --            "k", "m", "g" (Council.lua's StartFields)
     -- A council's bids go to the loot master it names, so that must be who sent it.
@@ -328,6 +329,8 @@ ns.OnMessage("S", function(m, sid, a, b, c, d, e, f, g, _, i)
     local o
     if b == "roll" then
         o = { sid = tonumber(sid), link = a, kind = "roll", total = tonumber(c) or 30, council = {}, second = d == "2", open = d == "open" }
+        local copies = tonumber(e)
+        if copies and copies > 1 and copies < 100 then o.copies = copies end
     elseif b == "council" then
         local names = {}
         for n in (e or ""):gmatch("[^,]+") do names[#names + 1] = n end

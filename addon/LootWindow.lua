@@ -279,8 +279,12 @@ local function RefreshDrops()
             row.other:SetShown(idle)
             row.open:SetShown(idle)
             row.de:SetShown(idle)
-            row.start:SetText(kind == "council" and L["Council"] or L["Roll"])
-            row.other:SetText(kind == "council" and L["Roll instead"] or L["Council instead"])
+            -- /nlc copies on: a roll is for all that are left of it.
+            local left = ns.db.rollCopies and drop.n - #handed[drop] or 1
+            local roll = left > 1 and L["Roll ×%d"]:format(left) or L["Roll"]
+            row.start:SetText(kind == "council" and L["Council"] or roll)
+            row.other:SetText(kind == "council" and (left > 1 and roll or L["Roll instead"]) or L["Council instead"])
+            row.open:SetText(left > 1 and L["Open ×%d"]:format(left) or L["Open roll"])
             row.kind = kind
             -- The one that's running stands out; what's been handed out steps back.
             row:Tint(kind == "running" and "running" or "card")
@@ -297,7 +301,8 @@ local function RefreshRoll()
     local s = ns.CouncilSession()
     local council = s and s.phase ~= "done" and s.phase ~= "rolloff" and s.mine
     local link = r and r.link or council and s.link
-    frame.rollItem:SetText(link and ns.ItemText(link) or L["Nothing running"])
+    local copies = r and r.copies or 1
+    frame.rollItem:SetText(link and ns.ItemText(link) .. (copies > 1 and " ×" .. copies or "") or L["Nothing running"])
     frame.rollIcon:SetShown(link and true or false)
     frame.rollIcon:SetItem(link or nil)
     frame.rollItem:ClearAllPoints()
@@ -337,7 +342,10 @@ local function RefreshRoll()
     end
     frame.ignored:SetText(#ignored > 0 and L["Ignored: %s. Only /roll and /roll 99 count."]:format(concat(ignored, "; ")) or "")
     local leader = r and standings[1]
-    frame.leader:SetText(leader and L["When the time is up: %s wins, announced in raid chat and logged."]:format(leader.name) or "")
+    local leaders = {}
+    for i = 1, copies do leaders[i] = standings[i] and standings[i].name end
+    frame.leader:SetText(#leaders > 1 and L["When the time is up: %s win one each, announced in raid chat and logged."]:format(concat(leaders, ", "))
+        or leader and L["When the time is up: %s wins, announced in raid chat and logged."]:format(leader.name) or "")
     frame.foot:SetShown(leader and true or false)
 end
 
@@ -625,6 +633,12 @@ function ns.ShowLootWindow(which)
     if not frame then CreateWindow() end
     tab = which or tab
     if frame:IsShown() then Refresh() else frame:Show() end
+end
+
+-- Opens it on the group's names, to pick who disenchants (the settings' button in a big raid).
+function ns.PickDisenchanter()
+    picking = {}
+    ns.ShowLootWindow("drops")
 end
 
 -- Opens by itself when the loot master loots something worth recording.

@@ -143,7 +143,7 @@ local function Sample()
     local tonight = {
         Drop(VOTIVE, "Bandalar, Summit Guardian", 2700), Drop(GLOOM, "Old Gloomlurker", 1800, 2),
         Drop(BREAST, "Ancient of Decay", 900), Drop(SHAWL, "Ancient of Decay", 900),
-        Drop(MACE, "Chillhowl", 300), Drop(SHIELD, "Amethrax", 60, 1, true), Drop(BELT, nil, 30),
+        Drop(MACE, "Chillhowl", 300), Drop(SHIELD, "Amethrax", 60, 1, true), Drop(BELT, nil, 30, 2),
     }
     local own = { items = items, log = log, drops = {}, undone = {}, got = {}, councils = { [ns.NameKey(Me())] = { Me(), "Seren Vale", "Doran Pike" } },
         disenchanter = "Odo Fenwick", decisionsAt = now - 3 * 3600, encounters = {}, bossSources = {}, instances = {} }

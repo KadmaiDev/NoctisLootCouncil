@@ -75,9 +75,21 @@ local function Rescale(f, scale)
     end
 end
 
-local function ApplyScale()
+-- The size a window is drawn at: as set, but no taller than the screen for one that's as tall as what
+-- is in it (f.fits), so that all of it can be reached.
+local function ScaleFor(f)
     local scale = ns.WindowScale()
-    for _, f in ipairs(windows) do Rescale(f, scale) end
+    if not f.fits then return scale end
+    local screen, height = UIParent:GetHeight(), f:GetHeight()
+    local room = (type(screen) == "number" and screen > 0 and screen or 768) - 20
+    return type(height) == "number" and height * scale > room and room / height or scale
+end
+
+-- After such a window's height has changed.
+function ns.FitWindow(f) Rescale(f, ScaleFor(f)) end
+
+local function ApplyScale()
+    for _, f in ipairs(windows) do Rescale(f, ScaleFor(f)) end
 end
 
 local hookedEllesmere
@@ -559,8 +571,7 @@ function ns.Window(name, title, width, height)
     f:HookScript("OnShow", function(self)
         self:Raise()
         HookEllesmere()
-        local scale = ns.WindowScale()
-        if self:GetScale() ~= scale then Rescale(self, scale) end
+        Rescale(self, ScaleFor(self))
         Shown(self)
     end)
     f:HookScript("OnHide", Hidden)

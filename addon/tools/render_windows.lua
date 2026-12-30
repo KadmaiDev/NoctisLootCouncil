@@ -61,6 +61,17 @@ for _, step in ipairs(steps) do
         ns.Receive(ns.PreviewMember(ns.NameKey("Seren Vale")), "S", ns.NewSession(), wow.link(278555, "Hammer of the Vigil", 4), "roll", 30, "2")
     elseif step == "open" then -- an open roll's pop-up
         ns.Receive(ns.PreviewMember(ns.NameKey("Seren Vale")), "S", ns.NewSession(), wow.link(278555, "Hammer of the Vigil", 4), "roll", 30, "open")
+    elseif step == "two" then -- a roll's pop-up for two of the item
+        ns.Receive(ns.PreviewMember(ns.NameKey("Seren Vale")), "S", ns.NewSession(), wow.link(278555, "Hammer of the Vigil", 4), "roll", 30, "2", 2)
+    elseif step == "copies" then -- several of the same item in one roll, the belt's two running
+        ns.db.rollCopies = true
+        if ns.CurrentRoll() then wow.type("/nlc cancel") end
+        ns.StartItem(279517, wow.link(279517, "Frost Giant Belt", 4), "roll")
+    elseif step == "raid40" then -- 40 in the raid (after "raid")
+        for i = #wow.group + 1, 40 do wow.group[i] = { "Raider" .. i, "Of The Hold", rank = "Raider", class = "MAGE", guild = "Noctis" } end
+        wow.fire("GROUP_ROSTER_UPDATE")
+    elseif step == "ownlist" then -- the settings with a council list of our own
+        wow.type("/nlc councillors Seren Vale")
     elseif step == "openroll" then -- the loot master's window with an open roll running
         if ns.CurrentRoll() then wow.type("/nlc cancel") end
         ns.StartItem(278555, wow.link(278555, "Hammer of the Vigil", 4), "open")

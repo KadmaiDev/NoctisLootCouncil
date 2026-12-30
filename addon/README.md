@@ -45,11 +45,14 @@ Tiers are worked out when the time is up, from the loot log as it is then: a win
 
 **A mount, a pet, something for fun?** **Open roll** on a drop in the loot master's window (or `/nlc start <item> open`) is one straight roll: everyone types `/roll` (or presses **Roll** in the pop-up) and the highest wins. No main or off spec, no second main spec, no trials after members, and winning it doesn't count as a main-spec win tonight.
 
+**Two of the same item?** Each has its own roll, unless you turn on Settings, Rolls, **Several of the same item** (or `/nlc copies on`): then one roll is for all that are left of a drop, and the top rolls win one each, in the order above. A tie is rolled again only if it's for the last one. For just once, add how many: `/nlc start <item> x2`. Council items still go one at a time.
+
 **Nobody wants it?** Each drop in the loot master's window has a **Disenchant** button. The button over the drops says who disenchants and changes it: pick anyone in your group (pressing Disenchant with nobody set asks too, and `/nlc disenchanter First Last` does the same). Raid chat is told who it goes to, and the loot log (and Discord's #loot-log) shows it as disenchanted. It never counts as a win. The loot master still hands the item over.
 
 | Command | |
 |---|---|
-| `/nlc start <item> [roll\|council\|open]` | start its roll, or the council for a council item; `open`: one straight roll, no main or off spec |
+| `/nlc start <item> [roll\|council\|open] [x2]` | start its roll, or the council for a council item; `open`: one straight roll, no main or off spec; `x2`: two of them in one roll, the top two win |
+| `/nlc copies on\|off` | whether several of the same item go in one roll, the top rolls winning one each (off by default: a roll for each) |
 | `/nlc stop` | end it now (or close the council's bids, or count its votes) |
 | `/nlc cancel` | call it off |
 | `/nlc wins` | tonight's main-spec wins |

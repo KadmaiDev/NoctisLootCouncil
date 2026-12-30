@@ -18,6 +18,7 @@ local CTRL_W = WIDTH - PAD - CTRL_X
 local TOP = -ns.HEADER - 16
 local GAP = 16 -- between settings
 local MIN_HEIGHT = 300
+local NAMES_MAX = 15                       -- the most of the group listed to pick a disenchanter from here
 local LOGO = "Interface\\AddOns\\" .. ADDON .. "\\media\\icon.tga" -- the guild's owl
 
 -- Who made it, with the version: the settings window's foot and the Options page.
@@ -423,6 +424,7 @@ local function BuildRolls()
         self:ClearFocus()
         Refresh()
     end)
+    p.dePick = ns.Button(p, L["Pick from your group"], 160, function() ns.PickDisenchanter() end)
     p.deInput = ns.Input(p, "NoctisLootCouncilOptionsDisenchanter", 260, L["Someone not in your group: First Last"])
     p.deSet = ns.Button(p, L["Set"], 70, function()
         local name = (p.deInput:GetText() or ""):match("^%s*(.-)%s*$")
@@ -436,9 +438,14 @@ local function BuildRolls()
         ns.RunQuietly("disenchanter", "none")
         Refresh()
     end, "ghost")
-    p.widgets = { p.warn, p.second, p.trialDefault, p.trialInput, p.deInput, p.deSet, p.deNone }
+    p.copies = Choice(p, { { "off", L["One by one"] }, { "on", L["All in one roll"] } },
+        function() return ns.db.rollCopies and "on" or "off" end,
+        function(v) ns.RunQuietly("copies", v) end)
+    p.widgets = { p.warn, p.copies, p.second, p.trialDefault, p.trialInput, p.dePick, p.deInput, p.deSet, p.deNone }
     p.Fill = function(lay)
         lay.Setting(L["Items you start"], L["Where each roll or council item is announced. Raid warnings take the raid's leader or an assistant. Everything else stays in raid chat."], p.warn)
+        lay.Next()
+        lay.Setting(L["Several of the same item"], L["In one roll, the top rolls win one each, as many as there are. Council items still go one at a time."], p.copies)
         lay.Next()
         lay.Setting(L["Second main spec"], L["Someone who has won a main-spec item tonight rolls main spec after those who haven't. They're told on the roll pop-up. Only the loot master's setting counts."], p.second)
         lay.Next()
@@ -473,12 +480,17 @@ local function BuildRolls()
             or L["Who gets items nobody wants, to disenchant. Logged, never a win. Pick someone from your group."])
         local chips, deKey = {}, de and ns.NameKey(de)
         local inGroup = false
-        for _, m in ipairs(ns.GroupMembers()) do
+        -- A raid's names would fill the screen: the loot master's window has a list for them.
+        local members = ns.GroupMembers()
+        local big = #members > NAMES_MAX
+        for _, m in ipairs(members) do
             if m.key == deKey then inGroup = true end
-            chips[#chips + 1] = p.pool:Get(m.name, m.key == deKey, function(c)
-                ns.RunQuietly("disenchanter", c:GetChecked() and m.name or "none")
-                Refresh()
-            end)
+            if not big or m.key == deKey then
+                chips[#chips + 1] = p.pool:Get(m.name, m.key == deKey, function(c)
+                    ns.RunQuietly("disenchanter", c:GetChecked() and m.name or "none")
+                    Refresh()
+                end)
+            end
         end
         if de and not inGroup then
             table.insert(chips, 1, p.pool:Get(de, true, function()
@@ -487,6 +499,7 @@ local function BuildRolls()
             end))
         end
         lay.Chips(chips)
+        if big then lay.Under(p.dePick, 24) else p.dePick:Hide() end
         lay.Under(p.deInput, 26)
         p.deSet:ClearAllPoints()
         p.deSet:SetPoint("LEFT", p.deInput, "RIGHT", 8, 0)
@@ -809,6 +822,7 @@ local function Redraw()
         end
     end
     frame:SetHeight(height)
+    ns.FitWindow(frame)
 end
 
 -- Saving a typed box changes a setting, which asks for a redraw while one may be under way:
@@ -835,6 +849,7 @@ end
 local function CreateWindow()
     local f = ns.Window("NoctisLootCouncilOptions", L["Noctis Loot settings"], WIDTH, MIN_HEIGHT)
     frame = f
+    f.fits = true
     f.logo = f:CreateTexture(nil, "ARTWORK")
     f.logo:SetSize(22, 22)
     f.logo:SetTexture(LOGO)

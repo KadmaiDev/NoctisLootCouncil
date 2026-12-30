@@ -1,5 +1,15 @@
 # Changelog
 
+## Noctis Loot Council 1.6.0
+
+- **Two of the same item, one roll.** When a boss drops several of an item, such as two tier tokens, they can go in one roll: the top two rolls win one each (or three, or as many as there are). Off by default, so each has its own roll as before. Turn it on under Settings, Rolls ("Several of the same item"), or with `/nlc copies on`: the drop's button in the loot master's window then says **Roll ×2**. For just once, `/nlc start <item> x2`.
+  - The guild's order is the same: main spec, second main spec, off spec, members before trials, then the highest roll. Nobody wins two.
+  - Only a tie for the last one is rolled again, by those in it. Whoever came before them keeps theirs.
+  - If fewer people roll than there are, each gets one and raid chat says how many are left over.
+  - Open rolls work the same way. The council still decides one at a time.
+  - Only the loot master needs this version. A raider's pop-up says "top 2 win" with it; without it, raid chat does.
+- **Settings fit the screen in a big raid.** With more than 15 in your group, the disenchanter is picked from a list in the loot master's window (a button on the Rolls page opens it), and a settings page taller than the screen is drawn smaller.
+
 ## Noctis Loot Council 1.5.0
 
 - **Best in slot, for everyone with the addon.** What the class guides on Wowhead call best in slot is marked, with the specs it's best for:

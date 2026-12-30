@@ -95,6 +95,31 @@ test("council: a raid leader who can't read officer notes is told, and can keep 
     assert(lit("Officer notes"))
 end)
 
+test("rolls: in a big raid the disenchanter is picked in the loot master's window, and the page fits the screen", function()
+    local ns = open("rolls")
+    local members = { { "Vespera", "Ashward", class = "MAGE" } }
+    for i = 1, 39 do members[#members + 1] = { "Raider" .. i, "Longsurname", class = "MAGE" } end
+    wow.raid(members)
+    wow.fire("GROUP_ROSTER_UPDATE")
+    assert(not chip("Raider7 Longsurname"))
+    button("Pick from your group"):Click()
+    assert(NoctisLootCouncilLoot:IsShown())
+    eq(NoctisLootCouncilLoot.dropsHead:GetText(), "WHO DISENCHANTS WHAT NOBODY WANTS?")
+    for _, f in ipairs(wow.frames) do if f.who == "Vespera Ashward" and f:IsVisible() then f:Click() break end end
+    eq(ns.db.disenchanter, "Vespera Ashward")
+    wow.fire("GROUP_ROSTER_UPDATE")
+    assert(chip("Vespera Ashward"):GetChecked(), "and listed here once picked")
+    -- A page taller than the screen, at the size set, is drawn smaller; the others as set.
+    UIParent:SetHeight(768)
+    wow.type("/nlc scale 200")
+    local f = NoctisLootCouncilOptions
+    assert(f:GetHeight() * f:GetScale() <= 768 - 19, f:GetHeight() .. " at " .. f:GetScale())
+    assert(f:GetScale() < 2)
+    eq(NoctisLootCouncilLoot:GetScale(), 2)
+    wow.type("/nlc scale 60")
+    eq(f:GetScale(), 0.6)
+end)
+
 test("rolls: second main spec, trial ranks from the guild's, and the disenchanter", function()
     local ns = open("rolls")
     assert(lit("On (guild rule)"))

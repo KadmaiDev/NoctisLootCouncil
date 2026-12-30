@@ -86,6 +86,7 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   council = { "First Last", ... }|nil, -- the account-wide /nlc councillors list of the 1.0 betas, moved into councils at login
 --   councils = { [character's name key] = { "First Last", ... } }|nil, -- /nlc councillors, each character's own
 --   raidWarning = true|nil,             -- /nlc raidwarning on: an item put up is a raid warning
+--   rollCopies = true|nil,              -- /nlc copies on: several of an item are rolled for at once, the best rolls win one each
 --   secondMainOff = true|nil,           -- /nlc secondms off: a main-spec win tonight doesn't put later rolls second
 --   multiVote = true|nil,               -- /nlc multivote on: the council may vote for several candidates (Council.lua)
 --   councilAll = { [character's name key] = true }|nil, -- /nlc councilall on: items nobody has decided go to the council, each character's own (Council.lua)
@@ -115,7 +116,7 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     instances = "table", minQuality = "number", dungeons = "boolean", log = "table", night = "number",
     trialRanks = "table", drops = "table", me = "string", decisionsAt = "number", scale = "number",
     council = "table", popupOff = "boolean", autoOpenOff = "boolean", undone = "table", disenchanter = "string",
-    milestones = "table", logging = "boolean", loggingOurs = "boolean", got = "table", secondMainOff = "boolean", raidWarning = "boolean", multiVote = "boolean",
+    milestones = "table", logging = "boolean", loggingOurs = "boolean", got = "table", secondMainOff = "boolean", raidWarning = "boolean", rollCopies = "boolean", multiVote = "boolean",
     gearScoreOff = "boolean", bisCountOff = "boolean", timers = "table", bisOff = "boolean",
     councils = "table", councilAll = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
     inviteGuildOnly = "boolean", inviteAdvert = "string",

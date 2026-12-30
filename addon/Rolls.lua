@@ -14,6 +14,9 @@
 -- An open roll (/nlc start <item> open, for a mount, a pet or anything the rules aren't meant for)
 -- has no tiers and no trials: everyone's one roll counts the same, the highest wins, and the win
 -- (how = "open") doesn't count as a main-spec one.
+-- Several copies of an item can go in one roll (/nlc copies on, or /nlc start <item> x2): the order is
+-- the same and the best rolls win one each, as many as there are. Only a tie for the last of them is
+-- rolled again. A council's roll-off is always for one.
 -- Each player's first roll counts. Rolls outside a round, or of other ranges, don't.
 -- The second tier is the guild's rule and on by default; /nlc secondms off puts everyone's main
 -- spec in one tier (the loot master's choice, for this account).
@@ -26,6 +29,7 @@ local L = ns.L
 
 local time, tonumber, tostring, type, ipairs, pairs = time, tonumber, tostring, type, ipairs, pairs
 local sort, concat = table.sort, table.concat
+local min, max = math.min, math.max
 local Plain = ns.Plain
 
 local NIGHT = 12 * 3600  -- a win counts as tonight's for this long (or until /nlc newnight)
@@ -37,11 +41,13 @@ local function TierName(tier)
 end
 
 local CHAT_MAX = 255     -- the longest line raid chat takes
+local COPIES_MAX = 10    -- the most of an item one roll is for
 
 -- The roll running now: { link, id, sid, round, seconds = how long a round lasts, warning = when the
 -- reminder comes (Timers.lua), tied = { [key] = true }|nil, rolls = { [key] = entry },
 -- only = { [key] = true }|nil (a roll-off: only these count, all as equals), open = true|nil (an
--- open roll: anyone, all as equals), onAward, onTie, onNobody, onCancel = fn|nil (ns.StartRoll) }
+-- open roll: anyone, all as equals), copies = how many of the item it's for, onAward, onTie,
+-- onNobody, onCancel = fn|nil (ns.StartRoll) }
 local current
 local others = {} -- other loot masters' items (below)
 local token = 0  -- each round's timer checks it's still the round it was started for
@@ -202,13 +208,14 @@ local function Schedule(r)
     end
 end
 
-local function Done(r, award)
+local function Done(r, awards)
     if current == r then current = nil end
     -- Told to the group: pop-ups close, and other loot masters' addons may start the next item. With
-    -- the award if there is one: it follows by itself (Share.lua), and until it has come that copy
-    -- is taken.
+    -- each award if there are any: they follow by themselves (Share.lua), and until one has come that
+    -- copy is taken.
     if r.sid then
-        if award then ns.Broadcast("E", r.sid, award.who, award.id, award.at) else ns.Broadcast("E", r.sid, "") end
+        for _, award in ipairs(awards or {}) do ns.Broadcast("E", r.sid, award.who, award.id, award.at) end
+        if not awards or #awards == 0 then ns.Broadcast("E", r.sid, "") end
     end
     Changed()
 end
@@ -279,12 +286,17 @@ end
 
 -- Why a higher main-spec roll didn't win: said in raid chat after the winner, for those who come
 -- second only because they've won a main-spec item tonight. First rolls are compared, the ones
--- everybody made (the winner's last may be a re-roll). list is the standings, best first.
-local function SayPassedOver(top, list)
-    if top.tier ~= 1 then return end
-    local over = {}
+-- everybody made (the winner's last may be a re-roll). winners and list (the standings) are best first;
+-- with several winners it's the last of them on main spec who came before a higher roll.
+local function SayPassedOver(winners, list)
+    local top, won, over = nil, {}, {}
+    for _, e in ipairs(winners) do
+        won[e] = true
+        if e.tier == 1 then top = e end
+    end
+    if not top then return end
     for _, e in ipairs(list) do
-        if e.tier == 2 and e.r[1] > top.r[1] then over[#over + 1] = e end
+        if e.tier == 2 and not won[e] and e.r[1] > top.r[1] then over[#over + 1] = e end
     end
     if #over == 0 then return end
     if #over == 1 then
@@ -297,25 +309,36 @@ local function SayPassedOver(top, list)
     AnnounceNames(head .. " " .. concat(names, ", "), head, names)
 end
 
-local function Award(r, e, list)
-    if r.onAward then r.onAward(e, e.r[#e.r]) return end -- the council says what became of it
+-- Gives the winners one each. Returns the awards, in the same order.
+local function Award(r, winners, list)
+    if r.onAward then -- the council says what became of it
+        local e = winners[1]
+        r.onAward(e, e.r[#e.r])
+        return
+    end
     local ms, os
     if not r.open then ms, os = Wanted(r) end
-    local award = ns.LogAward({ id = r.id, link = r.link, who = e.name, how = r.open and "open" or HOW[e.tier], roll = e.r[#e.r], nms = ms, nos = os }, e.unit, r.drop)
-    ns.Announce(L["%s wins %s (%s, %d)."]:format(e.name, r.link, Describe(e, r), e.r[#e.r]))
-    SayPassedOver(e, list)
-    return award
+    local awards = {}
+    for i, e in ipairs(winners) do
+        awards[i] = ns.LogAward({ id = r.id, link = r.link, who = e.name, how = r.open and "open" or HOW[e.tier], roll = e.r[#e.r], nms = ms, nos = os }, e.unit, r.drop)
+        ns.Announce(L["%s wins %s (%s, %d)."]:format(e.name, r.link, Describe(e, r), e.r[#e.r]))
+    end
+    SayPassedOver(winners, list)
+    return awards
 end
 
--- Those level with the leader over the rounds before this one (fresh standings, those in the
--- group): who should be re-rolling now.
-local function Leaders(list, rounds)
-    local out = {}
+-- Who has to roll again, going by this many rounds (fresh standings, those in the group): everyone
+-- level with whoever is in the last place that wins, if the next place is level with it too. nil if
+-- it's clear who wins. And how many come before them, who win whatever they roll.
+local function Tied(r, list, rounds)
+    local last, next = list[r.copies], list[r.copies + 1]
+    if not next or next.gone or Before(last, next, rounds) then return nil end
+    local out, before = {}, 0
     for _, e in ipairs(list) do
-        if e.gone or Before(list[1], e, rounds) then break end
-        out[e.key] = true
+        if Before(e, last, rounds) then before = before + 1
+        elseif not e.gone and not Before(last, e, rounds) then out[e.key] = true end
     end
-    return out
+    return out, before
 end
 
 local function SameSet(a, b)
@@ -324,14 +347,14 @@ local function SameSet(a, b)
     return true
 end
 
--- Ends the round: a winner, a tie to re-roll, or nobody.
+-- Ends the round: the winners (one, unless it's for several copies), a tie to re-roll, or nobody.
 Finish = function()
     local r = current
     if not r then return end
     local list = Standings(r)
     -- A tie being re-rolled whose players aren't level any more (an award or undo arrived, or
     -- one of them left): it starts again from everyone's first roll.
-    if r.tied and not SameSet(Leaders(list, r.round - 1), r.tied) then
+    if r.tied and not SameSet(Tied(r, list, r.round - 1) or {}, r.tied) then
         for _, e in pairs(r.rolls) do e.r = { e.r[1] } end
         r.round, r.tied = 1, nil
         ns.Announce(L["The standings for %s changed during the re-roll, so the first rolls decide again."]:format(r.link))
@@ -357,43 +380,51 @@ Finish = function()
         if r.onNobody then r.onNobody() end
         return
     end
-    local top, tied = list[1], { list[1] }
-    for i = 2, #list do
-        if Before(top, list[i], r.round) then break end
-        tied[#tied + 1] = list[i]
-    end
-    if #tied == 1 then
-        -- A rank the game never gave: counted as a member, which the loot master should know
-        -- when a member rolled in the same tier.
-        -- when someone who may be a member rolled in the same tier (named if the game says so).
-        if top.trialUnknown and not r.only then
-            local sure, maybe
-            for _, e in ipairs(list) do
-                if e ~= top and e.tier == top.tier and not e.trial then
-                    if e.trialUnknown then maybe = maybe or e else sure = sure or e end
+    local tied, before = Tied(r, list, r.round)
+    -- A tie, and none of those tied rolled again: those before them win, the rest is the loot master's.
+    local undecided = tied and r.round > 1 and not list[r.copies].r[r.round]
+    if not tied or undecided then
+        local winners, won = {}, {}
+        for i = 1, undecided and before or min(r.copies, #list) do
+            winners[i], won[list[i]] = list[i], true
+        end
+        for _, w in ipairs(winners) do
+            -- A rank the game never gave: counted as a member, which the loot master should know
+            -- when someone who may be a member rolled in the same tier and won none (named if the
+            -- game says so).
+            if w.trialUnknown and not r.only then
+                local sure, maybe
+                for _, e in ipairs(list) do
+                    if not won[e] and e.tier == w.tier and not e.trial then
+                        if e.trialUnknown then maybe = maybe or e else sure = sure or e end
+                    end
                 end
-            end
-            if sure then
-                ns.Say(L["Couldn't read %s's guild rank, so they rolled as a member; if they're a trial, %s would win instead."]:format(top.name, sure.name))
-            elseif maybe then
-                ns.Say(L["Couldn't read the guild ranks, so %s rolled as a member; if they're a trial, someone else may have won instead."]:format(top.name))
+                if sure then
+                    ns.Say(L["Couldn't read %s's guild rank, so they rolled as a member; if they're a trial, %s would win instead."]:format(w.name, sure.name))
+                elseif maybe then
+                    ns.Say(L["Couldn't read the guild ranks, so %s rolled as a member; if they're a trial, someone else may have won instead."]:format(w.name))
+                end
             end
         end
         current = nil
-        Done(r, Award(r, top, list))
+        Done(r, #winners > 0 and Award(r, winners, list) or nil)
+        if undecided then
+            ns.Announce(L["Nobody re-rolled for %s; the loot master decides."]:format(r.link))
+            if r.onCancel then r.onCancel() end
+        elseif #winners < r.copies then
+            ns.Announce(L["Nobody else rolled for %s: %d left over."]:format(r.link, r.copies - #winners))
+        end
         return
     end
-    if r.round > 1 and not top.r[r.round] then
-        Done(r) -- a tie, and none of those tied rolled again
-        ns.Announce(L["Nobody re-rolled for %s; the loot master decides."]:format(r.link))
-        if r.onCancel then r.onCancel() end
-        return
+    r.round, r.tied = r.round + 1, tied
+    local sure, names = {}, {}
+    for i, e in ipairs(list) do
+        if i <= before then sure[#sure + 1] = e.name end
+        if tied[e.key] then names[#names + 1] = e.name end
     end
-    r.round, r.tied = r.round + 1, {}
-    local names = {}
-    for _, e in ipairs(tied) do
-        r.tied[e.key] = true
-        names[#names + 1] = e.name
+    -- Several copies: those who came before the tie have theirs, once it's settled.
+    if before > 0 then
+        AnnounceNames(L["Getting one %s already: %s."]:format(r.link, concat(sure, ", ")), L["Getting one %s already:"]:format(r.link), sure)
     end
     AnnounceNames(L["Tie for %s: %s. Roll again, %s."]:format(r.link, concat(names, ", "), ns.Span(r.seconds)),
         L["Tie for %s. Roll again if you're named below, %s:"]:format(r.link, ns.Span(r.seconds)), names)
@@ -477,7 +508,7 @@ function ns.RollStandings()
     for i, e in ipairs(Standings(r)) do
         local why
         if e.gone then why = L["left the group"]
-        elseif i == 1 then why = L["leading"]
+        elseif i <= r.copies then why = L["leading"]
         elseif e.trial then why = L["trial: after members"]
         elseif e.tier == 2 then why = L["won a main-spec item tonight"]
         elseif e.tier == 3 then why = L["/roll 99"] end
@@ -490,26 +521,36 @@ end
 -- Starts a roll. opts: only = { key = true }, names = { names } and onAward = fn(entry, roll)
 -- for a council roll-off; onTie = fn(seconds), as each re-roll starts; onNobody = fn; onCancel = fn,
 -- if it's called off or a tie is never re-rolled; seconds and warning = how long a round lasts and
--- when the reminder comes, if not as set now; open = true for an open roll; drop = the drop it's
--- for. Returns false if a roll is already running, ours or another loot master's.
+-- when the reminder comes, if not as set now; open = true for an open roll; copies = how many of the
+-- item it's for (1 unless given); drop = the drop it's for. Returns false if a roll is already
+-- running, ours or another loot master's.
 function ns.StartRoll(id, link, opts)
     if current or ns.OtherLoot() then return false end
     opts = opts or {}
     local seconds = opts.seconds or ns.Timer("roll")
     local span = ns.Span(seconds)
+    local copies = opts.only and 1 or max(1, min(COPIES_MAX, opts.copies or 1))
+    -- Raiders' pop-ups say how many, from 1.6 on.
+    local several = copies > 1 and copies or nil
+    local function Start(flag)
+        if several then ns.Broadcast("S", current.sid, link, "roll", seconds, flag, several)
+        else ns.Broadcast("S", current.sid, link, "roll", seconds, flag) end
+    end
     current = { id = id, link = link, round = 1, seconds = seconds, rolls = {}, sid = ns.NewSession(), only = opts.only, open = opts.open,
-        warning = opts.warning or ns.Timer("warning"),
+        warning = opts.warning or ns.Timer("warning"), copies = copies,
         onAward = opts.onAward, onTie = opts.onTie, onNobody = opts.onNobody, onCancel = opts.onCancel, drop = opts.drop }
     if opts.only then
         AnnounceNames(L["Roll-off for %s between %s: /roll. %s."]:format(link, concat(opts.names, ", "), span),
             L["Roll-off for %s: /roll if you're named below, %s:"]:format(link, span), opts.names)
     elseif opts.open then
-        ns.Announce(L["Open roll for %s: /roll, the highest wins. Everyone counts the same, and it isn't a main-spec win. %s."]:format(link, span), true)
-        ns.Broadcast("S", current.sid, link, "roll", seconds, "open")
+        ns.Announce(several and L["Open roll for %d of %s: /roll, the top %d win one each. Everyone counts the same, and it isn't a main-spec win. %s."]:format(several, link, several, span)
+            or L["Open roll for %s: /roll, the highest wins. Everyone counts the same, and it isn't a main-spec win. %s."]:format(link, span), true)
+        Start("open")
     else
-        ns.Announce(L["Roll for %s: /roll for main spec, /roll 99 for off spec. %s."]:format(link, span), true)
+        ns.Announce(several and L["Roll for %d of %s: /roll for main spec, /roll 99 for off spec. The top %d win one each. %s."]:format(several, link, several, span)
+            or L["Roll for %s: /roll for main spec, /roll 99 for off spec. %s."]:format(link, span), true)
         -- The 5th field says the second main spec rule is on, so raiders who've won tonight are told.
-        ns.Broadcast("S", current.sid, link, "roll", seconds, ns.SecondMainRule() and "2" or "")
+        Start(ns.SecondMainRule() and "2" or "")
     end
     Schedule(current)
     return true
@@ -638,8 +679,9 @@ end)
 -- Starts the item's lane: an open roll if `how` is "open", the council for a council item (or any not
 -- marked as a roll item, with /nlc councilall on) unless it's "roll", else a roll. Returns false if something is already running: a roll, or a council (whose bids are
 -- rolls too, so a second item's rolls would be taken as bids on it), ours or another loot
--- master's. drop is the drop it's for, when the loot master's window knows.
-function ns.StartItem(id, link, how, drop)
+-- master's. drop is the drop it's for, when the loot master's window knows. copies: how many of them
+-- a roll is for; if not given, one, or with /nlc copies on as many of the drop as are left.
+function ns.StartItem(id, link, how, drop, copies)
     if current then
         ns.Say(L["Already rolling for %s. /nlc stop ends it now, /nlc cancel calls it off."]:format(current.link))
         return false
@@ -657,21 +699,41 @@ function ns.StartItem(id, link, how, drop)
     end
     local item = id and ns.db.items[id]
     if how ~= "roll" and how ~= "open" and (how == "council" or ns.IsCouncilItem(item)) then
+        if copies and copies > 1 then ns.Say(L["The council decides one at a time, so this is for one %s."]:format(link)) end
         return ns.StartCouncil(id, link, drop)
     end
-    return ns.StartRoll(id, link, { drop = drop, open = how == "open" or nil })
+    if not copies and ns.db.rollCopies then
+        local from = drop or (ns.OpenDrop and ns.OpenDrop(id))
+        copies = from and ns.CopiesLeft(from)
+    end
+    return ns.StartRoll(id, link, { drop = drop, open = how == "open" or nil, copies = copies })
 end
 
 ns.Command("start", function(text)
-    local how = text:match("%s(%a+)$")
-    if how ~= "roll" and how ~= "council" and how ~= "open" then how = nil end
-    local id, link = ItemFrom(how and text:sub(1, -#how - 2) or text)
+    -- What follows the item, in either order: its lane, and how many of them.
+    local how, copies
+    for _ = 1, 2 do
+        local rest, word = text:match("^(.-)%s+(%w+)%s*$")
+        local n = word and tonumber(word:match("^[xX](%d+)$"))
+        if not how and (word == "roll" or word == "council" or word == "open") then how, text = word, rest
+        elseif not copies and n then copies, text = n, rest end
+    end
+    local id, link = ItemFrom(text)
     if not link then
         ns.Say(L["Roll for what? Shift-click the item, or use a listed item's ID or name."])
         return
     end
-    ns.StartItem(id, link, how)
-end, L["<item> [roll|council|open]: start its roll, or the council for a council item; open: one roll each, no main or off spec"])
+    ns.StartItem(id, link, how, nil, copies)
+end, L["<item> [roll|council|open] [x2]: start its roll, or the council for a council item; open: one roll each, no main or off spec; x2: two of them in one roll, the top two win"])
+
+ns.Command("copies", function(text)
+    text = text:lower()
+    if text == "on" then ns.db.rollCopies = true elseif text == "off" then ns.db.rollCopies = nil end
+    if ns.DropsChanged then ns.DropsChanged() end
+    ns.Say(ns.db.rollCopies
+        and L["Several of the same item go in one roll, and the top rolls win one each, as many as there are. Council items still go one at a time. /nlc copies off gives each its own roll."]
+        or L["Several of the same item each have their own roll. /nlc copies on puts them in one, for the top rolls to win one each; for once, /nlc start <item> x2."])
+end, L["on|off: whether several of the same item go in one roll, the top rolls winning one each (off by default: a roll for each)"])
 
 ns.Command("stop", function()
     if current then return Finish() end
