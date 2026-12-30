@@ -1,5 +1,16 @@
 # Changelog
 
+## Noctis Loot Council 1.5.0
+
+- **Best in slot, for everyone with the addon.** What the class guides on Wowhead call best in slot is marked, with the specs it's best for:
+  - on **item tooltips** anywhere in the game: "Best in slot: Mage (Fire), Warlock (Affliction)", then the ones best only in some fights, just below the best, and best before raids. A tier token has the specs its pieces are best for.
+  - on the **loot pop-up**, when the item is best for your class: in gold when it's for your own spec, by your talents.
+  - on the **loot master's window**, "BiS: Druid, Hunter" on each drop, and in the **council's window**, over the candidates and beside each one whose spec it's best for.
+  - `/nlc bis <item>` looks one up. `/nlc bis off`, or Settings, Windows, hides all of it for you. It's the guides' opinion, from 627 items in the guides of 28 specs, as of 29 December 2026; nothing is decided by it.
+- **The council sees both rings, both trinkets and both one-handers of everyone who wants the item**, also of raiders who type `/roll` and those without the addon, who used to show as "-". A raider's own addon says what they wear when they roll; for the others, the council's addons look for themselves, as the Inspect menu does, so they need to be near you. For a tier token, the council sees what they wear where its piece goes.
+- **A gear score and a best in slot count for each candidate.** The gear score is the average item level of everything they wear; the count is how many of those pieces are best in slot for their own spec, by the same guides. `/nlc bis` tells you which of yours are. The loot master decides whether the council sees both, one or none, for the items they run: Settings, Council, or `/nlc gearscore off` and `/nlc biscount off`.
+- **Timers you can change.** A new Timers tab in the settings: how long a roll lasts (30 seconds unless you change it), council bids (30 seconds), the council's vote (5 minutes), and how long before the end raid chat is reminded (10 seconds, or never). `/nlc timers roll 45`, `/nlc timers vote 3m` and so on do the same. The loot master's times count, whatever the others have set, and raiders needn't update.
+
 ## Noctis Loot Council 1.4.0
 
 - **The council sees who voted for whom, and why, as the votes come in**, whether or not they've voted themselves: a line under each candidate, "Seren: biggest upgrade, less loot so far". Point at it for a list, if they don't all fit. Before, the window showed only how many votes each candidate had. It's still only the council and the loot master who see votes, and only those with this version see the names; the others on the council needn't update.

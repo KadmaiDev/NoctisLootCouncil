@@ -228,10 +228,12 @@ test("a guild member who doesn't run the loot sees only their own settings: the 
     eq(ns.db.popupOff, true)
     find("Button", "On in raids"):Click()
     eq(ns.db.logging, true)
-    local offs = 0
+    -- The pop-up's Off, best in slot's, then the combat log's.
+    local offs = {}
     for _, f in ipairs(wow.frames) do
-        if f.kind == "Button" and f:IsVisible() and inside(f) and f:GetText() == "Off" then offs = offs + 1; if offs == 2 then f:Click() end end
+        if f.kind == "Button" and f:IsVisible() and inside(f) and f:GetText() == "Off" then offs[#offs + 1] = f end
     end
+    offs[3]:Click()
     eq(ns.db.logging, nil, "Off is the default, off for raiders")
     button("+"):Click()
     eq(ns.db.scale, 1.1)

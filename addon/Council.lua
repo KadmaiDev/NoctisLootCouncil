@@ -1,6 +1,6 @@
 -- The loot council, for council items. The loot master starts it (/nlc start, or the loot
 -- window's button); then:
---   1. Bids, 30 seconds. Raiders with the addon get the pop-up: Main spec / Off spec / Pass,
+--   1. Bids, 30 seconds (these times are the loot master's to change: Timers.lua). Raiders with the addon get the pop-up: Main spec / Off spec / Pass,
 --      optional tags (BIS, Big upgrade, Sidegrade, Situational) and a note; their bid and what
 --      they wear in that slot go to the loot master and the council only.
 --      Raiders without the addon bid by rolling: /roll main spec, /roll 99 off spec.
@@ -36,13 +36,12 @@ local L = ns.L
 
 local time, tonumber, tostring, type, ipairs, pairs, concat, sort = time, tonumber, tostring, type, ipairs, pairs, table.concat, table.sort
 
-local BIDS = 30
-local VOTE = 300
-local WARN = 10
 local SETTLE = 10      -- with several votes each: how long after the last change the votes are counted early
 local CONFIRM = 5      -- seconds to wait for the loot master's addon to take a bid or vote
 local LATE = 60        -- how long past its time a council member's copy of a step waits for the next
-local ROLLOFF_HOLD = 180
+local ROLLOFF_HOLD = 90 -- the same for a roll-off, after its time three times over (it may tie twice)
+local ROLLOFF = 30     -- how long one lasts when the loot master's addon doesn't say
+local NO_CLOCK = 300   -- how long a vote with no clock is waited for before its loot master says it's still on
 local STILL = 120      -- how often a council with no clock says it's still going
 ns.CONFIRM = CONFIRM
 ns.BID_TAGS = { L["BIS"], L["Big upgrade"], L["Sidegrade"], L["Situational"] }
@@ -68,7 +67,11 @@ for i, r in ipairs(ns.VOTE_REASONS) do REASON[r.key] = i end
 --   for), acks = true if the loot master's addon confirms (1.0 on), sent = the number of our
 --   last vote message, confirmed = the number of the last one it confirmed, expires = when a
 --   council member's copy gives up waiting }
--- bid = { name, key, unit, resp = "ms"|"os", tags, note, gear = { itemIDs }, roll }
+-- bid = { name, key, unit, resp = "ms"|"os", tags, note, gear = { itemIDs }, score = their gear
+--   score, tab = their talent tab, have = how many best in slot pieces they wear, roll }
+-- s.scores, s.counts = true if the council is shown gear scores and best in slot counts (the loot
+--   master's settings); s.worn = { [key] = { gear, score, tab, have } }, as their addons said it, which
+--   can come before the roll that is their bid
 local session
 local token = 0
 
@@ -189,6 +192,49 @@ end
 ---------------------------------------------------------------------------
 -- Bids
 ---------------------------------------------------------------------------
+-- Item IDs from a message, "12618,0".
+local function GearIDs(text)
+    local ids = {}
+    for _, id in ipairs(Split(text)) do ids[#ids + 1] = tonumber(id) end
+    return ids
+end
+
+-- What a bidder wears, their score, their talent tab and their best in slot pieces: what's known
+-- already stays.
+local function AddWorn(s, b, gear, score, tab, have)
+    if gear and #gear > 0 then b.gear = b.gear and #b.gear > 0 and b.gear or gear end
+    if s.scores and score and score > 0 then b.score = b.score or score end
+    if tab and tab >= 1 and tab <= 3 then b.tab = b.tab or tab end
+    if s.counts and have and have >= 0 and have <= 19 then b.have = b.have or have end
+end
+
+-- A bidder whose addon hasn't said all of it (they have none, or an older one): our own addon has a
+-- look at them, once theirs has had a moment to.
+local LOOK = 2
+local function LookAt(s, key)
+    local item = s.link:find("|Hitem:") and s.link or "item:" .. tostring(s.id)
+    local function Missing()
+        local b = session == s and s.phase ~= "done" and s.bids[key]
+        local gear = b and (not b.gear or #b.gear == 0) and ns.ItemSlots(item)
+        return b and (gear or (s.scores and not b.score) or (s.counts and not b.have)) and b or nil
+    end
+    s.looks = s.looks or {}
+    if s.looks[key] or not Missing() or not (C_Timer and C_Timer.After) then return end
+    s.looks[key] = true
+    C_Timer.After(LOOK, function()
+        local b = Missing()
+        if not b then s.looks[key] = nil return end
+        ns.LookAt(b.name, item, s,
+            function() return Missing() == nil end,
+            function(ids, score, tab, have)
+                local now = Missing()
+                if not now then return end
+                AddWorn(s, now, ids and GearIDs(ids), score, tab, have)
+                Changed()
+            end)
+    end)
+end
+
 local function AddBid(m, resp, tags, note, gear, roll)
     local s = session
     if resp == "pass" then
@@ -199,10 +245,13 @@ local function AddBid(m, resp, tags, note, gear, roll)
         b.tags = tags or b.tags
         b.note = note or b.note
         b.gear = gear or b.gear
+        local worn = s.worn and s.worn[m.key]
+        if worn then AddWorn(s, b, worn.gear, worn.score, worn.tab, worn.have) end
         b.roll = roll or b.roll
         b.trial = m.trial or (m.unit and ns.IsTrial(m.unit)) or false
         b.class = m.class -- a sample raider's, in the preview (the window asks the game for a unit's)
         s.bids[m.key] = b
+        LookAt(s, m.key)
     end
     Changed()
 end
@@ -213,15 +262,30 @@ local function Confirm(s, m, kind, value, seq)
     if s.mine then ns.SendTo({ m.name }, "K", s.sid, kind, value or "", seq or "") end
 end
 
-ns.OnMessage("B", function(m, sid, resp, tags, note, _, gear) -- _: 0.1.0's upgrade %, ignored
+ns.OnMessage("B", function(m, sid, resp, tags, note, _, gear, score, tab, have) -- _: 0.1.0's upgrade %, ignored
     local s = session
     if not s or tonumber(sid) ~= s.sid or s.phase ~= "bids" then return end
     if resp ~= "ms" and resp ~= "os" and resp ~= "pass" then return end
-    local ids = {}
-    for _, id in ipairs(Split(gear)) do ids[#ids + 1] = tonumber(id) end
     note = note and note:sub(1, ns.NOTE_MAX) or nil
-    AddBid(m, resp, Split(tags), note ~= "" and note or nil, ids)
+    -- What's after the gear is 1.5's: an older addon doesn't send it, so we look for ourselves.
+    s.worn = s.worn or {}
+    s.worn[m.key] = { score = tonumber(score), tab = tonumber(tab), have = tonumber(have) }
+    AddBid(m, resp, Split(tags), note ~= "" and note or nil, GearIDs(gear))
     Confirm(s, m, "B", resp)
+end)
+
+-- A raider rolled for it instead of using the pop-up: their addon says what they wear (G sid, worn
+-- IDs, score, talent tab, best in slot pieces), before or after their roll is seen here.
+ns.OnMessage("G", function(m, sid, gear, score, tab, have)
+    local s = session
+    if not s or tonumber(sid) ~= s.sid or s.phase == "done" then return end
+    s.worn = s.worn or {}
+    local worn = { gear = GearIDs(gear), score = tonumber(score), tab = tonumber(tab), have = tonumber(have) }
+    s.worn[m.key] = worn
+    local b = s.bids[m.key]
+    if not b then return end
+    AddWorn(s, b, worn.gear, worn.score, worn.tab, worn.have)
+    Changed()
 end)
 
 -- Is this a council member's copy of a session that has gone quiet: its loot master has left
@@ -540,7 +604,7 @@ local function RollOff(s, keys, reasonFmt, single)
             ns.Say(L["The roll-off for %s is off. Award it from the council window (or /nlc award), roll off again, or /nlc cancel."]:format(s.link))
         end })
     if ok then
-        ns.Broadcast("P", s.sid, "rolloff", 30, s.pool or "ms") -- pop-ups close; council members stop voting
+        ns.Broadcast("P", s.sid, "rolloff", ns.CurrentRoll().seconds, s.pool or "ms") -- pop-ups close; council members stop voting
     else
         ns.Say(L["Another item's roll is running: when it's over, roll off again or award %s from the council window."]:format(s.link))
         BackToVote(s)
@@ -607,10 +671,11 @@ local function CloseBids()
         return End(s)
     end
     s.pool = "ms"
-    Phase(s, "vote", VOTE)
-    ns.Announce(L["Bids closed for %s: %d main spec. The council has %d minutes."]:format(s.link, #ms, VOTE / 60))
-    ns.Broadcast("P", s.sid, "vote", VOTE, "ms") -- nothing private: the vote has started
-    After(VOTE, function() Tally(true) end)
+    local seconds = ns.Timer("vote")
+    Phase(s, "vote", seconds)
+    ns.Announce(L["Bids closed for %s: %d main spec. The council has %s."]:format(s.link, #ms, ns.Span(seconds)))
+    ns.Broadcast("P", s.sid, "vote", seconds, "ms") -- nothing private: the vote has started
+    After(seconds, function() Tally(true) end)
 end
 
 ---------------------------------------------------------------------------
@@ -732,18 +797,23 @@ function ns.StartCouncil(id, link, drop)
     local voters = {}
     for _, name in ipairs(council) do voters[ns.NameKey(name)] = true end
     session = { sid = ns.NewSession(), id = id, link = link, lm = me, council = council, voters = voters,
-        bids = {}, votes = {}, why = {}, mine = true, drop = drop, acks = true, multi = ns.db.multiVote }
-    Phase(session, "bids", BIDS)
-    ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %d seconds."]:format(link, BIDS))
+        bids = {}, votes = {}, why = {}, mine = true, drop = drop, acks = true, multi = ns.db.multiVote,
+        scores = ns.GearScoresOn() or nil, counts = ns.BisCountsOn() or nil, bidTime = ns.Timer("bids") }
+    local seconds = session.bidTime
+    Phase(session, "bids", seconds)
+    ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %s."]:format(link, ns.Span(seconds)))
     ns.SendSession(session)
     local s0 = session
-    After(BIDS - WARN, function()
-        if s0.phase == "bids" then ns.Announce(L["%d seconds left to bid on %s."]:format(WARN, link)) end
-    end)
+    local at, left = ns.Reminder(seconds)
+    if at then
+        After(at, function()
+            if s0.phase == "bids" then ns.Announce(L["%s left to bid on %s."]:format(ns.Span(left), link)) end
+        end)
+    end
     -- Its own timer token: the warning's would replace it.
     local s = session
     if C_Timer and C_Timer.After then
-        C_Timer.After(BIDS, function()
+        C_Timer.After(seconds, function()
             if session == s and s.phase == "bids" then CloseBids() end
         end)
     end
@@ -753,13 +823,16 @@ end
 
 -- The session start, raid-wide: the link is left empty if the message would be too long
 -- (raiders' addons look the item up by its ID then); "k" after it says this addon confirms
--- each bid and vote it takes, and "m" after that that each may vote for several candidates (1.4
--- on; an older council member's window goes on allowing one).
+-- each bid and vote it takes, "m" after that that each may vote for several candidates (1.4 on; an
+-- older council member's window goes on allowing one), and after that what the council is shown of
+-- the candidates' gear, so raiders' addons send theirs: "g" gear scores, "c" best in slot counts (1.5 on).
 function ns.SendSession(s)
     local council = concat(s.council, ",")
     local function Send(send, link)
-        if s.multi then return send("S", s.sid, s.id, "council", BIDS, s.lm, council, link, "k", "m") end
-        return send("S", s.sid, s.id, "council", BIDS, s.lm, council, link, "k")
+        local want = (s.scores and "g" or "") .. (s.counts and "c" or "")
+        if want ~= "" then return send("S", s.sid, s.id, "council", s.bidTime, s.lm, council, link, "k", s.multi and "m" or "", want) end
+        if s.multi then return send("S", s.sid, s.id, "council", s.bidTime, s.lm, council, link, "k", "m") end
+        return send("S", s.sid, s.id, "council", s.bidTime, s.lm, council, link, "k")
     end
     Send(ns.Broadcast, #Send(ns.Encode, s.link) > 255 and "" or s.link)
 end
@@ -808,7 +881,7 @@ Retire = function(s)
     ns.Say(L["Nothing more from %s about %s, so the council on it is over here."]:format(s.lm, s.link))
     Changed()
 end
-ns.OnMessage("S", function(m, sid, id, kind, seconds, lm, council, link, acks, multi)
+ns.OnMessage("S", function(m, sid, id, kind, seconds, lm, council, link, acks, multi, want)
     if kind ~= "council" then return end
     -- Only from the loot master it names, who must be able to run the loot.
     if ns.NameKey(lm) ~= m.key or not ns.MayRunLoot(m.unit) then return end
@@ -828,8 +901,8 @@ ns.OnMessage("S", function(m, sid, id, kind, seconds, lm, council, link, acks, m
     local item = id and ns.db.items[id]
     session = { sid = sid, id = id, link = link and link ~= "" and link or (item and item.link) or ("item:" .. tostring(id)),
         lm = lm, council = names, voters = voters, bids = {}, votes = {}, why = {}, acks = acks == "k" or nil,
-        multi = multi == "m" or nil }
-    seconds = tonumber(seconds) or BIDS
+        multi = multi == "m" or nil, scores = ns.WantedGear(want).scores or nil, counts = ns.WantedGear(want).counts or nil }
+    seconds = tonumber(seconds) or 30
     Expires(session, seconds + LATE) -- first: showing the window asks whether it has gone quiet
     Phase(session, "bids", seconds)
     if ns.ShowCouncilWindow then ns.ShowCouncilWindow() end
@@ -844,10 +917,10 @@ ns.OnMessage("P", function(m, sid, phase, seconds, pool)
     seconds = tonumber(seconds)
     if pool == "ms" or pool == "os" then s.pool = pool end
     if phase == "vote" then
-        Expires(s, (seconds or VOTE) + LATE)
+        Expires(s, (seconds or NO_CLOCK) + LATE)
         Phase(s, "vote", seconds)
     elseif phase == "rolloff" then
-        Expires(s, ROLLOFF_HOLD)
+        Expires(s, (seconds or ROLLOFF) * 3 + ROLLOFF_HOLD)
         Phase(s, "rolloff")
     end
 end)
@@ -856,7 +929,7 @@ end)
 ns.OnMessage("H", function(m, sid, _, left)
     local s = session
     if not s or s.mine or s.phase == "done" or tonumber(sid) ~= s.sid or m.key ~= ns.NameKey(s.lm) then return end
-    local hold = (tonumber(left) or 0) + ROLLOFF_HOLD
+    local hold = (tonumber(left) or 0) + ROLLOFF * 3 + ROLLOFF_HOLD
     if time() + hold > (s.expires or 0) then Expires(s, hold) end
 end)
 

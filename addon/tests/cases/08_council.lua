@@ -890,7 +890,7 @@ test("one vote each is the default: several names don't count, and the start say
     local ns, s = threeBids()
     eq(ns.db.multiVote, nil)
     eq(s.multi, nil)
-    eq(#wow.messages("S")[1], 9)
+    eq(wow.messages("S")[1][10], "")
     vote("Seren Vale", "ilsa marrow,vespera ashward", "fit")
     eq(s.votes["seren vale"], nil)
     ns.SetVoteReason("fit", true)

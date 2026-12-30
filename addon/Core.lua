@@ -88,6 +88,10 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   secondMainOff = true|nil,           -- /nlc secondms off: a main-spec win tonight doesn't put later rolls second
 --   multiVote = true|nil,               -- /nlc multivote on: the council may vote for several candidates (Council.lua)
 --   councilAll = { [character's name key] = true }|nil, -- /nlc councilall on: items nobody has decided go to the council, each character's own (Council.lua)
+--   gearScoreOff = true|nil,            -- /nlc gearscore off: the council isn't shown gear scores on our items (Gear.lua)
+--   bisCountOff = true|nil,             -- /nlc biscount off: nor how many best in slot pieces each candidate has
+--   timers = { roll, bids, vote, warning = seconds }|nil, -- /nlc timers, those changed from the default (Timers.lua)
+--   bisOff = true|nil,                  -- /nlc bis off: no best in slot on tooltips or in our windows (BestInSlot.lua)
 --   popupOff = true|nil,                -- no Main spec / Off spec / Pass pop-up (Popup.lua)
 --   autoOpenOff = true|nil,             -- the loot master's window doesn't open by itself (LootWindow.lua)
 --   disenchanter = "First Last"|nil,    -- who items nobody wants go to (Rolls.lua)
@@ -111,6 +115,7 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     trialRanks = "table", drops = "table", me = "string", decisionsAt = "number", scale = "number",
     council = "table", popupOff = "boolean", autoOpenOff = "boolean", undone = "table", disenchanter = "string",
     milestones = "table", logging = "boolean", loggingOurs = "boolean", got = "table", secondMainOff = "boolean", multiVote = "boolean",
+    gearScoreOff = "boolean", bisCountOff = "boolean", timers = "table", bisOff = "boolean",
     councils = "table", councilAll = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
     inviteGuildOnly = "boolean", inviteAdvert = "string",
     raidCheckOff = "boolean", raidCheckAny = "boolean" }
@@ -194,6 +199,7 @@ end
 function ns.Repair(db)
     KeepTyped(db, DB_FIELDS)
     db.v = 1
+    if db.timers then KeepMap(db.timers, "string", "number") end
     db.items = db.items or {}
     db.encounters = db.encounters or {}
     db.bossSources = db.bossSources or {}

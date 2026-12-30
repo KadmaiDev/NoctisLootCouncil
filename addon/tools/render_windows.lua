@@ -25,9 +25,11 @@ wow.equip = { [279486] = { "Armor", "Plate", "INVTYPE_CHEST" }, [279484] = { "Ar
     [278555] = { "Weapon", "One-Handed Maces", "INVTYPE_WEAPON" }, [278658] = { "Armor", "Shields", "INVTYPE_SHIELD" },
     [278519] = { "Armor", "Miscellaneous", "INVTYPE_FINGER" }, [278426] = { "Armor", "Miscellaneous", "INVTYPE_FINGER" },
     [279517] = { "Armor", "Plate", "INVTYPE_WAIST" } }
-wow.cache = { [12618] = { "Enchanted Thorium Breastplate", 3 }, [14624] = { "Deathbone Chestplate", 3 }, [11926] = { "Deathdealer Breastplate", 3 },
+wow.cache = { [15855] = { "Ring of Protection", 3 }, [10795] = { "Drakeclaw Band", 3 }, [13098] = { "Painweaver Band", 3 }, [19325] = { "Don Julio's Band", 4 },
+    [12618] = { "Enchanted Thorium Breastplate", 3 }, [14624] = { "Deathbone Chestplate", 3 }, [11926] = { "Deathdealer Breastplate", 3 },
     [22302] = { "Ironweave Cowl", 3 }, [18727] = { "Crimson Felt Hat", 3 }, [10041] = { "Dreamweave Circlet", 3 } }
 wow.gear[5] = wow.link(11926, "Deathdealer Breastplate", 3)
+wow.gear[11], wow.gear[12] = wow.link(15855, "Ring of Protection", 3), wow.link(13098, "Painweaver Band", 3)
 
 local steps = {}
 for step in (arg[3] or ""):gmatch("[^,]+") do steps[#steps + 1] = step end

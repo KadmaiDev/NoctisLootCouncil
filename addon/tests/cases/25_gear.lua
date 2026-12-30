@@ -1,0 +1,337 @@
+-- What raiders wear, their gear score and their spec (Gear.lua, Spec.lua), as the council sees them:
+-- sent with a bid, sent by itself with a roll, or looked at by inspecting them.
+local RING = wow.link(18500, "Tarnished Elven Ring", 4)
+local BANDS = { wow.link(18501, "Band of Mending", 3), wow.link(18502, "Fordring's Seal", 3) }
+local TOKEN = wow.link(279024, "Corrupted Chestguard of the Warden", 4)
+local ROBE = wow.link(18503, "Truefaith Vestments", 4)
+local BLADE, STAFF = wow.link(18504, "Gift of the Elven Magi", 3), wow.link(18505, "Glowing Brightwood Staff", 4)
+local WAND = wow.link(18506, "Torch of Light", 4)
+local SHAWL, GLOOM = wow.link(279484, "Shawl of the Seventh Vision", 4), wow.link(278426, "Gloomrunner's Ring", 4)
+local SEREN = { "Seren", "Vale", rank = "Officer", class = "PRIEST", assist = true }
+
+local function Equip()
+    wow.equip[18500] = { "Armor", "Miscellaneous", "INVTYPE_FINGER" }
+    wow.equip[18504] = { "Weapon", "Dagger", "INVTYPE_WEAPON" }
+    wow.equip[18505] = { "Weapon", "Staff", "INVTYPE_2HWEAPON" }
+    wow.levels = { [18501] = 58, [18502] = 63, [18503] = 62, [18504] = 60, [18505] = 66, [18506] = 56 }
+end
+
+-- Us as loot master, with these in the raid beside Seren.
+local function lootMaster(...)
+    local ns = start()
+    Equip()
+    wow.raid({ SEREN, ... })
+    wow.leader = true
+    wow.type("/nlc councillors Seren Vale, Kadmai Moonwhisper")
+    clearPrinted()
+    return ns
+end
+
+-- Us as a raider, Seren the loot master.
+local function raider()
+    local ns = start()
+    Equip()
+    wow.raid({ SEREN, { "Doran", "Pike", rank = "Officer", class = "WARRIOR" } })
+    wow.gear = { [11] = BANDS[1], [12] = BANDS[2], [5] = ROBE }
+    wow.player.talents = { 0, 10, 41 }
+    return ns
+end
+local function starts(...)
+    wow.message("Seren Vale", "RAID", "S", 201, 18500, "council", 30, "Seren Vale", "Seren Vale,Doran Pike", RING, "k", ...)
+end
+
+local function rowOf(name)
+    for _, f in ipairs(wow.frames) do
+        if f.said and f.bid and f:IsShown() and f.bid.name == name then return f end
+    end
+end
+
+local function Bidder(more)
+    local m = { "Ilsa", "Marrow", rank = "Raider", class = "WARLOCK", gear = { [11] = BANDS[1], [12] = BANDS[2] }, talents = { 40, 11, 0 } }
+    for k, v in pairs(more or {}) do m[k] = v end
+    return m
+end
+
+test("gear score: the average over 16 slots, a two-hander for both hands, the ranged slot only if worn", function()
+    local ns = start()
+    Equip()
+    eq(ns.GearScore(), nil, "nothing on")
+    wow.gear = { [11] = BANDS[1], [12] = BANDS[2], [5] = ROBE, [16] = BLADE }
+    eq(ns.GearScore(), (58 + 63 + 62 + 60) / 16)
+    wow.gear[16] = STAFF
+    eq(ns.GearScore(), (58 + 63 + 62 + 66 * 2) / 16)
+    wow.gear[18] = WAND
+    eq(ns.GearScore(), (58 + 63 + 62 + 66 * 2 + 56) / 17)
+    wow.gear[4] = BLADE -- a shirt
+    eq(ns.GearScore(), (58 + 63 + 62 + 66 * 2 + 56) / 17)
+    wow.unloaded[18503] = true
+    eq(ns.GearScore(), nil, "one the client hasn't loaded: not yet")
+end)
+
+test("a bid from the pop-up carries both rings, the gear score and the spec", function()
+    raider()
+    starts("", "g")
+    eq(NoctisLootCouncilPopup.info:GetText(), "Also sent: what you wear, your gear score.")
+    NoctisLootCouncilPopup.ms:Click()
+    local b = wow.messages("B")[1]
+    eq(b[7], "18501,18502")
+    eq(b[8], ("%.1f"):format((58 + 63 + 62) / 16))
+    eq(b[9], "3")
+end)
+
+test("with gear scores off, a raider's isn't sent", function()
+    raider()
+    starts()
+    eq(NoctisLootCouncilPopup.info:GetText(), "Also sent: what you wear.")
+    NoctisLootCouncilPopup.ms:Click()
+    local b = wow.messages("B")[1]
+    eq(b[7], "18501,18502")
+    eq(b[8], "")
+end)
+
+test("a raider who types /roll, or has the pop-up off: their addon sends both rings by itself, once", function()
+    local ns = raider()
+    ns.db.popupOff = true
+    starts("", "g")
+    RandomRoll(1, 100)
+    local g = wow.messages("G")
+    eq(#g, 2, "the loot master and the council")
+    eq(g[1].channel, "WHISPER")
+    eq(g[1].target, "Seren Vale")
+    eq(g[1][2], "201")
+    eq(g[1][3], "18501,18502")
+    eq(g[1][5], "3")
+    RandomRoll(1, 100)
+    eq(#wow.messages("G"), 2)
+end)
+
+test("nothing is sent for someone else's roll, another range, after the bids, or once the pop-up has bid", function()
+    local ns = raider()
+    starts("", "g")
+    wow.roll("Doran Pike", 50)
+    RandomRoll(1, 50)
+    eq(#wow.messages("G"), 0)
+    NoctisLootCouncilPopup.ms:Click()
+    RandomRoll(1, 100)
+    eq(#wow.messages("G"), 0)
+    ns.db.popupOff = true
+    wow.message("Seren Vale", "RAID", "S", 202, 18500, "council", 30, "Seren Vale", "Seren Vale", RING, "k", "", "g")
+    wow.wait(31)
+    RandomRoll(1, 100)
+    eq(#wow.messages("G"), 0)
+end)
+
+test("a tier token: the council sees what's worn where its piece goes", function()
+    raider()
+    wow.message("Seren Vale", "RAID", "S", 203, 279024, "council", 30, "Seren Vale", "Seren Vale", TOKEN, "k")
+    NoctisLootCouncilPopup.ms:Click()
+    eq(wow.messages("B")[1][7], "18503")
+end)
+
+test("the council window shows both rings of someone who rolled with the addon, before or after their roll is seen", function()
+    local ns = lootMaster(Bidder(), { "Odo", "Fenwick", rank = "Raider", class = "MAGE" })
+    ns.StartItem(18500, RING, "council")
+    local sid = ns.CouncilSession().sid
+    wow.message("Ilsa Marrow", "WHISPER", "G", sid, "18501,18502", "61.2", "1", "4")
+    eq(rowOf("Ilsa Marrow"), nil, "gear alone is no bid")
+    wow.roll("Ilsa Marrow", 40)
+    wow.roll("Odo Fenwick", 50)
+    wow.message("Odo Fenwick", "WHISPER", "G", sid, "0,18502", "59.1", "2", "0")
+    local ilsa, odo = rowOf("Ilsa Marrow"), rowOf("Odo Fenwick")
+    eq(ilsa.worn[1].id, 18501)
+    eq(ilsa.worn[2].id, 18502)
+    assert(ilsa.worn[1]:IsShown() and ilsa.worn[2]:IsShown())
+    eq(ilsa.score:GetText(), "61.2")
+    eq(ilsa.said:GetText(), "rolled 40")
+    eq(odo.worn[1].text:GetText(), "nothing")
+    eq(odo.worn[2].id, 18502)
+    wow.wait(10)
+    eq(#wow.inspects, 0, "nobody needed inspecting")
+end)
+
+test("someone without the addon is inspected: both rings, the gear score and the spec", function()
+    local ns = lootMaster(Bidder())
+    ns.StartItem(18500, RING, "council")
+    wow.roll("Ilsa Marrow", 40)
+    eq(rowOf("Ilsa Marrow").wears:GetText(), "-")
+    wow.wait(4)
+    eq(#wow.inspects, 1)
+    local row = rowOf("Ilsa Marrow")
+    eq(row.worn[1].id, 18501)
+    eq(row.worn[2].id, 18502)
+    eq(row.wears:GetText(), "")
+    eq(row.score:GetText(), ("%.1f"):format((58 + 63) / 16))
+    eq(row.bid.tab, 1)
+    eq(row.said:GetText(), "no addon: rolled 40")
+end)
+
+test("an older addon's bid has no score: they're inspected for it, and what they sent stays", function()
+    local ns = lootMaster(Bidder())
+    ns.StartItem(18500, RING, "council")
+    wow.message("Ilsa Marrow", "WHISPER", "B", ns.CouncilSession().sid, "ms", "", "", "", "18502,18502")
+    wow.wait(4)
+    local row = rowOf("Ilsa Marrow")
+    eq(row.worn[1].id, 18502)
+    eq(row.score:GetText(), ("%.1f"):format((58 + 63) / 16))
+end)
+
+test("out of reach they're tried again, and given up on when the item is over", function()
+    local ilsa = Bidder({ far = true })
+    local ns = lootMaster(ilsa)
+    ns.StartItem(18500, RING, "council")
+    wow.roll("Ilsa Marrow", 40)
+    wow.roll("Seren Vale", 60)
+    wow.wait(12)
+    local asked = #wow.inspects
+    eq(rowOf("Ilsa Marrow").wears:GetText(), "-")
+    ilsa.far = nil
+    wow.wait(8)
+    eq(rowOf("Ilsa Marrow").worn[2].id, 18502)
+    assert(#wow.inspects > asked)
+    -- One the game never answers for.
+    ns = lootMaster(Bidder({ shy = true }))
+    ns.StartItem(18500, RING, "council")
+    wow.roll("Ilsa Marrow", 40)
+    wow.wait(10)
+    assert(#wow.inspects >= 1)
+    wow.type("/nlc cancel")
+    wow.wait(10)
+    asked = #wow.inspects
+    wow.wait(60)
+    eq(#wow.inspects, asked)
+end)
+
+test("items still loading are waited for; another addon's inspect in between is no mix-up", function()
+    local ns = lootMaster(Bidder(), { "Odo", "Fenwick", rank = "Raider", class = "MAGE", gear = { [11] = BANDS[2] } })
+    ns.StartItem(18500, RING, "council")
+    wow.unloaded[18502] = true
+    wow.roll("Ilsa Marrow", 40)
+    wow.wait(2.8)
+    eq(rowOf("Ilsa Marrow").wears:GetText(), "-")
+    NotifyInspect("raid4") -- someone else's: the game now has Odo's gear
+    wow.wait(0.4)
+    wow.unloaded = {}
+    wow.wait(1)
+    eq(rowOf("Ilsa Marrow").wears:GetText(), "-", "not Odo's ring")
+    wow.wait(10)
+    eq(rowOf("Ilsa Marrow").worn[1].id, 18501)
+    eq(rowOf("Ilsa Marrow").worn[2].id, 18502)
+end)
+
+test("nobody is inspected while the inspect window is open", function()
+    local ns = lootMaster(Bidder())
+    InspectFrame = CreateFrame("Frame", "InspectFrame")
+    ns.StartItem(18500, RING, "council")
+    wow.roll("Ilsa Marrow", 40)
+    wow.wait(8)
+    eq(#wow.inspects, 0)
+    InspectFrame:Hide()
+    wow.wait(8)
+    eq(#wow.inspects, 1)
+    InspectFrame = nil
+end)
+
+test("/nlc gearscore off: the start says so, none are shown, and nobody is inspected for one", function()
+    local ns = lootMaster(Bidder())
+    ns.StartItem(18500, RING, "council")
+    eq(wow.messages("S")[1][11], "gc")
+    wow.type("/nlc biscount off")
+    assert(NoctisLootCouncilCouncil.scoreHead:IsShown())
+    wow.type("/nlc cancel")
+    wow.type("/nlc gearscore off")
+    eq(ns.db.gearScoreOff, true)
+    ns.StartItem(18500, RING, "council")
+    eq(#wow.messages("S")[2], 9)
+    wow.message("Ilsa Marrow", "WHISPER", "B", ns.CouncilSession().sid, "ms", "", "", "", "18501,18502", "61.2", "1")
+    wow.wait(6)
+    local row = rowOf("Ilsa Marrow")
+    eq(row.score:GetText(), "")
+    eq(row.bid.score, nil)
+    assert(not NoctisLootCouncilCouncil.scoreHead:IsShown())
+    eq(#wow.inspects, 0)
+    wow.type("/nlc gearscore on")
+    eq(ns.db.gearScoreOff, nil)
+end)
+
+test("best in slot count: what we wear that's best for our own spec goes with a bid", function()
+    local ns = raider()
+    wow.player.class, wow.player.talents = "WARLOCK", { 40, 11, 0 }
+    wow.gear = { [1] = SHAWL, [11] = GLOOM, [12] = BANDS[1] } -- the ring is a Hunter's
+    starts("", "gc")
+    eq(NoctisLootCouncilPopup.info:GetText(), "Also sent: what you wear, your gear score, your BiS count.")
+    NoctisLootCouncilPopup.ms:Click()
+    eq(wow.messages("B")[1][10], "1")
+    -- The same for one who hides best in slot for themselves; not for a spec that can't be told.
+    wow.type("/nlc bis off")
+    eq(#ns.BisWorn("player"), 1)
+    wow.type("/nlc bis on")
+    clearPrinted()
+    wow.type("/nlc bis")
+    assert(plain(printed()):find("Best in slot for your spec that you're wearing: 1 (", 1, true), printed())
+    wow.player.talents = { 0, 0, 51 }
+    eq(#ns.BisWorn("player"), 0, "nothing for Destruction")
+    wow.player.talents = nil
+    eq(ns.BisWorn("player"), nil)
+end)
+
+test("best in slot count: the kind of Feral with more of them", function()
+    local ns = start()
+    local bear, cat = {}, {}
+    for id in pairs(ns.BIS_ITEMS) do
+        local is = {}
+        for _, e in ipairs(ns.Bis(id)) do if e.how == "b" then is[e.name] = true end end
+        if is["Feral bear"] and not is["Feral cat"] then bear[#bear + 1] = id end
+        if is["Feral cat"] and not is["Feral bear"] then cat[#cat + 1] = id end
+    end
+    eq(#ns.BisAmong({ bear[1], cat[1], cat[2] }, "DRUID", 2), 2)
+    eq(#ns.BisAmong({ bear[1], bear[2], bear[3], cat[1] }, "DRUID", 2), 3)
+end)
+
+test("best in slot count: in the council window, from their addon or by inspecting, and off when the loot master says", function()
+    local ilsa = Bidder({ gear = { [1] = SHAWL, [11] = BANDS[1], [12] = BANDS[2] } })
+    local ns = lootMaster(ilsa, { "Vespera", "Ashward", rank = "Raider", class = "PALADIN" }, { "Odo", "Fenwick", rank = "Raider", class = "MAGE", gear = { [11] = BANDS[1] } })
+    wow.levels[279484] = 70
+    ns.StartItem(18500, RING, "council")
+    wow.roll("Ilsa Marrow", 40)
+    wow.roll("Odo Fenwick", 30) -- talents the game won't show
+    wow.message("Vespera Ashward", "WHISPER", "B", ns.CouncilSession().sid, "ms", "", "", "", "0,0", "61.2", "2", "7")
+    eq(rowOf("Vespera Ashward").have:GetText(), "7")
+    eq(rowOf("Ilsa Marrow").have:GetText(), "-")
+    wow.wait(10)
+    eq(rowOf("Ilsa Marrow").have:GetText(), "1")
+    eq(rowOf("Odo Fenwick").have:GetText(), "-")
+    assert(NoctisLootCouncilCouncil.haveHead:IsShown())
+    rowOf("Vespera Ashward").haveTip.scripts.OnEnter(rowOf("Vespera Ashward").haveTip)
+    eq(GameTooltip.tipLines[1][1], "Best in slot pieces: 7")
+    local narrow = NoctisLootCouncilCouncil.wearsW
+    wow.type("/nlc cancel")
+    wow.type("/nlc biscount off")
+    ns.StartItem(18500, RING, "council")
+    eq(wow.messages("S")[2][11], "g")
+    wow.message("Vespera Ashward", "WHISPER", "B", ns.CouncilSession().sid, "ms", "", "", "", "0,0", "61.2", "2", "7")
+    eq(rowOf("Vespera Ashward").have:GetText(), "")
+    assert(not NoctisLootCouncilCouncil.haveHead:IsShown() and NoctisLootCouncilCouncil.scoreHead:IsShown())
+    assert(NoctisLootCouncilCouncil.wearsW > narrow, "the room goes to what they wear")
+end)
+
+test("the settings' council tab says what the council sees of the candidates' gear", function()
+    local ns = start()
+    wow.type("/nlc options council")
+    local function press(label)
+        for _, f in ipairs(wow.frames) do
+            if f.kind == "Button" and f:IsVisible() and f:GetText() == label then return f:Click() end
+        end
+        error("no button " .. label)
+    end
+    press("Gear score")
+    eq(ns.db.bisCountOff, true)
+    eq(ns.db.gearScoreOff, nil)
+    press("BiS count")
+    eq(ns.db.bisCountOff, nil)
+    eq(ns.db.gearScoreOff, true)
+    press("None")
+    eq(ns.db.bisCountOff, true)
+    press("Both")
+    eq(ns.db.bisCountOff, nil)
+    eq(ns.db.gearScoreOff, nil)
+end)

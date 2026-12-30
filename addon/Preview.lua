@@ -31,23 +31,24 @@ local NAMES = { [VOTIVE] = "Votive Ring", [GLOOM] = "Gloomrunner's Ring", [BREAS
     [SHAWL] = "Shawl of the Seventh Vision", [MACE] = "Deepscar Knucklebreaker", [SHIELD] = "Crystalline Rampart",
     [BELT] = "Frost Giant Belt" }
 -- What the sample raiders wear in a council item's slot (items the client may have to load).
-local WORN = { 12618, 14624, 11926, 22302, 18727, 10041 }
+local WORN = { 12618, 14624, 11926, 22302, 18727, 10041, 15855, 10795, 13098, 19325 }
 
+-- Name, class, gear score, the talent tab most of their points are in, best in slot pieces worn.
 local RAID = {
-    { "Seren Vale", "PRIEST" }, { "Doran Pike", "WARRIOR" }, { "Ilsa Marrow", "WARLOCK" },
-    { "Corvin Dusk", "ROGUE" }, { "Bran Holloway", "PALADIN" }, { "Mira Thornfield", "SHAMAN" },
-    { "Odo Fenwick", "MAGE" }, { "Tobin Ashgrove", "WARRIOR", true }, -- a trial
+    { "Seren Vale", "PRIEST", 60.7, 2, 6 }, { "Doran Pike", "WARRIOR", 62.3, 3, 9 }, { "Ilsa Marrow", "WARLOCK", 61.2, 1, 7 },
+    { "Corvin Dusk", "ROGUE", 61.9, 1, 8 }, { "Bran Holloway", "PALADIN", 58.4, 2, 4 }, { "Mira Thornfield", "SHAMAN", 57.8, 3, 3 },
+    { "Odo Fenwick", "MAGE", 59.1, 2, 5 }, { "Tobin Ashgrove", "WARRIOR", 52.6, 3, 1, trial = true },
 }
 local LEADER = "Seren Vale" -- the loot master where it isn't you
 
 -- A council item's bids: { seconds in, who, "ms"|"os", tag number or nil, note, what they wear },
--- or roll = n for a raider without the addon. Doran and Seren are on the council: bidding main
+-- or roll = n for a raider without the addon (looks = what our addon sees them wearing). Doran and Seren are on the council: bidding main
 -- spec, they sit the vote out.
 local BIDS = {
     [BREAST] = {
         { 3, "Doran Pike", "ms", 1, "Main tank, and the last piece I'm missing", 12618 },
         { 5, "Bran Holloway", "ms", 2, nil, 14624 },
-        { 7, "Tobin Ashgrove", roll = 63 },
+        { 7, "Tobin Ashgrove", roll = 63, looks = "14624" },
         { 9, "Mira Thornfield", "os", 4, "For my off-spec set", 11926 },
     },
     [SHAWL] = {
@@ -60,6 +61,11 @@ local BIDS = {
 local OTHER_BIDS = {
     { 3, "Corvin Dusk", "ms", 2 }, { 5, "Bran Holloway", "ms", 1, "Best in slot for me" },
     { 7, "Tobin Ashgrove", roll = 63 }, { 9, "Mira Thornfield", "os", 4 },
+}
+-- The council member's view: a ring, so both of what everyone wears.
+local RING_BIDS = {
+    { 3, "Bran Holloway", "ms", 2, nil, "15855,10795" }, { 5, "Corvin Dusk", "ms", 3, "Would use it for threat fights", "13098,19325" },
+    { 7, "Tobin Ashgrove", roll = 63, looks = "15855,13098" }, { 9, "Mira Thornfield", "os", 4, nil, "10795,13098" },
 }
 -- The roll the loot master's view opens with: one of each kind, and one that doesn't count.
 local FIRST_ROLL = {
@@ -201,7 +207,7 @@ local function Begin()
     end
     for _, r in ipairs(RAID) do
         local key = ns.NameKey(r[1])
-        members[key] = { name = r[1], key = key, class = r[2], trial = r[3] or nil }
+        members[key] = { name = r[1], key = key, class = r[2], trial = r.trial, score = r[3], tab = r[4], have = r[5] }
     end
     real = { db = ns.db, tonight = ns.tonight }
     ns.previewing = true
@@ -239,8 +245,20 @@ end
 
 local function Bid(s, b)
     if ns.CouncilSession() ~= s or s.phase ~= "bids" then return end
+    local m = members[ns.NameKey(b[2])]
+    m.looks = b.looks
     if b.roll then return Rolls(b[2], b.roll) end
-    Sends(b[2], "B", s.sid, b[3], b[4] and ns.BID_TAGS[b[4]] or "", b[5] or "", "", b[6] and tostring(b[6]) or "")
+    Sends(b[2], "B", s.sid, b[3], b[4] and ns.BID_TAGS[b[4]] or "", b[5] or "", "", b[6] and tostring(b[6]) or "",
+        ns.ScoreText(m.score), m.tab, m.have)
+end
+
+-- What the council is shown of the candidates' gear, by our own settings.
+local function Shown() return (ns.GearScoresOn() and "g" or "") .. (ns.BisCountsOn() and "c" or "") end
+
+-- What our addon would see on a sample raider without the addon, a moment later (Gear.lua).
+function ns.PreviewLook(name, done)
+    local m = members[ns.NameKey(name)]
+    if m then After(1, function() done(m.looks, m.score, m.tab, m.have) end) end
 end
 
 -- The candidate a sample council member votes for: the nth main-spec bidder who isn't on the
@@ -359,13 +377,13 @@ end
 local function Raider()
     local lm = ns.PreviewMember(ns.NameKey(LEADER))
     Told(L["a raider's view. The loot master starts a roll item: Main spec rolls 1-100 for you, Off spec 1-99, and the roll in chat is what counts."])
-    ns.Announce(L["Roll for %s: /roll for main spec, /roll 99 for off spec. %d seconds."]:format(Link(MACE), 30))
+    ns.Announce(L["Roll for %s: /roll for main spec, /roll 99 for off spec. %s."]:format(Link(MACE), ns.Span(30)))
     ns.Receive(lm, "S", ns.NewSession(), Link(MACE), "roll", 30, ns.SecondMainRule() and "2" or "")
     WhenPopupCloses(function()
         After(2, function()
             Told(L["now a council item: tick what fits, add a note if you like, then Main spec or Off spec. Only the loot master and the council see it."])
-            ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %d seconds."]:format(Link(BREAST), 30))
-            ns.Receive(lm, "S", ns.NewSession(), BREAST, "council", 30, LEADER, "Seren Vale,Doran Pike", Link(BREAST))
+            ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %s."]:format(Link(BREAST), ns.Span(30)))
+            ns.Receive(lm, "S", ns.NewSession(), BREAST, "council", 30, LEADER, "Seren Vale,Doran Pike", Link(BREAST), "", "", Shown())
             WhenPopupCloses(function()
                 After(2, function()
                     ns.Announce(L["%s wins %s (council: %s)."]:format("Bran Holloway", Link(BREAST),
@@ -389,12 +407,11 @@ local function Council()
     local lm = ns.PreviewMember(ns.NameKey(LEADER))
     local sid, me = ns.NewSession(), Me()
     Told(L["a council member's view. %s is loot master; bids come in for 15 seconds, then you vote: tick why, then Vote on a row. The other two will disagree, so yours decides."]:format(LEADER))
-    ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %d seconds."]:format(Link(BREAST), 15))
-    ns.Receive(lm, "S", sid, BREAST, "council", 15, LEADER, "Seren Vale,Doran Pike," .. me, Link(BREAST), "", ns.db.multiVote and "m" or "")
+    ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %s."]:format(Link(GLOOM), ns.Span(15)))
+    ns.Receive(lm, "S", sid, GLOOM, "council", 15, LEADER, "Seren Vale,Doran Pike," .. me, Link(GLOOM), "", ns.db.multiVote and "m" or "", Shown())
     local s = ns.CouncilSession()
     if not s or s.sid ~= sid then return end
-    for _, b in ipairs({ { 3, "Bran Holloway", "ms", 2, nil, 14624 }, { 5, "Corvin Dusk", "ms", 3, "Would use it for threat fights", 11926 },
-        { 7, "Tobin Ashgrove", roll = 63 }, { 9, "Mira Thornfield", "os", 4 } }) do
+    for _, b in ipairs(RING_BIDS) do
         After(b[1], function() Bid(s, b) end)
     end
     -- The loot master's addon ends it: the candidate with the most votes, or a roll-off's winner.
@@ -429,7 +446,7 @@ local function Council()
         for _, b in pairs(s.bids) do
             if b.resp == "ms" then ms = ms + 1 end
         end
-        ns.Announce(L["Bids closed for %s: %d main spec. The council has %d minutes."]:format(s.link, ms, 5))
+        ns.Announce(L["Bids closed for %s: %d main spec. The council has %s."]:format(s.link, ms, ns.Span(300)))
         Sends(LEADER, "P", s.sid, "vote", 300)
         CouncilVotes(s, true)
         After(8, function() WaitForYou(90) end)

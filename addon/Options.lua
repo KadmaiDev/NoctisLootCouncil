@@ -1,4 +1,4 @@
--- The settings window: every setting of the addon, with what it does, on five tabs. /nlc alone
+-- The settings window: every setting of the addon, with what it does, on its tabs. /nlc alone
 -- or /nlc options opens it, so does the Settings button on the loot master's window and the
 -- game's Options > AddOns > Noctis Loot. Each click runs the same command a player could type
 -- (ns.RunQuietly), so the two never disagree; the window shows the result instead of chat.
@@ -10,7 +10,7 @@ local ipairs, pairs, type, tostring, tonumber, pcall = ipairs, pairs, type, tost
 local floor, max, ceil = math.floor, math.max, math.ceil
 local concat, sort = table.concat, table.sort
 
-local WIDTH, PAD = 620, 18
+local WIDTH, PAD = 660, 18
 local INNER = WIDTH - 2 * PAD
 local TEXT_W = 330 -- a setting's name and what it does
 local CTRL_X = PAD + TEXT_W + 24 -- its control, at the right
@@ -220,6 +220,46 @@ local function OnOff()
     return { { "on", L["On"] }, { "off", L["Off"] } }
 end
 
+-- Less, what it is now, more, and back to the default: step(-1 or 1), reset(), and state() giving
+-- the text and whether it's been changed.
+local function Stepper(parent, width, step, reset, state)
+    local box = CreateFrame("Frame", nil, parent)
+    box:SetSize(CTRL_W, 24)
+    local function By(n)
+        return function()
+            step(n)
+            Refresh()
+        end
+    end
+    box.less = ns.Button(box, "-", 28, By(-1))
+    box.less:SetPoint("LEFT", box, "LEFT", 0, 0)
+    box.text = ns.Label(box, "GameFontHighlight")
+    box.text:SetWidth(width)
+    box.text:SetJustifyH("CENTER")
+    box.text:SetPoint("LEFT", box.less, "RIGHT", 4, 0)
+    box.more = ns.Button(box, "+", 28, By(1))
+    box.more:SetPoint("LEFT", box.text, "RIGHT", 4, 0)
+    box.default = ns.Button(box, L["Default"], 62, function()
+        reset()
+        Refresh()
+    end, "ghost")
+    box.default:SetPoint("LEFT", box.more, "RIGHT", 8, 0)
+    function box:Update()
+        local text, changed = state()
+        self.text:SetText(text)
+        self.default:SetShown(changed)
+    end
+    return box
+end
+
+-- Whether best in slot is shown: on the windows' tab and on the raider's page.
+local function BisChoice(p)
+    return Choice(p, OnOff(), function() return ns.BisOn() and "on" or "off" end, function(v) ns.RunQuietly("bis", v) end)
+end
+local function BisSetting(lay, control)
+    lay.Setting(L["Best in slot"], L["Marks what Wowhead's class guides call best in slot, and for which specs: on item tooltips, the loot pop-up and the loot windows. Tier tokens count as their pieces."], control)
+end
+
 ---------------------------------------------------------------------------
 -- Council
 ---------------------------------------------------------------------------
@@ -275,7 +315,16 @@ local function BuildCouncil()
     p.all = Choice(p, OnOff(),
         function() return ns.CouncilAll() and "on" or "off" end,
         function(v) ns.RunQuietly("councilall", v) end)
-    p.widgets = { p.source, p.input, p.add, p.reread, p.multi, p.all }
+    p.scores = Choice(p, { { "both", L["Both"] }, { "score", L["Gear score"] }, { "count", L["BiS count"] }, { "none", L["None"] } },
+        function()
+            if ns.GearScoresOn() then return ns.BisCountsOn() and "both" or "score" end
+            return ns.BisCountsOn() and "count" or "none"
+        end,
+        function(v)
+            ns.RunQuietly("gearscore", (v == "both" or v == "score") and "on" or "off")
+            ns.RunQuietly("biscount", (v == "both" or v == "count") and "on" or "off")
+        end)
+    p.widgets = { p.source, p.input, p.add, p.reread, p.multi, p.all, p.scores }
     p.Fill = function(lay)
         local council, from = ns.Council()
         local list = from == "set" or ownList
@@ -332,6 +381,8 @@ local function BuildCouncil()
         lay.Setting(L["Council for every item"], L["On: every item goes to the council unless it's marked as a roll item. Off: only council items do. On items you run as loot master, on this character."], p.all)
         lay.Next()
         lay.Setting(L["Candidates each may vote for"], L["One each, or as many as they like: the most votes still wins. On items you run as loot master."], p.multi)
+        lay.Next()
+        lay.Setting(L["Candidates' gear"], L["What the council sees beside the pieces it would replace: a gear score (the average item level of everything they wear) and how many pieces they already have that are best in slot for their spec. On items you run as loot master."], p.scores)
         lay.Next()
         lay.Note(p.note(2), L["A council member who's a candidate for an item doesn't vote on it. Votes need a reason, from the guild's rules."])
     end
@@ -446,8 +497,46 @@ local function BuildRolls()
 end
 
 ---------------------------------------------------------------------------
+-- Timers
+---------------------------------------------------------------------------
+local TIMER_TEXT = {
+    roll = L["How long the raid has to roll, in a roll-off and a re-rolled tie too."],
+    bids = L["How long raiders have to say whether they want a council item."],
+    vote = L["The longest the council takes to vote. It ends sooner once everyone has voted; if time runs out first, the most votes win."],
+    warning = L["How long before the end of a roll or of council bids raid chat is reminded."],
+}
+
+local function BuildTimers()
+    local p = NewPage("timers")
+    p.widgets = {}
+    for i, t in ipairs(ns.TIMERS) do
+        p.widgets[i] = Stepper(p, 96,
+            function(by) ns.SetTimer(t.key, ns.TimerSet(t.key) + by * t.step) end,
+            function() ns.SetTimer(t.key) end,
+            function()
+                local v = ns.TimerSet(t.key)
+                return v == 0 and L["Off"] or ns.Span(v), v ~= t.default
+            end)
+    end
+    p.Fill = function(lay)
+        for i, t in ipairs(ns.TIMERS) do
+            lay.Setting(t.label, TIMER_TEXT[t.key], p.widgets[i])
+            lay.Next()
+        end
+        lay.Note(p.note(1), L["For the items you run as loot master, from the next one on. The pop-up's and the council's clocks follow yours, whatever they have set. Any time between, typed: /nlc timers roll 45."])
+    end
+end
+
+---------------------------------------------------------------------------
 -- Windows
 ---------------------------------------------------------------------------
+local function SizeStepper(p)
+    return Stepper(p, 56,
+        function(by) ns.RunQuietly("scale", tostring(floor(ns.WindowScale() * 100 + 0.5) + by * 10)) end,
+        function() ns.RunQuietly("scale", "default") end,
+        function() return ("%d%%"):format(floor(ns.WindowScale() * 100 + 0.5)), ns.db.scale ~= nil end)
+end
+
 local function BuildWindows()
     local p = NewPage("windows")
     p.popup = Choice(p, OnOff(), function() return ns.db.popupOff and "off" or "on" end,
@@ -455,44 +544,21 @@ local function BuildWindows()
     p.auto = Choice(p, { { "on", L["By itself"] }, { "off", L["When I ask"] } },
         function() return ns.db.autoOpenOff and "off" or "on" end,
         function(v) ns.RunQuietly("autoopen", v) end)
-    -- Size: smaller, the size, bigger, default.
-    p.size = CreateFrame("Frame", nil, p)
-    p.size:SetSize(CTRL_W, 24)
-    local function Step(by)
-        return function()
-            local pct = floor(ns.WindowScale() * 100 + 0.5) + by
-            ns.RunQuietly("scale", tostring(pct))
-            Refresh()
-        end
-    end
-    p.smaller = ns.Button(p.size, "-", 28, Step(-10))
-    p.smaller:SetPoint("LEFT", p.size, "LEFT", 0, 0)
-    p.sizeText = ns.Label(p.size, "GameFontHighlight")
-    p.sizeText:SetWidth(56)
-    p.sizeText:SetJustifyH("CENTER")
-    p.sizeText:SetPoint("LEFT", p.smaller, "RIGHT", 4, 0)
-    p.bigger = ns.Button(p.size, "+", 28, Step(10))
-    p.bigger:SetPoint("LEFT", p.sizeText, "RIGHT", 4, 0)
-    p.sizeDefault = ns.Button(p.size, L["Default"], 70, function()
-        ns.RunQuietly("scale", "default")
-        Refresh()
-    end, "ghost")
-    p.sizeDefault:SetPoint("LEFT", p.bigger, "RIGHT", 10, 0)
-    function p.size:Update()
-        p.sizeText:SetText(("%d%%"):format(floor(ns.WindowScale() * 100 + 0.5)))
-        p.sizeDefault:SetShown(ns.db.scale ~= nil)
-    end
-    p.widgets = { p.popup, p.auto, p.size }
+    p.size = SizeStepper(p)
+    p.bis = BisChoice(p)
+    p.widgets = { p.popup, p.auto, p.size, p.bis }
     if ns.ShowRaidCheck then -- the raid tools are on
         p.check = Choice(p, { { "on", L["Mine"] }, { "any", L["Anyone's"] }, { "off", L["When I ask"] } },
             function() return ns.db.raidCheckOff and "off" or ns.db.raidCheckAny and "any" or "on" end,
             function(v) ns.RunQuietly("raidcheck", "ready " .. v) end)
-        p.widgets[4] = p.check
+        p.widgets[#p.widgets + 1] = p.check
     end
     p.Fill = function(lay)
         lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
         lay.Next()
         lay.Setting(L["Loot master's window"], L["Opens when you loot a boss as loot master. /nlc show opens it any time."], p.auto)
+        lay.Next()
+        BisSetting(lay, p.bis)
         lay.Next()
         if p.check then
             lay.Setting(L["Raid check"], L["Who is missing raid buffs, a flask or food, or needs a repair. Opens by itself on a ready check, yours or anyone's; /nlc raidcheck opens it any time."], p.check)
@@ -675,38 +741,17 @@ local function BuildRaider()
     local p = NewPage("raider")
     p.popup = Choice(p, OnOff(), function() return ns.db.popupOff and "off" or "on" end,
         function(v) ns.RunQuietly("popup", v) end)
-    p.size = CreateFrame("Frame", nil, p)
-    p.size:SetSize(CTRL_W, 24)
-    local function Step(by)
-        return function()
-            ns.RunQuietly("scale", tostring(floor(ns.WindowScale() * 100 + 0.5) + by))
-            Refresh()
-        end
-    end
-    local smaller = ns.Button(p.size, "-", 28, Step(-10))
-    smaller:SetPoint("LEFT", p.size, "LEFT", 0, 0)
-    local text = ns.Label(p.size, "GameFontHighlight")
-    text:SetWidth(56)
-    text:SetJustifyH("CENTER")
-    text:SetPoint("LEFT", smaller, "RIGHT", 4, 0)
-    local bigger = ns.Button(p.size, "+", 28, Step(10))
-    bigger:SetPoint("LEFT", text, "RIGHT", 4, 0)
-    local default = ns.Button(p.size, L["Default"], 70, function()
-        ns.RunQuietly("scale", "default")
-        Refresh()
-    end, "ghost")
-    default:SetPoint("LEFT", bigger, "RIGHT", 10, 0)
-    function p.size:Update()
-        text:SetText(("%d%%"):format(floor(ns.WindowScale() * 100 + 0.5)))
-        default:SetShown(ns.db.scale ~= nil)
-    end
+    p.size = SizeStepper(p)
+    p.bis = BisChoice(p)
     -- Off is the default (auto), which is off for anyone who isn't an officer.
     p.logging = Choice(p, { { "on", L["On in raids"] }, { "auto", L["Off"] } },
         function() return ns.db.logging == true and "on" or "auto" end,
         function(v) ns.RunQuietly("logging", v) end)
-    p.widgets = { p.popup, p.size, p.logging, InviteWidgets(p, "NoctisLootCouncilOptionsRaiderInviteWords") }
+    p.widgets = { p.popup, p.bis, p.size, p.logging, InviteWidgets(p, "NoctisLootCouncilOptionsRaiderInviteWords") }
     p.Fill = function(lay)
         lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
+        lay.Next()
+        BisSetting(lay, p.bis)
         lay.Next()
         lay.Setting(L["Window size"], L["The size of this addon's windows. Default: EllesmereUI's window scale if you use it, else 100%."], p.size)
         lay.Next()
@@ -728,6 +773,7 @@ end
 local TABS = {
     { "council", L["Council"], BuildCouncil },
     { "rolls", L["Rolls"], BuildRolls },
+    { "timers", L["Timers"], BuildTimers },
     { "windows", L["Windows"], BuildWindows },
     { "recording", L["Recording"], BuildRecording },
     { "milestones", L["Milestones"], BuildMilestones },
@@ -836,7 +882,7 @@ function ns.OptionsChanged() Refresh() end
 ns.Command("options", function(text)
     text = (text or ""):lower()
     ns.ShowOptions(text ~= "" and text or nil) -- a tab it doesn't know opens the one last open
-end, L["[council|rolls|windows|recording|milestones|invites]: the settings window (/nlc alone opens it too)"])
+end, L["[council|rolls|timers|windows|recording|milestones|invites]: the settings window (/nlc alone opens it too)"])
 ns.Command("settings", function(text) ns.ShowOptions(text ~= "" and text:lower() or nil) end)
 
 ---------------------------------------------------------------------------

@@ -92,7 +92,7 @@ test("council item: tags and a note, and Main spec sends the bid to the loot mas
     wow.message("Seren Vale", "RAID", "S", 201, 18000, "council", 30, "Seren Vale", "Seren Vale,Doran Pike", SASH)
     assert(popup():IsShown())
     assert(popup().note:IsShown())
-    eq(popup().info:GetText(), "For the council; shown with the award if you win.", "no upgrade % for the raider to lean on")
+    eq(popup().info:GetText(), "Also sent: what you wear.", "no upgrade % for the raider to lean on")
     popup().chips[1]:SetChecked(true) -- BIS
     popup().chips[3]:SetChecked(true) -- Sidegrade
     popup().note:SetText("first upgrade in weeks")

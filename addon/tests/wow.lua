@@ -12,7 +12,7 @@ local KNOWN_EVENTS = {
     CHAT_MSG_ADDON = true, PLAYER_ENTERING_WORLD = true, TRAIT_CONFIG_UPDATED = true,
     GUILD_ROSTER_UPDATE = true, PLAYER_GUILD_UPDATE = true, GROUP_ROSTER_UPDATE = true, PARTY_LEADER_CHANGED = true, ENCOUNTER_START = true, LOOT_CLOSED = true,
     PARTY_LOOT_METHOD_CHANGED = true, PLAYER_REGEN_ENABLED = true, READY_CHECK = true, CHAT_MSG_WHISPER = true,
-    ADDON_ACTION_BLOCKED = true,
+    ADDON_ACTION_BLOCKED = true, INSPECT_READY = true,
 }
 
 -- A secret value: issecretvalue says so, and using it the ways the game forbids throws.
@@ -217,10 +217,58 @@ function M.load(files, addonName)
         local d = M.durability[slot]
         if d then return d[1], d[2] end
     end
-    GetInventoryItemLink = function(unit, slot) if unit == "player" then return M.gear[slot] end end
+    -- Anyone else's gear (`gear` on their member table) can be read only once the game has it: after
+    -- NotifyInspect and INSPECT_READY, and until someone else is inspected. M.unloaded: links the
+    -- client hasn't loaded yet, by item ID. M.inspects: the names asked about. `far`: out of reach;
+    -- `shy`: the game never answers.
+    M.inspects, M.inspected, M.unloaded, M.levels = {}, nil, {}, {}
+    UnitGUID = function(unit) local u = Unit(unit) return u and ("Player-4170-" .. u[1] .. u[2]) end
+    local function GearOf(unit)
+        if unit == "player" then return M.gear end
+        local u = Unit(unit)
+        return u and M.inspected == UnitGUID(unit) and u.gear or {}
+    end
+    GetInventoryItemID = function(unit, slot)
+        local link = GearOf(unit)[slot]
+        return link and tonumber(link:match("item:(%d+)"))
+    end
+    GetInventoryItemLink = function(unit, slot)
+        if not M.unloaded[GetInventoryItemID(unit, slot)] then return GearOf(unit)[slot] end
+    end
+    CanInspect = function(unit) local u = Unit(unit) return u ~= nil and not u.far and not u.offline end
+    NotifyInspect = function(unit)
+        local u, guid = Unit(unit), UnitGUID(unit)
+        M.inspects[#M.inspects + 1] = u[1] .. " " .. u[2]
+        if u.shy then return end
+        C_Timer.After(0.3, function()
+            M.inspected = guid
+            M.fire("INSPECT_READY", guid)
+        end)
+    end
+    -- Talents: points in each tab, { 31, 20, 0 }, on the player's or a member's table. One node a
+    -- tab, its column saying which, as on Forever.
+    local function TalentsOf(config)
+        if config == 7 then return M.player.talents end
+        for _, u in ipairs(M.group) do
+            if config == -1 and M.inspected == "Player-4170-" .. u[1] .. u[2] then return u.talents end
+        end
+    end
+    C_Traits = {
+        GetConfigsByType = function(kind) return kind == 4 and M.player.talents and { 7 } or {} end,
+        GetConfigInfo = function(config) return TalentsOf(config) and { treeIDs = { 1100 } } or nil end,
+        GetTreeNodes = function() return { 1, 2, 3 } end,
+        GetNodeInfo = function(config, node)
+            return { ID = node, posX = 600 + (node - 1) * 2800, currentRank = TalentsOf(config)[node], ranksPurchased = 0 }
+        end,
+        HasValidInspectData = function() return M.inspected ~= nil and TalentsOf(-1) ~= nil end,
+    }
     RANDOM_ROLL_RESULT = "%s rolls %d (%d-%d)"
     SlashCmdList = {}
-    Enum = { LootSlotType = { None = 0, Item = 1, Money = 2, Currency = 3 }, LootMethod = { Freeforall = 0, Masterlooter = 2, Group = 3 } }
+    -- Interface code of the game's own: what's added to a tooltip once it has built an item's.
+    local afterItem = {}
+    TooltipDataProcessor = { AddTooltipPostCall = function(kind, fn) if kind == 0 then afterItem[#afterItem + 1] = fn end end }
+    M.afterItem = afterItem
+    Enum = { TooltipDataType = { Item = 0 }, TraitConfigType = { CamelotCombat = 4 }, LootSlotType = { None = 0, Item = 1, Money = 2, Currency = 3 }, LootMethod = { Freeforall = 0, Masterlooter = 2, Group = 3 } }
     -- The master looter: M.masterLooter = { party = n } or { raid = n } (Forever's IDs).
     -- Without one, the loot method is M.lootMethod. M.lootUnreadable: the game won't say.
     M.masterLooter, M.lootMethod, M.lootUnreadable = nil, Enum.LootMethod.Freeforall, nil
@@ -315,6 +363,7 @@ function M.load(files, addonName)
             if e then return id, e[1], e[2], e[3], 134400, e.class or 4, e.sub or 1 end
             return id
         end,
+        GetDetailedItemLevelInfo = function(link) return M.levels[tonumber(tostring(link):match("item:(%d+)"))] end,
         GetItemStats = function(link)
             local id = tonumber(tostring(link):match("item:(%d+)"))
             local s = id and M.stats[id]
@@ -462,8 +511,11 @@ function M.load(files, addonName)
     function frameMethods:SetHyperlink(link)
         assert(type(link) == "string" and link:match("^item:%d"), "not an item link: " .. tostring(link))
         self.link = link
+        self.tipLines = self.tipLines or {}
+        for _, fn in ipairs(M.afterItem) do fn(self, { type = 0, id = tonumber(link:match("%d+")) }) end
     end
     function frameMethods:SetOwner(owner) self.owner, self.tipLines = owner, {} end
+    function frameMethods:IsForbidden() return false end
     -- A tooltip's own lines: { text } or { left, right }.
     function frameMethods:AddLine(text) self.tipLines[#self.tipLines + 1] = { text } end
     function frameMethods:AddDoubleLine(left, right) self.tipLines[#self.tipLines + 1] = { left, right } end

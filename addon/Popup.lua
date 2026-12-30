@@ -21,6 +21,7 @@ local INNER = WIDTH - 2 * PAD
 -- what to do, the tags and the note; the buttons, a line of small print and the time bar hang
 -- from the bottom.
 local Y_ITEM, Y_WEAR, Y_BODY = -ns.HEADER - 14, -ns.HEADER - 66, -ns.HEADER - 92
+local BIS_H = 20 -- the line about best in slot, between the item and what you wear, when there is one
 local FOOT = 50 -- under the buttons: the small print and the bar
 local HEIGHT = -Y_BODY + 30 + FOOT
 local WON_HEIGHT = 56 -- the note for someone who's won tonight, above the buttons
@@ -100,8 +101,11 @@ local function Choose(resp)
         local p = o.acks and C_Timer and C_Timer.After and { sid = o.sid, resp = resp, ends = o.ends, lm = o.lm } or nil
         pending = p
         -- The empty field is where 0.1.0 sent an upgrade %, kept so its council windows still read the rest.
+        -- With what we wear, and our gear score and best in slot count if the loot master shows the
+        -- council those (Gear.lua).
         local missed = ns.SendTo(names, "B", o.sid, resp, resp == "pass" and "" or Tags(), resp == "pass" and "" or note,
-            "", ns.WornIDs(o.link))
+            "", ns.MyGear(o.link, o.want))
+        if not missed and resp ~= "pass" then ns.GearSent(o.sid) end
         if missed and pending == p then pending = nil end
         -- Not everyone got it privately: a roll is a bid everyone's addon reads, without the
         -- tags and note (kept private), as if bidding without the addon.
@@ -144,11 +148,27 @@ local function ShowWorn(link)
         if id then
             cell.id = id
             cell:ClearAllPoints()
-            cell:SetPoint("TOPLEFT", f, "TOPLEFT", PAD + x + (i - 1) * (w + 6), Y_WEAR)
+            cell:SetPoint("TOPLEFT", f, "TOPLEFT", PAD + x + (i - 1) * (w + 6), Y_WEAR - f.down)
             cell:SetWidth(w)
             cell.text:SetText(id == 0 and L["nothing"] or ns.ItemText(ItemLink(id)))
         end
     end
+end
+
+-- Everything under the item, `down` lower than usual. Returns the tags' rows.
+local function Place(f, down)
+    f.down = down
+    local function At(widget, y)
+        widget:ClearAllPoints()
+        widget:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, y - down)
+    end
+    At(f.wearLabel, Y_WEAR)
+    At(f.won, Y_BODY)
+    At(f.banner, Y_BODY)
+    At(f.chipsLabel, Y_BODY - 76)
+    local rows = ns.FlowChips(f.chips, f, PAD, Y_BODY - 94 - down, INNER)
+    At(f.note, Y_BODY - 94 - rows * 30 - 2)
+    return rows
 end
 
 local function CreateWindow()
@@ -173,8 +193,11 @@ local function CreateWindow()
     f.sub:SetPoint("TOPLEFT", f.item, "BOTTOMLEFT", 0, -5)
     f.sub:SetWidth(INNER - 50)
     f.sub:SetWordWrap(false)
+    f.bis = ns.Label(f, "GameFontHighlightSmall")
+    f.bis:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, Y_WEAR)
+    f.bis:SetWidth(INNER)
+    f.bis:SetWordWrap(false)
     f.wearLabel = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
-    f.wearLabel:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, Y_WEAR)
     f.wearLabel:SetText(L["You wear"])
     f.worn = {}
     for i = 1, 2 do
@@ -190,7 +213,6 @@ local function CreateWindow()
     end
     -- A roll for a raider who's won a main-spec item tonight: they can still roll, after others.
     f.won = ns.Panel(f, "running")
-    f.won:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, Y_BODY)
     f.won:SetSize(INNER, WON_HEIGHT)
     f.won.text = ns.Label(f.won, "GameFontHighlightSmall")
     f.won.text:SetPoint("TOPLEFT", f.won, "TOPLEFT", 10, -8)
@@ -198,7 +220,6 @@ local function CreateWindow()
     f.won.text:SetJustifyH("LEFT")
     -- A council item: its banner, what to do, the tags and a note.
     f.banner = ns.Panel(f, "warn")
-    f.banner:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, Y_BODY)
     f.banner:SetSize(INNER, 28)
     f.banner.text = ns.Label(f.banner, "GameFontHighlightSmall", ns.C.amber)
     f.banner.text:SetPoint("LEFT", f.banner, "LEFT", 10, 0)
@@ -209,16 +230,13 @@ local function CreateWindow()
     f.how:SetWidth(INNER)
     f.how:SetText(L["Say whether you want it. The council decides; nobody rolls unless it ends in a roll-off."])
     f.chipsLabel = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
-    f.chipsLabel:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, Y_BODY - 76)
-    f.chipsLabel:SetText(L["For the council (optional)"])
+    f.chipsLabel:SetText(L["For the council (optional; shown if you win)"])
     f.chips = {}
     for i, tag in ipairs(ns.BID_TAGS) do f.chips[i] = ns.Chip(f, tag) end
-    local rows = ns.FlowChips(f.chips, f, PAD, Y_BODY - 94, INNER)
-    local noteY = Y_BODY - 94 - rows * 30 - 2
     f.note = ns.Input(f, "NoctisLootCouncilPopupNote", INNER, L["Anything else, e.g. last piece of my set"])
-    f.note:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, noteY)
     f.note:SetMaxLetters(ns.NOTE_MAX)
-    f.councilHeight = -noteY + 26 + 12 + 30 + FOOT
+    local rows = Place(f, 0)
+    f.councilHeight = -(Y_BODY - 94 - rows * 30 - 2) + 26 + 12 + 30 + FOOT
     -- The answer.
     local w = floor((INNER - 12) / 3)
     f.ms = ns.Button(f, L["Main spec"], w, function() Choose("ms") end, "primary")
@@ -256,7 +274,13 @@ local function Show(o)
         f.won.text:SetText(L["You've won %s tonight. You can still roll main spec: those who haven't won one yet come first."]:format(ns.ItemText(won.link or "")))
     end
     f.won:SetShown(won and true or false)
-    f:SetHeight(council and f.councilHeight or HEIGHT + (won and WON_HEIGHT + 12 or 0))
+    -- Best in slot, if a guide says so for our class: gold for our own spec.
+    local bis, ours = ns.BisForMe(o.id or o.link)
+    local c = ours and ns.C.gold or ns.C.dim
+    f.bis:SetText(bis or "")
+    f.bis:SetTextColor(c[1], c[2], c[3])
+    Place(f, bis and BIS_H or 0)
+    f:SetHeight((council and f.councilHeight or HEIGHT + (won and WON_HEIGHT + 12 or 0)) + f.down)
     f.what:SetText(council and L["Council item"] or o.open and L["Open roll"] or L["Roll"])
     f.ms:SetText(o.open and L["Roll"] or L["Main spec"])
     f.os:SetShown(not o.open)
@@ -269,7 +293,10 @@ local function Show(o)
     ShowWorn(o.link)
     local known = ns.db.items[o.id or ns.ItemID(o.link) or 0]
     f.banner.text:SetText(L["Council item"] .. (council and known and known.note and " · " .. known.note or ""))
-    f.info:SetText(council and L["For the council; shown with the award if you win."]
+    local sees = { L["what you wear"] }
+    if council and o.want.scores then sees[#sees + 1] = L["your gear score"] end
+    if council and o.want.counts then sees[#sees + 1] = L["your BiS count"] end
+    f.info:SetText(council and L["Also sent: %s."]:format(concat(sees, ", "))
         or o.open and L["Highest roll wins. It isn't a main-spec win."] or L["Or type /roll (main spec) or /roll 99 (off spec)."])
     f.banner:SetShown(council)
     f.how:SetShown(council)
@@ -284,13 +311,14 @@ local function Show(o)
     Countdown()
 end
 
-ns.OnMessage("S", function(m, sid, a, b, c, d, e, f, g)
+ns.OnMessage("S", function(m, sid, a, b, c, d, e, f, g, _, i)
     if not ns.MayRunLoot(m.unit) then return end
     if pending and tonumber(sid) ~= pending.sid then DropPending() end -- another item now
     if ns.db.popupOff then return end
     -- A roll:    sid, link, "roll", seconds, "2" when the second main spec rule is on (1.0) or
     --            "open" for an open roll (1.3)
-    -- A council: sid, itemID, "council", seconds, loot master, council names, link (may be missing)
+    -- A council: sid, itemID, "council", seconds, loot master, council names, link (may be missing),
+    --            "k", "m", "g" (Council.lua's SendSession)
     -- A council's bids go to the loot master it names, so that must be who sent it.
     if b == "council" and ns.NameKey(d) ~= m.key then return end
     local o
@@ -300,7 +328,7 @@ ns.OnMessage("S", function(m, sid, a, b, c, d, e, f, g)
         local names = {}
         for n in (e or ""):gmatch("[^,]+") do names[#names + 1] = n end
         o = { sid = tonumber(sid), id = tonumber(a), kind = "council", total = tonumber(c) or 30, lm = d, council = names,
-            acks = g == "k" or nil }
+            acks = g == "k" or nil, want = ns.WantedGear(i) }
         o.link = ItemLink(o.id, f)
     end
     if o and o.sid then

@@ -16,6 +16,7 @@ local LEFT_W = 590                         -- the drops' cards
 local RIGHT_X = PAD + LEFT_W + 16          -- where the running roll starts
 local RIGHT_W = WIDTH - RIGHT_X - PAD
 local ROW_H = 22                           -- a line of the roll's table
+local BIS_W = 200                          -- the most room a drop's best in slot flag takes
 
 local frame
 local dropRows, rollRows = {}, {}
@@ -267,6 +268,12 @@ local function RefreshDrops()
             row.item:SetText(link)
             row.icon:SetItem(drop.link)
             row.state:SetText((drop.boss and drop.boss .. " · " or "") .. state)
+            -- A flag for the classes a guide calls it best for; the item's tooltip has their specs.
+            local bis = ns.BisClasses(drop.id)
+            row.bis:SetText(bis and L["BiS: %s"]:format(bis) or "")
+            local w = bis and math.min(row.bis:GetStringWidth() or 0, BIS_W) or 0
+            row.bis:SetWidth(bis and w + 1 or 1)
+            row.state:SetWidth(LEFT_W - 58 - (bis and w + 12 or 0))
             local idle = kind ~= "running" and kind ~= "done"
             row.start:SetShown(idle)
             row.other:SetShown(idle)
@@ -520,6 +527,10 @@ local function CreateWindow()
         row.state:SetPoint("TOPLEFT", row, "TOPLEFT", 50, -29)
         row.state:SetWidth(LEFT_W - 58)
         row.state:SetWordWrap(false)
+        row.bis = ns.Label(row, "GameFontHighlightSmall", ns.C.gold)
+        row.bis:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -29)
+        row.bis:SetJustifyH("RIGHT")
+        row.bis:SetWordWrap(false)
         dropRows[i] = row
     end
     local hint = ns.Label(pane, "GameFontDisableSmall", ns.C.faint)

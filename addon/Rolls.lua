@@ -28,7 +28,6 @@ local time, tonumber, tostring, type, ipairs, pairs = time, tonumber, tostring, 
 local sort, concat = table.sort, table.concat
 local Plain = ns.Plain
 
-local DURATION = 30      -- seconds to roll
 local NIGHT = 12 * 3600  -- a win counts as tonight's for this long (or until /nlc newnight)
 local MS, OS = 100, 99   -- the top of each kind of roll
 
@@ -37,10 +36,9 @@ local function TierName(tier)
     return tier == 1 and L["main spec"] or tier == 2 and L["second main spec"] or L["off spec"]
 end
 
-local WARN = 10          -- seconds left when raid chat is reminded
 local CHAT_MAX = 255     -- the longest line raid chat takes
 
--- The roll running now: { link, id, sid, round, tied = { [key] = true }|nil, rolls = { [key] = entry },
+-- The roll running now: { link, id, sid, round, seconds = how long a round lasts (Timers.lua), tied = { [key] = true }|nil, rolls = { [key] = entry },
 -- only = { [key] = true }|nil (a roll-off: only these count, all as equals), open = true|nil (an
 -- open roll: anyone, all as equals), onAward = fn|nil }
 local current
@@ -186,17 +184,18 @@ end
 local function Schedule(r)
     token = token + 1
     local mine = token
-    r.ends = time() + DURATION
+    r.ends = time() + r.seconds
     Changed()
     if C_Timer and C_Timer.After then
-        if r.round == 1 then
-            C_Timer.After(DURATION - WARN, function()
+        local at, left = ns.Reminder(r.seconds)
+        if r.round == 1 and at then
+            C_Timer.After(at, function()
                 if current == r and token == mine then
-                    ns.Announce(L["%d seconds left to roll for %s."]:format(WARN, r.link))
+                    ns.Announce(L["%s left to roll for %s."]:format(ns.Span(left), r.link))
                 end
             end)
         end
-        C_Timer.After(DURATION, function()
+        C_Timer.After(r.seconds, function()
             if current == r and token == mine then Finish() end
         end)
     end
@@ -395,9 +394,9 @@ Finish = function()
         r.tied[e.key] = true
         names[#names + 1] = e.name
     end
-    AnnounceNames(L["Tie for %s: %s. Roll again, %d seconds."]:format(r.link, concat(names, ", "), DURATION),
-        L["Tie for %s. Roll again if you're named below, %d seconds:"]:format(r.link, DURATION), names)
-    if r.sid then ns.Broadcast("P", r.sid, "tie", DURATION) end -- still going, for other loot masters' addons
+    AnnounceNames(L["Tie for %s: %s. Roll again, %s."]:format(r.link, concat(names, ", "), ns.Span(r.seconds)),
+        L["Tie for %s. Roll again if you're named below, %s:"]:format(r.link, ns.Span(r.seconds)), names)
+    if r.sid then ns.Broadcast("P", r.sid, "tie", r.seconds) end -- still going, for other loot masters' addons
     Schedule(r)
 end
 
@@ -492,18 +491,20 @@ end
 function ns.StartRoll(id, link, opts)
     if current or ns.OtherLoot() then return false end
     opts = opts or {}
-    current = { id = id, link = link, round = 1, rolls = {}, sid = ns.NewSession(), only = opts.only, open = opts.open,
+    local seconds = ns.Timer("roll")
+    local span = ns.Span(seconds)
+    current = { id = id, link = link, round = 1, seconds = seconds, rolls = {}, sid = ns.NewSession(), only = opts.only, open = opts.open,
         onAward = opts.onAward, onNobody = opts.onNobody, onCancel = opts.onCancel, drop = opts.drop }
     if opts.only then
-        AnnounceNames(L["Roll-off for %s between %s: /roll. %d seconds."]:format(link, concat(opts.names, ", "), DURATION),
-            L["Roll-off for %s: /roll if you're named below, %d seconds:"]:format(link, DURATION), opts.names)
+        AnnounceNames(L["Roll-off for %s between %s: /roll. %s."]:format(link, concat(opts.names, ", "), span),
+            L["Roll-off for %s: /roll if you're named below, %s:"]:format(link, span), opts.names)
     elseif opts.open then
-        ns.Announce(L["Open roll for %s: /roll, the highest wins. Everyone counts the same, and it isn't a main-spec win. %d seconds."]:format(link, DURATION))
-        ns.Broadcast("S", current.sid, link, "roll", DURATION, "open")
+        ns.Announce(L["Open roll for %s: /roll, the highest wins. Everyone counts the same, and it isn't a main-spec win. %s."]:format(link, span))
+        ns.Broadcast("S", current.sid, link, "roll", seconds, "open")
     else
-        ns.Announce(L["Roll for %s: /roll for main spec, /roll 99 for off spec. %d seconds."]:format(link, DURATION))
+        ns.Announce(L["Roll for %s: /roll for main spec, /roll 99 for off spec. %s."]:format(link, span))
         -- The 5th field says the second main spec rule is on, so raiders who've won tonight are told.
-        ns.Broadcast("S", current.sid, link, "roll", DURATION, ns.SecondMainRule() and "2" or "")
+        ns.Broadcast("S", current.sid, link, "roll", seconds, ns.SecondMainRule() and "2" or "")
     end
     Schedule(current)
     return true

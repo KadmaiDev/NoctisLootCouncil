@@ -1,6 +1,7 @@
 -- The council window: what the council sees while it decides a council item (the mockup's
 -- "What the council sees"). Main-spec bids are the candidates; under each, the tags and note
--- from their pop-up. Columns: what they wear now, what they've won before
+-- from their pop-up, and whether a guide calls the item best for them. Columns: what they wear now
+-- (both rings, both trinkets), their gear score and how many best in slot pieces they have, unless the loot master has those off, what they've won before
 -- tonight (from this addon's own loot log) and the votes. Once voting starts, a line under each
 -- candidate says who voted for them and why, as the votes come in, whether or not you've voted
 -- yourself. Off-spec bids are listed below.
@@ -15,16 +16,19 @@ local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
 
-local ipairs, pairs, time, floor, ceil, concat, type, tostring = ipairs, pairs, time, math.floor, math.ceil, table.concat, type, tostring
+local ipairs, pairs, time, floor, ceil, concat, type, tostring, select = ipairs, pairs, time, math.floor, math.ceil, table.concat, type, tostring, select
 
-local WIDTH, HEIGHT = 800, 640                  -- with ROWS rows of ROW_H
+local WIDTH, HEIGHT = 940, 640                  -- with ROWS rows of ROW_H
 local PAD = 16
 local ROWS = 8
 local ROW_H = 40
 local VOTE_H = 54                               -- a row's from the vote on, with the line of who voted for them.
                                                 -- All at once, so no Vote button moves as votes come in
 local TABLE_Y = -ns.HEADER - 96                 -- the candidates' table, from the window's top
-local COLS = { name = 10, wears = 190, earlier = 400, votes = 596, button = 632 } -- from the table's left
+local COLS = { name = 10, wears = 190, earlier = 574, votes = 736, button = 772 } -- from the table's left
+local NUMBER_W = 46                             -- the gear score's column and the best in slot count's, left of
+                                                -- `earlier`, each only when it's shown; what they wear has the rest
+local BIS_H = 18                                -- the line saying who it's best in slot for, when there is one
 
 local frame, rows = nil, {}
 local tick = 0
@@ -138,6 +142,61 @@ local function VotersTip(self)
     tip:Show()
 end
 
+-- A candidate's gear score or best in slot count under the mouse: what it is.
+local function NumberTip(self, title, text)
+    local tip = GameTooltip
+    if not tip then return end
+    local gold, dim = ns.C.gold, ns.C.dim
+    tip:SetOwner(self, "ANCHOR_RIGHT")
+    tip:AddLine(title, gold[1], gold[2], gold[3])
+    tip:AddLine(text, dim[1], dim[2], dim[3], true)
+    tip:Show()
+end
+local function ScoreTip(self)
+    local b = self.row.bid
+    if b and b.score then NumberTip(self, L["Gear score %s"]:format(ns.ScoreText(b.score)), L["The average item level of everything they have on."]) end
+end
+local function CountTip(self)
+    local b = self.row.bid
+    if b and b.have then
+        NumberTip(self, L["Best in slot pieces: %d"]:format(b.have), L["How many of the pieces they have on Wowhead's guides call best in slot for their spec (%s)."]:format(ns.BIS_DATE))
+    end
+end
+
+-- The columns for this session: the gear score, the best in slot count, both or neither, and what's
+-- left for what they wear now.
+local function Columns(scores, counts)
+    local shape = (scores and "g" or "") .. (counts and "c" or "")
+    if frame.shape == shape then return end
+    frame.shape = shape
+    local x = COLS.earlier
+    local function Put(on, name)
+        if on then x = x - NUMBER_W end
+        frame[name .. "Head"]:SetShown(on)
+        frame[name .. "Head"]:ClearAllPoints()
+        frame[name .. "Head"]:SetPoint("LEFT", frame.table, "TOPLEFT", x, -13)
+        for _, row in ipairs(rows) do
+            row[name]:ClearAllPoints()
+            row[name]:SetPoint("TOPLEFT", row, "TOPLEFT", x - 1, -6)
+            row[name .. "Tip"]:ClearAllPoints()
+            row[name .. "Tip"]:SetPoint("TOPLEFT", row, "TOPLEFT", x - 1, -4)
+        end
+    end
+    Put(counts, "have")
+    Put(scores, "score")
+    frame.wearsW = x - COLS.wears - 10
+end
+
+-- The council's line and the table, lower when there's a line about best in slot above them.
+local function Place(down)
+    if frame.down == down then return end
+    frame.down = down
+    frame.council:ClearAllPoints()
+    frame.council:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -ns.HEADER - 66 - down)
+    frame.table:ClearAllPoints()
+    frame.table:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, TABLE_Y - down)
+end
+
 local function Refresh()
     if not frame or not frame:IsShown() then return end
     local s = ns.CouncilSession()
@@ -148,6 +207,13 @@ local function Refresh()
     frame.priority:SetText(item and item.note or "")
     frame.phase:SetText(PhaseText(s))
     frame.council:SetText(CouncilLine(s))
+    -- Who it's best in slot for, from the guides; the item's tooltip has the rest.
+    local best = ns.BisLines(s.id or s.link, { g = true, p = true })
+    local texts = {}
+    for i, l in ipairs(best) do texts[i] = ("%s: %s"):format(l[1], l[2]) end
+    frame.bis:SetText(concat(texts, "   "))
+    Place(#best > 0 and BIS_H or 0)
+    Columns(s.scores or false, s.counts and ns.BisOn() or false)
     local counts = ns.Tally(s)
     local me = Me()
     local voting = s.phase == "vote" and ns.CanVote(s, me)
@@ -166,7 +232,7 @@ local function Refresh()
     local shown = math.max(3, math.min(ROWS, #list - first))
     local rowH = s.phase == "bids" and ROW_H or VOTE_H
     frame.table:SetHeight(27 + shown * rowH)
-    frame:SetHeight(HEIGHT - ROWS * ROW_H + shown * rowH)
+    frame:SetHeight(HEIGHT - ROWS * ROW_H + shown * rowH + frame.down)
     for i = 1, ROWS do
         local row, b = rows[i], list[first + i]
         row.bid = b
@@ -181,15 +247,23 @@ local function Refresh()
             -- with the game's tooltip under the mouse.
             local gear = b.gear or {}
             local n = math.min(#gear, #row.worn)
+            local w = n > 1 and floor((frame.wearsW - 6) / 2) or frame.wearsW
             for i, cell in ipairs(row.worn) do
                 cell:SetShown(i <= n)
                 if i <= n then
                     cell.id = gear[i]
-                    cell:SetWidth(n > 1 and 97 or 200)
+                    cell:SetWidth(w)
+                    cell:ClearAllPoints()
+                    cell:SetPoint("TOPLEFT", row, "TOPLEFT", COLS.wears - 1 + (i - 1) * (w + 6), -6)
                     cell.text:SetText(ns.ItemText(ItemName(gear[i])))
                 end
             end
             row.wears:SetText(n == 0 and "-" or "")
+            row.score:SetText(s.scores and (b.score and ns.ScoreText(b.score) or "-") or "")
+            row.scoreTip:SetShown(s.scores and b.score ~= nil or false)
+            local counted = s.counts and ns.BisOn()
+            row.have:SetText(counted and tostring(b.have or "-") or "")
+            row.haveTip:SetShown(counted and b.have ~= nil or false)
             row.earlier:SetText(ns.EarlierLoot(b.key))
             row.votes:SetText(tostring(counts[b.key] or 0))
             local mine = ns.VotedFor(s, me, b.key)
@@ -200,8 +274,14 @@ local function Refresh()
             local said = {}
             if b.tags and #b.tags > 0 then said[#said + 1] = concat(b.tags, ", ") end
             if b.note then said[#said + 1] = '"' .. b.note .. '"' end
-            if #said == 0 then said[1] = b.roll and L["no addon: rolled %d"]:format(b.roll) or L["no note"] end
-            row.said:SetText(concat(said, "  "))
+            if #said == 0 and b.roll then
+                said[1] = (s.worn and s.worn[b.key] and L["rolled %d"] or L["no addon: rolled %d"]):format(b.roll)
+            end
+            local class = b.class
+            if now and now.unit and UnitClass then class = select(2, UnitClass(now.unit)) end
+            local mark, how = ns.BisMark(s.id or s.link, ns.Plain(class) and class or nil, b.tab)
+            if mark then table.insert(said, 1, (how == "g" and "%s" or "|cffffd100%s|r"):format(mark)) end
+            row.said:SetText(#said > 0 and concat(said, "  ") or L["no note"])
             local votes = s.phase ~= "bids" and ns.VotesFor(s, b.key) or {}
             row.voters:SetText(VotersLine(s, votes))
             row.votersTip:SetShown(#votes > 0)
@@ -269,12 +349,11 @@ local function Row(i, tbl)
         return fs
     end
     f.name = Cell(COLS.name, 172, "GameFontNormal", ns.C.text)
-    f.wears = Cell(COLS.wears, 200, nil, ns.C.dim)
+    f.wears = Cell(COLS.wears, 100, nil, ns.C.dim)
     f.worn = {}
     for i = 1, 2 do
         local cell = CreateFrame("Frame", nil, f)
-        cell:SetSize(97, 14)
-        cell:SetPoint("TOPLEFT", f, "TOPLEFT", COLS.wears - 1 + (i - 1) * 103, -6)
+        cell:SetSize(100, 14) -- placed and sized as it's filled in
         cell:EnableMouse(true)
         cell.text = ns.Label(cell)
         cell.text:SetAllPoints(cell)
@@ -283,7 +362,21 @@ local function Row(i, tbl)
         cell:SetScript("OnLeave", ns.HideTip)
         f.worn[i] = cell
     end
-    f.earlier = Cell(COLS.earlier, 186, nil, ns.C.dim)
+    -- Two numbers about all they wear, each with what it is under the mouse (Columns places them).
+    local function Number(name, tip)
+        f[name] = Cell(COLS.earlier, NUMBER_W - 6)
+        local over = CreateFrame("Frame", nil, f)
+        over.row = f
+        over:SetSize(NUMBER_W - 6, 16)
+        over:EnableMouse(true)
+        if over.SetMouseClickEnabled then over:SetMouseClickEnabled(false) end
+        over:SetScript("OnEnter", tip)
+        over:SetScript("OnLeave", ns.HideTip)
+        f[name .. "Tip"] = over
+    end
+    Number("score", ScoreTip)
+    Number("have", CountTip)
+    f.earlier = Cell(COLS.earlier, 154, nil, ns.C.dim)
     f.votes = Cell(COLS.votes, 30, "GameFontNormal", ns.C.white)
     f.said = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
     f.said:SetPoint("TOPLEFT", f, "TOPLEFT", COLS.name - 1, -23)
@@ -343,20 +436,28 @@ local function CreateWindow()
     f.phase:SetWidth(300)
     f.phase:SetJustifyH("RIGHT")
     f.phase:SetWordWrap(false)
+    f.bis = ns.Label(f, "GameFontHighlightSmall", ns.C.gold)
+    f.bis:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -ns.HEADER - 64)
+    f.bis:SetWidth(WIDTH - 2 * PAD)
+    f.bis:SetWordWrap(false)
+    f.bisTip = ns.TipOver(f.bis, f, function()
+        local s = ns.CouncilSession()
+        return s and (s.link:find("|Hitem:") and s.link or s.id)
+    end)
     f.council = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
-    f.council:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, -ns.HEADER - 66)
     f.council:SetWidth(WIDTH - 2 * PAD)
     -- The candidates.
     local tbl = ns.Panel(f)
-    tbl:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, TABLE_Y)
     tbl:SetSize(WIDTH - 2 * PAD, 27 + ROWS * ROW_H)
     f.table = tbl
+    Place(0)
     local heads = { { COLS.name, L["CANDIDATE"] }, { COLS.wears, L["WEARS NOW"] },
-        { COLS.earlier, L["BEFORE TONIGHT"] }, { COLS.votes, L["VOTES"] } }
+        { COLS.earlier, L["GEAR"], "scoreHead" }, { COLS.earlier, L["BIS"], "haveHead" }, { COLS.earlier, L["BEFORE TONIGHT"] }, { COLS.votes, L["VOTES"] } }
     for _, h in ipairs(heads) do
         local fs = ns.Label(tbl, "GameFontDisableSmall", ns.C.faint)
         fs:SetPoint("LEFT", tbl, "TOPLEFT", h[1], -13)
         fs:SetText(h[2])
+        if h[3] then f[h[3]] = fs end
     end
     ns.Rule(tbl, -26)
     for i = 1, ROWS do rows[i] = Row(i, tbl) end
