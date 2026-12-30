@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from aiohttp import web
 
-from bot import importer
+from bot import bis, importer
 from bot.iteminfo import FOREVER, ItemInfo
 from bot.revealed import Revealed
 from bot.web import HEADERS, Site, Viewer, _settle_raids, add_routes
@@ -343,3 +343,16 @@ async def test_a_priority_set_in_game_is_shown_until_an_officer_sets_one(page):
     r = await page.post(f"/loot/api/items/{EYE}/priority", json={"text": "Healers"}, headers=as_(OFFICERS[0]))
     row = (await r.json())["item"]
     assert row["priority"] == row["own_priority"] == "Healers"
+
+
+async def test_each_item_says_which_specs_the_guides_call_it_best_for(page):
+    page.store.add_item(278426, "Gloomrunner's Ring", quality=4)
+    r = await page.get("/loot/api/items", headers=as_(OFFICERS[0]))
+    data = await r.json()
+    ring = next(i for i in data["items"] if i["id"] == 278426)
+    named = {(data["specs"][e[0]]["cls"], data["specs"][e[0]]["name"]): e[1] for e in ring["bis"]}
+    assert named[("Hunter", "Marksmanship")] == "b" and named[("Rogue", "Assassination")] == "g"
+    assert len(data["specs"]) == 28 and data["bis_date"]
+    assert next(i for i in data["items"] if i["id"] == GLOVES)["bis"] == bis.of(GLOVES)
+    assert all("bis" in i for i in data["seen"])
+    assert bis.of(1) == []

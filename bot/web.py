@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
-from . import importer, iteminfo, render, rules, wearable
+from . import bis, importer, iteminfo, render, rules, wearable
 from .model import ItemState
 from .store import Store
 
@@ -108,6 +108,7 @@ def _described(state: ItemState) -> dict:
         "classes": list(usable) if usable is not None else None, "own": list(own) if own is not None else None,
         "raid": raid, "boss": boss,
         "tip": _tip(state),
+        "bis": bis.of(state.id),
         "url": iteminfo.page_url(state.id, state.wowhead[1], state.wowhead[0]) if state.wowhead else None,
         "icon": state.icon if state.icon and state.icon_image else None,
     }
@@ -165,7 +166,7 @@ class Site:
         items = [self.item(s, viewer, suggested, votes) for s in self.store.item_states()]
         out = {"viewer": {"name": viewer.name, "officer": viewer.officer}, "preview": self.preview,
                "needed": self.store.votes_to_decide, "classes": list(wearable.CLASSES), "items": items,
-               "discussion": self.discuss is not None}
+               "discussion": self.discuss is not None, "specs": bis.SPECS, "bis_date": bis.DATE}
         seen: list[dict] = []
         if viewer.officer:
             for found, _, _ in self.store.revealed_pending():

@@ -7,7 +7,7 @@
   var SLOTS = ["Head", "Neck", "Shoulder", "Back", "Chest", "Wrist", "Hands", "Waist", "Legs", "Feet", "Finger",
     "Trinket", "Main hand", "One-hand", "Two-hand", "Off hand", "Held in off hand", "Ranged", "Relic"];
   var TRASH = "Trash";  // the boss of an item that drops from trash
-  var KEPT = "noctis.loot";  // what this browser remembers: the class, the order, the spoiler switch
+  var KEPT = "noctis.loot";  // what this browser remembers: the class, the spec, the order, the spoiler switch
   var LEADS = {
     items: "Every item on the guild's list. Suggest the ones you think the loot council should decide; the rest are rolled for.",
     vote: "Undecided items you haven't voted on, the most suggested first.",
@@ -17,7 +17,7 @@
   var S = {
     data: null, tab: "items", open: {}, target: null, busy: false,
     session: 0,  // goes up when someone is signed out: answers to what was asked before that are dropped
-    f: { q: "", raid: "", boss: "", slot: "", type: "", cls: "", lighter: false, status: {}, mine: false, sort: "boss" },
+    f: { q: "", raid: "", boss: "", slot: "", type: "", cls: "", spec: "", lighter: false, status: {}, mine: false, sort: "boss" },
     spoilers: false
   };
 
@@ -38,6 +38,7 @@
     try {
       var kept = JSON.parse(localStorage.getItem(KEPT) || "{}");
       if (typeof kept.cls === "string") S.f.cls = kept.cls;
+      if (typeof kept.spec === "string") S.f.spec = kept.spec;
       S.f.lighter = kept.lighter === true;
       if (typeof kept.sort === "string") S.f.sort = kept.sort;
       S.spoilers = kept.spoilers === true;
@@ -46,7 +47,7 @@
 
   function remember() {
     try {
-      localStorage.setItem(KEPT, JSON.stringify({ cls: S.f.cls, lighter: S.f.lighter, sort: S.f.sort, spoilers: S.spoilers }));
+      localStorage.setItem(KEPT, JSON.stringify({ cls: S.f.cls, spec: S.f.spec, lighter: S.f.lighter, sort: S.f.sort, spoilers: S.spoilers }));
     } catch (e) { /* as above */ }
   }
 
@@ -102,7 +103,7 @@
     S.f.mine = false;
     $("q").value = "";
     ["list", "empty", "bosses", "count", "lead", "spoiler-text", "n-vote", "n-seen", "f-raid", "f-boss", "f-slot",
-      "f-type", "f-class", "toast"].forEach(function (id) { $(id).textContent = ""; });
+      "f-type", "f-class", "f-spec", "toast"].forEach(function (id) { $(id).textContent = ""; });
     $("toast").hidden = true;
     hideTip();
     if (hover.box) hover.box.textContent = "";
@@ -167,6 +168,7 @@
     if (f.type && it.type !== f.type) return false;
     var who = f.lighter ? it.classes : it.own;
     if (f.cls && who && who.indexOf(f.cls) < 0) return false;
+    if (f.spec && !best(it).some(function (e) { return specs()[e[0]].key === f.spec; })) return false;
     if (S.tab === "items") {
       var wanted = Object.keys(f.status);
       if (wanted.length && wanted.indexOf(it.handling || "none") < 0) return false;
@@ -177,7 +179,7 @@
 
   function filtered() {
     var here = S.tab === "items" && (Object.keys(S.f.status).length > 0 || S.f.mine);
-    return here || ["q", "raid", "boss", "slot", "type", "cls"].some(function (k) { return S.f[k]; });
+    return here || ["q", "raid", "boss", "slot", "type", "cls", "spec"].some(function (k) { return S.f[k]; });
   }
 
   function hides(it) { return S.tab === "items" && !S.spoilers && !it.dropped && it.id !== S.target; }
@@ -199,6 +201,49 @@
   }
   function place(a, b) { return a === b ? 0 : a === null ? 1 : b === null ? -1 : a.localeCompare(b); }
   function slotOf(it) { var i = SLOTS.indexOf(it.slot); return i < 0 ? SLOTS.length : i; }
+
+  // ---- best in slot ---------------------------------------------------------------
+
+  // An item's entries, from the guides: [the spec's place in the list, how, note if any].
+  var HOW = [["b", "Best in slot"], ["s", "Best in some fights"], ["g", "Just below the best"], ["p", "Best before raids"]];
+
+  function specs() { return S.data.specs || []; }
+
+  // The ones it's best for, always or in some fights.
+  function best(it) { return (it.bis || []).filter(function (e) { return e[1] === "b" || e[1] === "s"; }); }
+
+  // "Mage (Fire, Frost), Warlock": a class alone when it's all of its specs. Without their names,
+  // just the classes.
+  function specNames(entries, classesOnly) {
+    var classes = [], by = {};
+    entries.forEach(function (e) {
+      var spec = specs()[e[0]];
+      if (!by[spec.cls]) { by[spec.cls] = []; classes.push(spec.cls); }
+      by[spec.cls].push(spec.name + (e[2] ? " " + e[2] : ""));
+      by[spec.cls].noted = by[spec.cls].noted || !!e[2];
+    });
+    return classes.map(function (cls) {
+      var all = specs().filter(function (s) { return s.cls === cls; }).length;
+      return cls + (classesOnly || (by[cls].length === all && !by[cls].noted) ? "" : " (" + by[cls].join(", ") + ")");
+    }).join(", ");
+  }
+
+  // Everyone the guides name it for, in an opened row.
+  function bisLines(it) {
+    var box = el("div", "bis-lines");
+    if (!(it.bis || []).length) return box;
+    box.appendChild(el("h3", "gap", "Best in slot"));
+    HOW.forEach(function (how) {
+      var these = it.bis.filter(function (e) { return e[1] === how[0]; });
+      if (!these.length) return;
+      var line = el("p", how[0] === "b" || how[0] === "s" ? "best" : "muted");
+      line.appendChild(el("b", null, how[1] + ": "));
+      line.appendChild(document.createTextNode(specNames(these)));
+      box.appendChild(line);
+    });
+    box.appendChild(el("p", "muted sub", "From Wowhead's class guides, as of " + S.data.bis_date + ". A guide, not a ruling."));
+    return box;
+  }
 
   // ---- the filters ----------------------------------------------------------------
 
@@ -234,6 +279,13 @@
     var cls = $("f-class");
     options(cls, "Any class", S.data.classes, f.cls);
     Array.prototype.forEach.call(cls.options, function (o) { if (o.value) o.textContent = o.value + " gear"; });
+    var spec = $("f-spec"), named = {};
+    var keys = specs().filter(function (s) { return !f.cls || s.cls === f.cls; }).map(function (s) {
+      named[s.key] = "BiS: " + s.cls + " (" + s.name + ")";
+      return s.key;
+    });
+    f.spec = options(spec, "BiS for a spec", keys, f.spec);
+    Array.prototype.forEach.call(spec.options, function (o) { if (o.value) o.textContent = named[o.value]; });
     $("q").classList.toggle("set", f.q !== "");
     $("sort").value = f.sort;
     $("lighter-label").hidden = !f.cls;
@@ -274,6 +326,8 @@
     box.appendChild(el("div", "name" + (it.quality ? " q" + it.quality : ""))).appendChild(name);
     var sub = [it.kind, extra].filter(Boolean).join(" · ");
     if (sub) box.appendChild(el("div", "sub", sub));
+    var classes = specNames(best(it), true);
+    if (classes) box.appendChild(el("div", "bis", "BiS: " + classes)).title = "Best in slot: " + specNames(best(it));
     return box;
   }
 
@@ -377,6 +431,7 @@
       p.appendChild(a);
       box.appendChild(p);
     }
+    box.appendChild(bisLines(it));
     return box;
   }
 
@@ -713,7 +768,7 @@
   }
 
   function clearFilters() {
-    S.f.q = S.f.raid = S.f.boss = S.f.slot = S.f.type = S.f.cls = "";
+    S.f.q = S.f.raid = S.f.boss = S.f.slot = S.f.type = S.f.cls = S.f.spec = "";
     S.f.status = {};
     S.f.mine = false;
     $("q").value = "";
@@ -751,7 +806,7 @@
       drawList();
     });
     [["f-raid", "raid"], ["f-boss", "boss"], ["f-slot", "slot"], ["f-type", "type"], ["f-class", "cls"],
-      ["sort", "sort"]].forEach(function (pair) {
+      ["f-spec", "spec"], ["sort", "sort"]].forEach(function (pair) {
       $(pair[0]).addEventListener("change", function () { S.f[pair[1]] = this.value; remember(); draw(); });
     });
     $("f-status").addEventListener("click", function (e) {

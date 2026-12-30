@@ -43,10 +43,11 @@ function open(answers) {
 
 const item = { id: 1, name: "Sash of the Unseen", quality: 4, kind: "Waist", slot: "Waist", type: "Cloth", classes: null, own: null, raid: "Hyjal Summit",
   boss: "Kathris", tip: [{ t: "Sash of the Unseen" }], url: null, icon: null, handling: null, in_game: false, priority: "Warlock priority",
-  own_priority: null, suggestions: 1, suggested: false, dropped: true, drops: 1, last: null, last_at: 1, found: null,
+  own_priority: null, suggestions: 1, suggested: false, dropped: true, drops: 1, last: null, last_at: 1, found: null, bis: [[0, "b"], [1, "g"], [2, "s", "against Undead"]],
   council: ["Seren"], roll: [], vote: null, suggested_by: ["Bibble"], priority_by: null, thread: null, raid_fixed: false };
 const list = { viewer: { name: "Seren", officer: true }, preview: false, needed: 3, classes: ["Warlock"], items: [item], discussion: true,
-  seen: [{ ...item, id: 2, name: "Soulrip Staff" }], raids: ["Hyjal Summit"] };
+  seen: [{ ...item, id: 2, name: "Soulrip Staff" }], raids: ["Hyjal Summit"], bis_date: "29 December 2026",
+  specs: [["Druid", "Balance"], ["Mage", "Fire"], ["Mage", "Frost"]].map(([cls, name]) => ({ key: (cls + "-" + name).toLowerCase(), cls, name })) };
 const settle = async () => { for (let i = 0; i < 20; i++) await null; };
 const SECRETS = /Sash|Soulrip|Seren|Bibble|Kathris|Hyjal|Warlock/;
 
@@ -94,6 +95,30 @@ const tests = {
     await settle();
     assert(page.byId.signin.hidden && !page.byId.main.hidden && /Sash/.test(page.byId.list.textContent));
     assert(/still signed in/.test(page.byId.toast.textContent) && !page.byId.toast.hidden);
+  },
+  async "who an item is best for: on its row, by spec when it's opened, and as a filter"() {
+    const other = { ...item, id: 3, name: "Belt of Nobody", bis: [] };
+    const older = { ...item, id: 4, name: "Cord of Before" };
+    delete older.bis;
+    const page = open(() => [200, { ...list, items: [item, other, older] }]);
+    await settle();
+    const text = () => page.byId.list.textContent;
+    assert(/BiS: Druid, Mage/.test(text()) && /Belt of Nobody/.test(text()) && /Cord of Before/.test(text()));
+    page.go("#item=1");
+    assert(/Best in slot: +Druid +Best in some fights: +Mage \(Frost against Undead\) +Just below the best: +Mage \(Fire\)/.test(text()), text());
+    assert(/as of 29 December 2026/.test(text()));
+    page.go("");
+    const pick = page.byId["f-spec"];
+    assert.deepStrictEqual(pick.options.map((o) => o.textContent), ["BiS for a spec", "BiS: Druid (Balance)", "BiS: Mage (Fire)", "BiS: Mage (Frost)"]);
+    pick.value = "mage-frost";
+    pick.fire("change");
+    assert(/Sash/.test(text()) && !/Belt|Cord/.test(text()));
+    pick.value = "mage-fire"; // only just below the best
+    pick.fire("change");
+    assert(!/Sash|Belt|Cord/.test(text()));
+    assert(!page.byId.clear.hidden);
+    page.byId.clear.fire("click");
+    assert(/Sash/.test(text()) && /Belt/.test(text()) && page.byId["f-spec"].value === "");
   },
   async "the game's own priority is shown, but isn't in the officer's box"() {
     const page = open(() => [200, list]);
