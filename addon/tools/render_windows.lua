@@ -70,6 +70,11 @@ for _, step in ipairs(steps) do
     elseif step == "raid40" then -- 40 in the raid (after "raid")
         for i = #wow.group + 1, 40 do wow.group[i] = { "Raider" .. i, "Of The Hold", rank = "Raider", class = "MAGE", guild = "Noctis" } end
         wow.fire("GROUP_ROSTER_UPDATE")
+    elseif step == "break" then -- another's break on our screen, a while in (after "raid")
+        wow.type("/nlc break on")
+        wow.group[2].leader = true
+        wow.fire("CHAT_MSG_ADDON", "D5", "\t1\tBT\t600", "RAID", wow.group[2][1] .. " " .. wow.group[2][2])
+        wow.wait(201)
     elseif step == "ownlist" then -- the settings with a council list of our own
         wow.type("/nlc councillors Seren Vale")
     elseif step == "openroll" then -- the loot master's window with an open roll running

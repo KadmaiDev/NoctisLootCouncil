@@ -261,6 +261,15 @@ local function BisSetting(lay, control)
     lay.Setting(L["Best in slot"], L["Marks what Wowhead's class guides call best in slot, and for which specs: on item tooltips, the loot pop-up and the loot windows. Tier tokens count as their pieces."], control)
 end
 
+-- The raid tools' break timer, on the same two pages; nil if they're turned off.
+local function BreakChoice(p)
+    if not ns.BreakTimerOn then return nil end
+    return Choice(p, OnOff(), function() return ns.BreakTimerOn() and "on" or "off" end, function(v) ns.RunQuietly("break", v) end)
+end
+local function BreakSetting(lay, control)
+    lay.Setting(L["Break timer"], L["Shows breaks on your screen, whichever addon they're started with, unless your own DBM, BigWigs or Fojji timer does. To start one as leader or assistant: /nlc break 10."], control)
+end
+
 ---------------------------------------------------------------------------
 -- Council
 ---------------------------------------------------------------------------
@@ -571,6 +580,8 @@ local function BuildWindows()
             function(v) ns.RunQuietly("raidcheck", "ready " .. v) end)
         p.widgets[#p.widgets + 1] = p.check
     end
+    p.breaks = BreakChoice(p)
+    p.widgets[#p.widgets + 1] = p.breaks
     p.Fill = function(lay)
         lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
         lay.Next()
@@ -580,6 +591,10 @@ local function BuildWindows()
         lay.Next()
         if p.check then
             lay.Setting(L["Raid check"], L["Who is missing raid buffs, a flask or food, or needs a repair. Opens by itself on a ready check, yours or anyone's; /nlc raidcheck opens it any time."], p.check)
+            lay.Next()
+        end
+        if p.breaks then
+            BreakSetting(lay, p.breaks)
             lay.Next()
         end
         lay.Setting(L["Window size"], L["The size of this addon's windows. Default: EllesmereUI's window scale if you use it, else 100%."], p.size)
@@ -766,11 +781,17 @@ local function BuildRaider()
         function() return ns.db.logging == true and "on" or "auto" end,
         function(v) ns.RunQuietly("logging", v) end)
     p.widgets = { p.popup, p.bis, p.size, p.logging, InviteWidgets(p, "NoctisLootCouncilOptionsRaiderInviteWords") }
+    p.breaks = BreakChoice(p)
+    p.widgets[#p.widgets + 1] = p.breaks
     p.Fill = function(lay)
         lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
         lay.Next()
         BisSetting(lay, p.bis)
         lay.Next()
+        if p.breaks then
+            BreakSetting(lay, p.breaks)
+            lay.Next()
+        end
         lay.Setting(L["Window size"], L["The size of this addon's windows. Default: EllesmereUI's window scale if you use it, else 100%."], p.size)
         lay.Next()
         lay.Setting(L["Combat log in raids"], L["Keeps the game's combat log running in raids, with advanced logging, for Warcraft Logs. Officers already do; turn it on if you upload logs yourself."], p.logging)

@@ -362,7 +362,7 @@ class Realm:
             self.chat.append((sender.name, chat_type, text))
         elif kind == "roll":
             self._roll(sender, int(out[1]), int(out[2]))
-        elif kind == "addon":
+        elif kind in ("addon", "logged"):
             prefix, text, channel, target = out[1], out[2], out[3], out[4]
             self.addon_traffic.append((sender.name, channel, target, text))
             if channel in ("RAID", "PARTY", "INSTANCE_CHAT"):
@@ -374,7 +374,7 @@ class Realm:
             else:
                 recipients = []
             for p in recipients:
-                self._deliver(p, "CHAT_MSG_ADDON", prefix, text, channel, sender.name, "", 0, 0, "", 0)
+                self._deliver(p, "CHAT_MSG_ADDON" if kind == "addon" else "CHAT_MSG_ADDON_LOGGED", prefix, text, channel, sender.name, "", 0, 0, "", 0)
 
     # ---- reading ----------------------------------------------------------------------
 

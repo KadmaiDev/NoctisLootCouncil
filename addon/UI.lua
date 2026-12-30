@@ -539,7 +539,7 @@ end
 -- A movable window: a header strip with its title (f.title) and a close button, then the
 -- window's own things from ns.HEADER down. Escape and the Gamepad UI's B close it. Starts
 -- hidden. Set its OnShow/OnHide with HookScript.
-function ns.Window(name, title, width, height)
+function ns.Window(name, title, width, height, passive)
     local f = CreateFrame("Frame", name, UIParent)
     f:SetSize(width, height)
     f:SetPoint("CENTER")
@@ -562,7 +562,7 @@ function ns.Window(name, title, width, height)
     f.title:SetText(title:upper())
     f.CloseButton = CloseButton(f)
     f.CloseButton:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -4)
-    if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = name end
+    if UISpecialFrames and not passive then UISpecialFrames[#UISpecialFrames + 1] = name end
     f:Hide()
     f.SmartNavigationCloseHandler = function(self)
         self:Hide()
@@ -572,7 +572,7 @@ function ns.Window(name, title, width, height)
         self:Raise()
         HookEllesmere()
         Rescale(self, ScaleFor(self))
-        Shown(self)
+        if not passive then Shown(self) end
     end)
     f:HookScript("OnHide", Hidden)
     f:SetScale(ns.WindowScale())

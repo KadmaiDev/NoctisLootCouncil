@@ -12,7 +12,7 @@ local KNOWN_EVENTS = {
     CHAT_MSG_ADDON = true, PLAYER_ENTERING_WORLD = true, TRAIT_CONFIG_UPDATED = true,
     GUILD_ROSTER_UPDATE = true, PLAYER_GUILD_UPDATE = true, GROUP_ROSTER_UPDATE = true, PARTY_LEADER_CHANGED = true, ENCOUNTER_START = true, LOOT_CLOSED = true,
     PARTY_LOOT_METHOD_CHANGED = true, PLAYER_REGEN_ENABLED = true, READY_CHECK = true, CHAT_MSG_WHISPER = true,
-    ADDON_ACTION_BLOCKED = true, INSPECT_READY = true,
+    ADDON_ACTION_BLOCKED = true, INSPECT_READY = true, CHAT_MSG_ADDON_LOGGED = true,
 }
 
 -- A secret value: issecretvalue says so, and using it the ways the game forbids throws.
@@ -190,7 +190,21 @@ function M.load(files, addonName)
             end
             return 0
         end,
+        -- The same, kept by the server and heard as an event of its own.
+        SendAddonMessageLogged = function(prefix, text, channel)
+            assert(#text <= 255, "addon message over 255 bytes")
+            if M.addonResult and M.addonResult ~= 0 then return M.addonResult end
+            M.addon[#M.addon + 1] = { prefix = prefix, text = text, channel = channel, logged = true }
+            M.fire("CHAT_MSG_ADDON_LOGGED", prefix, text, channel, M.player[1] .. " " .. M.player[2], "", 0, 0, "", 0)
+            return 0
+        end,
     }
+    -- The server's clock (M.gameTime), and whether a boss is being fought (M.encounter).
+    M.gameTime, M.encounter = { 21, 30 }, false
+    GetGameTime = function() return M.gameTime[1], M.gameTime[2] end
+    IsEncounterInProgress = function() return M.encounter end
+    -- Boss mods and Fojji's addon, which 28_break.lua turns on.
+    DBM, BigWigsLoader, FojjiCore, ForeverAurasSaved = nil, nil, nil, nil
     -- The combat log: M.logging, the settings and how often it was started or stopped. M.loggingBlocked: the game refuses.
     M.logging, M.logSwitched, M.loggingBlocked, M.cvars = false, 0, nil, { advancedCombatLogging = "0" }
     LoggingCombat = function(on)

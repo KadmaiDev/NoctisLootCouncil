@@ -178,6 +178,12 @@ function commands.load(first, last, class, rank, guild, clock, savedPath, decisi
         emit("addon", prefix, text, channel, target or "")
         return 0
     end
+    C_ChatInfo.SendAddonMessageLogged = function(prefix, text, channel, target)
+        assert(#text <= 255, "addon message over 255 bytes")
+        if wow.addonResult and wow.addonResult ~= 0 then return wow.addonResult end
+        emit("logged", prefix, text, channel, target or "")
+        return 0
+    end
     RandomRoll = function(low, high) emit("roll", low, high) end
     print = function(msg)
         wow.printed[#wow.printed + 1] = msg

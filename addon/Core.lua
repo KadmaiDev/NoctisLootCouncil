@@ -94,6 +94,8 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   bisCountOff = true|nil,             -- /nlc biscount off: nor how many best in slot pieces each candidate has
 --   timers = { roll, bids, vote, warning = seconds }|nil, -- /nlc timers, those changed from the default (Timers.lua)
 --   bisOff = true|nil,                  -- /nlc bis off: no best in slot on tooltips or in our windows (BestInSlot.lua)
+--   breakTimer = true|nil,              -- /nlc break on: breaks show on our screen (raidtools/Break.lua)
+--   breakNow = { ends, seconds, by, ... }|nil, -- the break running, kept over a /reload
 --   popupOff = true|nil,                -- no Main spec / Off spec / Pass pop-up (Popup.lua)
 --   autoOpenOff = true|nil,             -- the loot master's window doesn't open by itself (LootWindow.lua)
 --   disenchanter = "First Last"|nil,    -- who items nobody wants go to (Rolls.lua)
@@ -120,7 +122,7 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     gearScoreOff = "boolean", bisCountOff = "boolean", timers = "table", bisOff = "boolean",
     councils = "table", councilAll = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
     inviteGuildOnly = "boolean", inviteAdvert = "string",
-    raidCheckOff = "boolean", raidCheckAny = "boolean" }
+    raidCheckOff = "boolean", raidCheckAny = "boolean", breakTimer = "boolean", breakNow = "table" }
 ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "number", seen = "number",
     from = "table", inst = "number", handling = "string", note = "string",
     slot = "string", sub = "string" }
@@ -131,6 +133,8 @@ local LOG_FIELDS = { id = "number", link = "string", who = "string", class = "st
 ns.LOG_FIELDS = LOG_FIELDS
 local DROP_FIELDS = { id = "number", at = "number", src = "string", inst = "number", n = "number", guild = "string" }
 local GOT_FIELDS = { id = "number", who = "string", class = "string", at = "number", inst = "number", guild = "string" }
+local BREAK_FIELDS = { ends = "number", seconds = "number", by = "string", me = "string", solo = "boolean", mine = "boolean",
+    dbm = "boolean", fojji = "boolean" }
 local UNDONE_FIELDS = { id = "number", who = "string", at = "number" }
 local MS_FIELDS = { on = "boolean", tell = "boolean", sound = "boolean", levels = "table", guilds = "table" }
 local MS_GUILD_FIELDS = { name = "string", realm = "string", scanned = "number", members = "table", levels = "table" }
@@ -202,6 +206,10 @@ function ns.Repair(db)
     KeepTyped(db, DB_FIELDS)
     db.v = 1
     if db.timers then KeepMap(db.timers, "string", "number") end
+    if db.breakNow then
+        KeepTyped(db.breakNow, BREAK_FIELDS)
+        if not (db.breakNow.ends and db.breakNow.seconds and db.breakNow.seconds > 0) then db.breakNow = nil end
+    end
     db.items = db.items or {}
     db.encounters = db.encounters or {}
     db.bossSources = db.bossSources or {}

@@ -272,6 +272,30 @@ test("a guild member who doesn't run the loot sees only their own settings: the 
     assert(not opts().tabs.council:IsShown())
 end)
 
+test("the break timer is on the raider's page and the windows tab, and gone with the raid tools", function()
+    local function press(text) -- the button of that text in the break timer's row: the last made
+        local last
+        for _, f in ipairs(wow.frames) do if f.kind == "Button" and f:IsVisible() and inside(f) and f:GetText() == text then last = f end end
+        last:Click()
+    end
+    for _, officer in ipairs({ true, false }) do
+        local ns = start()
+        wow.player.officer, wow.player.rank = officer, officer and "Officer" or "Raider"
+        wow.type("/nlc options windows")
+        assert(shows("Break timer"))
+        press("On")
+        eq(ns.db.breakTimer, true)
+        press("Off")
+        eq(ns.db.breakTimer, nil)
+        wow.noRaidTools = true
+        start()
+        wow.noRaidTools = nil
+        wow.player.officer = officer
+        wow.type("/nlc options windows")
+        assert(shows("Window size") and not shows("Break timer"))
+    end
+end)
+
 test("council: one candidate each by default, several when the loot master says so", function()
     local ns = open("council")
     wow.leader = true

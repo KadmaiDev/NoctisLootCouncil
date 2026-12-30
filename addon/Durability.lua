@@ -36,6 +36,8 @@ local function Channel()
     return IsInRaid and IsInRaid() and "RAID" or IsInGroup and IsInGroup() and "PARTY" or nil
 end
 
+ns.GroupChat = Channel -- for the raid tools
+
 local function Send(prefix, text, channel)
     local send = C_ChatInfo and C_ChatInfo.SendAddonMessage
     if send and channel and not ns.previewing then pcall(send, prefix, text, channel) end

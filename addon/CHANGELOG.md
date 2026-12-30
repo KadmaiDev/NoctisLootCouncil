@@ -1,5 +1,12 @@
 # Changelog
 
+## Noctis Loot Council 1.7.0
+
+- **Break timer, for anyone without one.** In Noctis Raid Tools: a small timer on your screen while the raid is on a break, with when you're due back, and a sound a minute before the end and at the end. Off until you turn it on under Settings, Windows ("Break timer"; for raiders it's on their one page), or with `/nlc break on`.
+  - It shows breaks started with DBM, BigWigs, Fojji or this addon, and stays away from any that your own DBM, BigWigs or Fojji break timer is already showing you.
+  - The leader or an assistant can start one for everyone with `/nlc break 10` (`/nlc break stop` ends it). DBM, BigWigs and Fojji users see it as one of theirs, and raid chat says when to be back, when a minute is left and when it's over, for those with none of them.
+  - On your own, `/nlc break 1` shows what it looks like.
+
 ## Noctis Loot Council 1.6.0
 
 - **Two of the same item, one roll.** When a boss drops several of an item, such as two tier tokens, they can go in one roll: the top two rolls win one each (or three, or as many as there are). Off by default, so each has its own roll as before. Turn it on under Settings, Rolls ("Several of the same item"), or with `/nlc copies on`: the drop's button in the loot master's window then says **Roll ×2**. For just once, `/nlc start <item> x2`.
