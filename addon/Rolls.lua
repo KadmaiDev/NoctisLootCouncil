@@ -504,10 +504,10 @@ function ns.StartRoll(id, link, opts)
         AnnounceNames(L["Roll-off for %s between %s: /roll. %s."]:format(link, concat(opts.names, ", "), span),
             L["Roll-off for %s: /roll if you're named below, %s:"]:format(link, span), opts.names)
     elseif opts.open then
-        ns.Announce(L["Open roll for %s: /roll, the highest wins. Everyone counts the same, and it isn't a main-spec win. %s."]:format(link, span))
+        ns.Announce(L["Open roll for %s: /roll, the highest wins. Everyone counts the same, and it isn't a main-spec win. %s."]:format(link, span), true)
         ns.Broadcast("S", current.sid, link, "roll", seconds, "open")
     else
-        ns.Announce(L["Roll for %s: /roll for main spec, /roll 99 for off spec. %s."]:format(link, span))
+        ns.Announce(L["Roll for %s: /roll for main spec, /roll 99 for off spec. %s."]:format(link, span), true)
         -- The 5th field says the second main spec rule is on, so raiders who've won tonight are told.
         ns.Broadcast("S", current.sid, link, "roll", seconds, ns.SecondMainRule() and "2" or "")
     end
@@ -744,6 +744,14 @@ ns.Command("secondms", function(text)
         and L["Second main spec is on (the guild's rule): a main-spec win tonight puts your next main-spec rolls after those who haven't won one."]
         or L["Second main spec is off: every main-spec roll counts the same, wins tonight or not. /nlc secondms on puts the rule back."])
 end, L["on|off: whether a main-spec win tonight puts later main-spec rolls second (on: the guild's rule)"])
+
+ns.Command("raidwarning", function(text)
+    text = text:lower()
+    if text == "on" then ns.db.raidWarning = true elseif text == "off" then ns.db.raidWarning = nil end
+    ns.Say(ns.db.raidWarning
+        and L["Items you start are given as a raid warning, while you lead the raid or are an assistant in it (in raid chat otherwise). The rest stays in raid chat. /nlc raidwarning off goes back to raid chat."]
+        or L["Items you start are announced in raid chat. /nlc raidwarning on gives them as a raid warning, in the middle of everyone's screen."])
+end, L["on|off: whether each roll or council item you start is a raid warning (off by default: raid chat)"])
 
 -- An item nobody wants goes to the guild's disenchanter: logged (how = "de") so the log shows
 -- where it went, and never counted as a win. The loot master still hands it over.

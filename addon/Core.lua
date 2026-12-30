@@ -85,6 +85,7 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   scale = 0.5-3|nil,                  -- our windows' size (nil = EllesmereUI's Window Scale, else 1) (UI.lua)
 --   council = { "First Last", ... }|nil, -- the account-wide /nlc councillors list of the 1.0 betas, moved into councils at login
 --   councils = { [character's name key] = { "First Last", ... } }|nil, -- /nlc councillors, each character's own
+--   raidWarning = true|nil,             -- /nlc raidwarning on: an item put up is a raid warning
 --   secondMainOff = true|nil,           -- /nlc secondms off: a main-spec win tonight doesn't put later rolls second
 --   multiVote = true|nil,               -- /nlc multivote on: the council may vote for several candidates (Council.lua)
 --   councilAll = { [character's name key] = true }|nil, -- /nlc councilall on: items nobody has decided go to the council, each character's own (Council.lua)
@@ -114,7 +115,7 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     instances = "table", minQuality = "number", dungeons = "boolean", log = "table", night = "number",
     trialRanks = "table", drops = "table", me = "string", decisionsAt = "number", scale = "number",
     council = "table", popupOff = "boolean", autoOpenOff = "boolean", undone = "table", disenchanter = "string",
-    milestones = "table", logging = "boolean", loggingOurs = "boolean", got = "table", secondMainOff = "boolean", multiVote = "boolean",
+    milestones = "table", logging = "boolean", loggingOurs = "boolean", got = "table", secondMainOff = "boolean", raidWarning = "boolean", multiVote = "boolean",
     gearScoreOff = "boolean", bisCountOff = "boolean", timers = "table", bisOff = "boolean",
     councils = "table", councilAll = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
     inviteGuildOnly = "boolean", inviteAdvert = "string",
@@ -367,10 +368,20 @@ function ns.RaidGuild()
 end
 
 -- Posts a line in raid (or party) chat. Solo, or when the game won't let addons send chat,
--- it's shown to the player instead, so they can pass it on.
-function ns.Announce(text)
+-- it's shown to the player instead, so they can pass it on. item = true for the line that puts an
+-- item up (a roll, a council's bids): a raid warning with /nlc raidwarning on, for those who may give
+-- one, which are the raid's leader and assistants. The rest stays in raid chat: most of it is said
+-- from a timer, where the game may not take a warning.
+local warning -- the last raid warning given: { text, at }
+
+local function MayWarn()
+    return (UnitIsGroupLeader and UnitIsGroupLeader("player")) or (UnitIsGroupAssistant and UnitIsGroupAssistant("player")) or false
+end
+
+function ns.Announce(text, item)
+    local warn = item and ns.db.raidWarning or false
     if ns.previewing then -- nothing leaves the preview: the line is shown to the player only
-        ns.Say(L["Raid chat (preview): %s"]:format(text))
+        ns.Say((warn and L["Raid warning (preview): %s"] or L["Raid chat (preview): %s"]):format(text))
         return true
     end
     local chatType = (IsInRaid and IsInRaid() and "RAID") or (IsInGroup and IsInGroup() and "PARTY") or nil
@@ -380,10 +391,26 @@ function ns.Announce(text)
     end
     local locked = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown()
     local send = C_ChatInfo and C_ChatInfo.SendChatMessage or SendChatMessage
-    if not locked and send and pcall(send, text, chatType) then return true end
+    if not locked and send then
+        if warn and chatType == "RAID" and MayWarn() then
+            warning = { text = text, at = time() }
+            if pcall(send, text, "RAID_WARNING") then return true end
+            warning = nil
+        end
+        if pcall(send, text, chatType) then return true end
+    end
     ns.Say(L["Couldn't post this in group chat; please pass it on: %s"]:format(text))
     return false
 end
+
+-- A block is silent to the sender (the call returns fine), so it's caught here: said in raid chat
+-- instead, or raiders without the addon wouldn't hear of the item.
+ns.On("ADDON_ACTION_BLOCKED", function(blocked)
+    local w = warning
+    if not w or blocked ~= ADDON then return end
+    warning = nil
+    if time() <= w.at + 1 then ns.Announce(w.text) end
+end)
 
 ---------------------------------------------------------------------------
 -- /nlc

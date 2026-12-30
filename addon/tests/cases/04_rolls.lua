@@ -591,3 +591,95 @@ test("another loot master's open roll is taken into the log, and isn't a win ton
     eq(ns.db.log[1].how, "open")
     eq(ns.WonTonight("vespera ashward"), false)
 end)
+
+-- 1.5.0: /nlc raidwarning
+test("raid warnings are off by default; on, only the line that puts an item up is one", function()
+    local ns = raid(VESPERA, TARNIA)
+    wow.leader = true
+    wow.type("/nlc start " .. HELM)
+    eq(wow.sent[1][2], "RAID")
+    wow.type("/nlc cancel")
+    clearPrinted()
+    wow.type("/nlc raidwarning")
+    assert(printed():find("Items you start are announced in raid chat", 1, true), printed())
+    wow.type("/nlc raidwarning on")
+    eq(ns.db.raidWarning, true)
+    assert(printed():find("given as a raid warning", 1, true), printed())
+    for _, how in ipairs({ "roll", "open", "council" }) do
+        wow.sent = {}
+        wow.type("/nlc start " .. HELM .. " " .. how)
+        eq(#wow.sent, 1, "said once")
+        eq(wow.sent[1][2], "RAID_WARNING", how)
+        assert(wow.sent[1][1]:find(HELM, 1, true))
+        wow.roll("Tarnia Moonwhisper", 90)
+        wow.wait(40)
+        assert(#wow.sent > 1, how)
+        for i = 2, #wow.sent do eq(wow.sent[i][2], "RAID", wow.sent[i][1]) end
+    end
+    wow.type("/nlc raidwarning off")
+    eq(ns.db.raidWarning, nil)
+    wow.type("/nlc start " .. HELM .. " roll")
+    eq(wow.sent[#wow.sent][2], "RAID")
+end)
+
+test("raid warnings take a leader or an assistant; otherwise, or in a party, it's group chat", function()
+    raid(VESPERA)
+    wow.type("/nlc raidwarning on")
+    wow.type("/nlc start " .. HELM)
+    eq(wow.sent[1][2], "RAID", "neither")
+    wow.type("/nlc cancel")
+    wow.player.assist = true
+    wow.type("/nlc start " .. HELM)
+    eq(wow.sent[#wow.sent][2], "RAID_WARNING", "an assistant")
+    wow.type("/nlc cancel")
+    wow.player.assist = nil
+    wow.leader, wow.inRaid = true, false
+    wow.type("/nlc start " .. HELM)
+    eq(wow.sent[#wow.sent][2], "PARTY")
+end)
+
+test("a raid warning the game doesn't take is said in raid chat instead", function()
+    raid(VESPERA)
+    wow.leader = true
+    wow.type("/nlc raidwarning on")
+    wow.type("/nlc start " .. HELM)
+    wow.fire("ADDON_ACTION_BLOCKED", "SomeOtherAddon", "UNKNOWN()")
+    eq(#wow.sent, 1)
+    wow.fire("ADDON_ACTION_BLOCKED", "NoctisLootCouncil", "UNKNOWN()")
+    eq(#wow.sent, 2)
+    eq(wow.sent[2][2], "RAID")
+    eq(wow.sent[2][1], wow.sent[1][1])
+    wow.fire("ADDON_ACTION_BLOCKED", "NoctisLootCouncil", "UNKNOWN()")
+    eq(#wow.sent, 2, "raid chat blocked too: not again and again")
+    -- One long after isn't about it.
+    wow.type("/nlc cancel")
+    wow.type("/nlc start " .. HELM)
+    local n = #wow.sent
+    wow.wait(5)
+    wow.fire("ADDON_ACTION_BLOCKED", "NoctisLootCouncil", "UNKNOWN()")
+    eq(#wow.sent, n)
+    -- Nor one that errors.
+    wow.type("/nlc cancel")
+    local Send = C_ChatInfo.SendChatMessage
+    C_ChatInfo.SendChatMessage = function(text, kind)
+        if kind == "RAID_WARNING" then error("no") end
+        return Send(text, kind)
+    end
+    wow.type("/nlc start " .. HELM)
+    eq(wow.sent[#wow.sent][2], "RAID")
+    assert(wow.sent[#wow.sent][1]:find("^Roll for"), wow.sent[#wow.sent][1])
+end)
+
+test("raid warnings: the settings' Rolls tab switches it, and the preview only says so", function()
+    local ns = start()
+    wow.type("/nlc options rolls")
+    for _, f in ipairs(wow.frames) do
+        if f.kind == "Button" and f:IsVisible() and f:GetText() == "Raid warning" then f:Click() break end
+    end
+    eq(ns.db.raidWarning, true)
+    clearPrinted()
+    wow.type("/nlc preview raider")
+    wow.wait(5)
+    assert(printed():find("Raid warning (preview): Roll for", 1, true), printed())
+    eq(#wow.sent, 0)
+end)

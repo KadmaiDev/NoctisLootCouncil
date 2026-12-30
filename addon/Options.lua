@@ -408,6 +408,9 @@ local function BuildRolls()
     p.second = Choice(p, { { "on", L["On (guild rule)"] }, { "off", L["Off"] } },
         function() return ns.SecondMainRule() and "on" or "off" end,
         function(v) ns.RunQuietly("secondms", v) end)
+    p.warn = Choice(p, { { "off", L["Raid chat"] }, { "on", L["Raid warning"] } },
+        function() return ns.db.raidWarning and "on" or "off" end,
+        function(v) ns.RunQuietly("raidwarning", v) end)
     p.trialDefault = ns.Button(p, L["Back to the default"], 140, function()
         ns.RunQuietly("trials", "default")
         Refresh()
@@ -433,8 +436,10 @@ local function BuildRolls()
         ns.RunQuietly("disenchanter", "none")
         Refresh()
     end, "ghost")
-    p.widgets = { p.second, p.trialDefault, p.trialInput, p.deInput, p.deSet, p.deNone }
+    p.widgets = { p.warn, p.second, p.trialDefault, p.trialInput, p.deInput, p.deSet, p.deNone }
     p.Fill = function(lay)
+        lay.Setting(L["Items you start"], L["Where each roll or council item is announced. Raid warnings take the raid's leader or an assistant. Everything else stays in raid chat."], p.warn)
+        lay.Next()
         lay.Setting(L["Second main spec"], L["Someone who has won a main-spec item tonight rolls main spec after those who haven't. They're told on the roll pop-up. Only the loot master's setting counts."], p.second)
         lay.Next()
         -- Trials

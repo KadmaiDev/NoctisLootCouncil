@@ -832,7 +832,7 @@ function ns.StartCouncil(id, link, drop)
     session = s
     local seconds = s.times.bids
     Phase(s, "bids", seconds)
-    ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %s."]:format(link, ns.Span(seconds)))
+    ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %s."]:format(link, ns.Span(seconds)), true)
     ns.Broadcast("S", unpack(start))
     local at, left = ns.Reminder(seconds, s.times.warning)
     if at then

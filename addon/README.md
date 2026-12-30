@@ -54,6 +54,7 @@ Tiers are worked out when the time is up, from the loot log as it is then: a win
 | `/nlc cancel` | call it off |
 | `/nlc wins` | tonight's main-spec wins |
 | `/nlc newnight` | start a new raid night |
+| `/nlc raidwarning on\|off` | whether each roll or council item you start is a raid warning, for a leader or assistant (off by default: raid chat) |
 | `/nlc secondms on\|off` | the second main spec rule (on: the guild's rule) |
 | `/nlc undo` | remove your last award (from Discord's #loot-log too, after the next upload) |
 | `/nlc disenchanter [First Last\|none]` | who items nobody wants go to (the Disenchant button) |
