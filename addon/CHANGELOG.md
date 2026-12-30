@@ -7,6 +7,7 @@
   - You can change what it counts as too: main spec, off spec, an open roll or a disenchant. Nobody takes the item back, so it can be rolled for again.
   - Raid chat is told, the other officers' addons follow, and so does Discord after the next upload. It's for the raid's leader, assistants and master looter.
 - The Loot log tab is a list now, newest first, with tonight's main-spec wins in gold.
+- The loot master's window keeps tonight's drops over a `/reload`. Until now they were gone from its Drops tab until the next boss was looted.
 
 ## Noctis Loot Council 1.7.0
 

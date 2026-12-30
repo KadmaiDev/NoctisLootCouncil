@@ -96,6 +96,7 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   bisOff = true|nil,                  -- /nlc bis off: no best in slot on tooltips or in our windows (BestInSlot.lua)
 --   breakTimer = true|false|nil,        -- /nlc break on|off: whether breaks show on our screen (nil: if no other addon does it) (raidtools/Break.lua)
 --   breakNow = { ends, seconds, by, ... }|nil, -- the break running, kept over a /reload
+--   tonight = { [character's name key] = { { id, link, boss, n, at, ... } } }|nil, -- the loot master's window's drops, kept over a /reload (Discovery.lua)
 --   popupOff = true|nil,                -- no Main spec / Off spec / Pass pop-up (Popup.lua)
 --   autoOpenOff = true|nil,             -- the loot master's window doesn't open by itself (LootWindow.lua)
 --   disenchanter = "First Last"|nil,    -- who items nobody wants go to (Rolls.lua)
@@ -122,7 +123,7 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     gearScoreOff = "boolean", bisCountOff = "boolean", timers = "table", bisOff = "boolean",
     councils = "table", councilAll = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
     inviteGuildOnly = "boolean", inviteAdvert = "string",
-    raidCheckOff = "boolean", raidCheckAny = "boolean", breakTimer = "boolean", breakNow = "table" }
+    raidCheckOff = "boolean", raidCheckAny = "boolean", breakTimer = "boolean", breakNow = "table", tonight = "table" }
 ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "number", seen = "number",
     from = "table", inst = "number", handling = "string", note = "string",
     slot = "string", sub = "string" }
@@ -135,6 +136,8 @@ local DROP_FIELDS = { id = "number", at = "number", src = "string", inst = "numb
 local GOT_FIELDS = { id = "number", who = "string", class = "string", at = "number", inst = "number", guild = "string" }
 local BREAK_FIELDS = { ends = "number", seconds = "number", by = "string", me = "string", solo = "boolean", mine = "boolean",
     dbm = "boolean", fojji = "boolean" }
+local TONIGHT_FIELDS = { id = "number", link = "string", boss = "string", n = "number", at = "number", new = "boolean",
+    guild = "string", guid = "string" }
 local UNDONE_FIELDS = { id = "number", who = "string", at = "number" }
 local MS_FIELDS = { on = "boolean", tell = "boolean", sound = "boolean", levels = "table", guilds = "table" }
 local MS_GUILD_FIELDS = { name = "string", realm = "string", scanned = "number", members = "table", levels = "table" }
@@ -231,6 +234,16 @@ function ns.Repair(db)
         KeepTyped(d, DROP_FIELDS)
         return d.id ~= nil and d.at ~= nil and d.n ~= nil
     end)
+    if db.tonight then
+        KeepMap(db.tonight, "string", "table")
+        for key, list in pairs(db.tonight) do
+            db.tonight[key] = Compact(list, function(d)
+                if type(d) ~= "table" then return false end
+                KeepTyped(d, TONIGHT_FIELDS)
+                return d.id ~= nil and d.link ~= nil and d.n ~= nil and d.at ~= nil
+            end)
+        end
+    end
     db.undone = Compact(db.undone or {}, function(u)
         if type(u) ~= "table" then return false end
         KeepTyped(u, UNDONE_FIELDS)

@@ -167,10 +167,35 @@ local function BossName(src)
     return e and e.name
 end
 
--- The drops the loot master has looted this session, for the loot window:
+-- The drops this character has looted tonight, for the loot window:
 -- { id, link, boss, n = copies, at = time(), new = true if first seen, guild = whose raid it was,
--- raid = which of this session's }.
+-- guid = the corpse, raid = which of this session's (nil from before a /reload) }.
+-- From login on it's this character's list in the saved file (db.tonight), so a /reload in the
+-- middle of a raid doesn't empty the window.
 ns.tonight = {}
+
+ns.On("PLAYER_LOGIN", function()
+    local db, me = ns.db, ns.NameKey(ns.PlayerName())
+    if not db or not me then return end
+    local since, saved = ns.NightStart(), {}
+    for key, list in pairs(db.tonight or {}) do
+        local kept = {}
+        for _, drop in ipairs(list) do
+            if drop.at >= since then kept[#kept + 1] = drop end
+        end
+        if #kept > 0 then saved[key] = kept end
+    end
+    saved[me] = saved[me] or {}
+    db.tonight, ns.tonight = saved, saved[me]
+    -- A corpse opened again is the same drops: neither listed nor counted twice.
+    for _, drop in ipairs(ns.tonight) do
+        if drop.guid then
+            kills[drop.guid] = kills[drop.guid] or {}
+            kills[drop.guid][drop.id] = { window = drop.n, counted = drop.n, guild = drop.guild }
+            told[drop.guid .. ":" .. drop.id] = drop
+        end
+    end
+end)
 
 -- Tells the loot master about a drop, once per kill: how it's handled if that's decided
 -- (perhaps before it ever dropped for us), else that it's new to our raids. A later read of
@@ -388,6 +413,8 @@ local function ReadLootWindow()
             end
             local item, new, added = Record(itemID, seen.link, seen.q, inst, src, killKey, "window", seen.n)
             Tell(killKey, itemID, item, new, src, seen.n)
+            local row = told[killKey .. ":" .. itemID]
+            if guid ~= "?" and type(row) == "table" then row.guid = guid end
             if killKey == w.key then
                 local p = w.provisional[itemID] or { drops = {} }
                 w.provisional[itemID] = p

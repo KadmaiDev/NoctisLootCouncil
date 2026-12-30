@@ -65,6 +65,8 @@ async def test_an_award_undone_after_its_upload_leaves_the_loot_log(guild, runni
 
     # It was the wrong winner: the loot master takes it back and rolls the helm again.
     r.login()
+    assert [d["who"] for d in r.lm.query("ns.db.log")] == ["Doran Pike"]
+    assert r.lm.query("#ns.tonight") == 1 and r.lm.query("ns.CopiesLeft(ns.tonight[1])") == 0  # still listed, and handed out
     r.lm.type("/nlc undo")
     r.set_rolls(r.bran, 50)
     r.lm.type("/nlc start " + HELM)

@@ -772,6 +772,7 @@ local function Looted()
     if ns.IsLootMaster() and not ns.db.autoOpenOff then ns.ShowLootWindow("drops") end
 end
 local seen = 0
+ns.On("PLAYER_LOGIN", function() seen = #ns.tonight end) -- those from before a /reload (Discovery.lua)
 ns.On("LOOT_OPENED", function()
     if #ns.tonight > seen then
         seen = #ns.tonight

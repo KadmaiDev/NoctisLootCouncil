@@ -770,3 +770,69 @@ test("councilall: a new item isn't said to be rolled", function()
     assert(printed():find("It goes to the council", 1, true), printed())
     assert(not printed():find("New items are rolled", 1, true), printed())
 end)
+
+test("a /reload keeps tonight's drops and what's been handed out, and opening the corpse again adds nothing", function()
+    local ns = start()
+    wow.leader = true
+    wow.raid({ VESPERA, ODO, BRAN })
+    wow.kill(663, "Lucifron")
+    local corpse = wow.npc(12118)
+    local slots = { { SASH, 4, corpse }, { GLOVES, 4, corpse }, { GLOVES, 4, corpse } }
+    wow.open(slots)
+    dropRow(SASH).start:Click()
+    wow.roll("Vespera Ashward", 40)
+    wow.wait(31)
+    dropRow(GLOVES).start:Click()
+    wow.roll("Odo Fenwick", 50)
+    wow.wait(31)
+    local drops = #ns.db.drops
+
+    local function reload(db, change)
+        if change then change(db) end
+        ns = start(db)
+        wow.leader = true
+        wow.raid({ VESPERA, ODO, BRAN })
+        clearPrinted()
+    end
+    reload(ns.db)
+    eq(#ns.tonight, 2)
+    wow.open({ { wow.link(3, "Grey Thing", 0), 0, wow.npc(1) } })
+    eq(window(), nil, "nothing new to hand out: it stays closed")
+    wow.type("/nlc show")
+    eq(dropRow(SASH).state:GetText(), "Lucifron · Done · Vespera Ashward, main spec 40")
+    assert(dropRow(GLOVES).state:GetText():find("1 of 2 handed out", 1, true), dropRow(GLOVES).state:GetText())
+    -- The gloves still on the corpse.
+    wow.open({ { GLOVES, 4, corpse } })
+    eq(#ns.tonight, 2)
+    eq(#ns.db.drops, drops, "nor counted as another drop")
+    eq(ns.db.items[16805].seen, 2)
+    dropRow(GLOVES).start:Click()
+    wow.roll("Bran Holloway", 60)
+    wow.wait(31)
+    assert(dropRow(GLOVES).state:GetText():find("Done", 1, true), dropRow(GLOVES).state:GetText())
+    -- The next kill of the same boss is another.
+    wow.wait(700)
+    wow.kill(663, "Lucifron")
+    wow.open({ { SASH, 4, (corpse:gsub("%x+$", "00000ABCDE")) } })
+    eq(#ns.tonight, 3)
+
+    -- Another character's list is its own, and kept for it; an old one goes, and so does rubbish.
+    reload(ns.db, function(db)
+        db.tonight = { ["seren vale"] = db.tonight["kadmai moonwhisper"], ["bran holloway"] = { { id = 1, link = "x", n = 1, at = 1790000000 - 13 * 3600 } },
+            ["kadmai moonwhisper"] = { { id = 2, link = "y", n = 1 }, "z", { id = "3" } }, [4] = {}, junk = "junk" }
+    end)
+    eq(#ns.tonight, 0)
+    eq(#ns.db.tonight["seren vale"], 3)
+    eq(ns.db.tonight["bran holloway"], nil)
+    reload(ns.db, function(db) db.tonight = "junk" end)
+    eq(#ns.tonight, 0)
+end)
+
+test("the preview's sample drops never reach the saved list", function()
+    local ns = start()
+    wow.type("/nlc preview master")
+    assert(#ns.tonight > 0)
+    eq(#NoctisLootCouncilDB.tonight["kadmai moonwhisper"], 0)
+    wow.type("/nlc preview off")
+    eq(#ns.tonight, 0)
+end)
