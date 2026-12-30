@@ -171,3 +171,23 @@ test("best in slot: a tooltip's item ID the game hides is never tested for truth
     wow.afterItem[1](GameTooltip, { type = 0, id = wow.SECRET })
     wow.afterItem[1](GameTooltip, {})
 end)
+
+test("best in slot: a raider and an officer can each switch it off in the settings", function()
+    for _, officer in ipairs({ false, true }) do
+        local ns = start()
+        wow.player.officer = officer
+        wow.type("/nlc options windows") -- a raider's few settings, or the Windows tab
+        eq(ns.SeesAllSettings(), officer)
+        -- Clicks each button of this name until the one that's best in slot's.
+        local function press(label, want)
+            for _, f in ipairs(wow.frames) do
+                if f.kind == "Button" and f:IsVisible() and f:GetText() == label and ns.db.bisOff ~= want then f:Click() end
+            end
+            eq(ns.db.bisOff, want, label)
+        end
+        press("Off", true)
+        eq(hover(SHAWL), "")
+        press("On", nil)
+        assert(hover(SHAWL) ~= "")
+    end
+end)
