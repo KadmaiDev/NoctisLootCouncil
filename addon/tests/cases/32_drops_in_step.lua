@@ -1012,8 +1012,11 @@ test("drops: each winner is shown once and each copy counted once, whatever come
         local copies, old, what = math.random(3), Chance(0.4), "seed " .. seed .. ":"
         local together, skew = not old and Chance(0.6), ({ -300, 0, 200 })[math.random(3)] -- the loot master's clock
         local said, gone, after, rolling = {}, {}, {}, false
+        local off = Chance(0.2) -- the window's off till the end, when it has it all to work out at once
         raid()
+        if off then what = what .. " off" wow.type("/nlc drops off") end
         local function Check(all)
+            if off and not all then return end
             local text, total = {}, 0
             for i, f in ipairs(rows()) do text[i], total = f.state:GetText(), total + f.drop.n end
             text = table.concat(text, " | ")
@@ -1046,29 +1049,42 @@ test("drops: each winner is shown once and each copy counted once, whatever come
                 Perhaps(0.2)
             end
             local body = Chance(0.5) and FIRST or SECOND
-            if not old and given[body] < on[body] and Chance(0.6) then given[body] = given[body] + 1 else body = nil end
+            if given[body] < on[body] and Chance(0.6) then given[body] = given[body] + 1 else body = nil end
             local at = time() + skew + i
-            local function Source() if body then return THORNS, "n" .. body, 45, 50 end return "", "", "", "" end
+            -- Which body it was on, if that's said: with its end, or only later.
+            local function Source(p)
+                if body and Chance(p) then
+                    what = what .. "@" .. body
+                    return THORNS, "n" .. body, 45, 50
+                end
+                return "", "", "", ""
+            end
             local function Shared()
                 what = what .. " LA" .. i
-                wow.message("Seren Vale", "RAID", "LA", "Noctis", 280003, BOOTS, names[i], "WARLOCK", at, "council", "", "", "", "", "", "", "", "Seren Vale", Source())
+                wow.message("Seren Vale", "RAID", "LA", "Noctis", 280003, BOOTS, names[i], "WARLOCK", at, "council", "", "", "", "", "", "", "", "Seren Vale", Source(0.5))
+                Check()
+            end
+            local function Again()
+                what = what .. " E0:" .. i
+                wow.message("Seren Vale", "RAID", "E", 0, names[i], 280003, at, Source(0.8))
                 Check()
             end
             local first = Chance(0.2)
             if first then -- the award before the end that names it
                 said[i] = true -- by its drop's row, if that's there
                 what = what .. " LA" .. i
-                wow.message("Seren Vale", "RAID", "LA", "Noctis", 280003, BOOTS, names[i], "WARLOCK", at, "council", "", "", "", "", "", "", "", "Seren Vale", Source())
+                wow.message("Seren Vale", "RAID", "LA", "Noctis", 280003, BOOTS, names[i], "WARLOCK", at, "council", "", "", "", "", "", "", "", "Seren Vale", Source(0.5))
             end
             said[i], rolling = true, false
-            what = what .. " E" .. i .. (old and " by name" or body or "?")
+            what = what .. " E" .. i .. (old and " by name" or "")
             if old then
                 wow.message("Seren Vale", "RAID", "E", i, names[i])
             else
-                wow.message("Seren Vale", "RAID", "E", together and 1 or i, names[i], 280003, at, Source())
+                wow.message("Seren Vale", "RAID", "E", together and 1 or i, names[i], 280003, at, Source(0.6))
             end
             Check()
             if not first and Chance(0.7) then after[#after + 1] = Shared end
+            if Chance(0.4) then after[#after + 1] = Again end
             if Chance(0.2) then
                 after[#after + 1] = function()
                     what = what .. (old and " LU" or " U") .. i
@@ -1088,6 +1104,10 @@ test("drops: each winner is shown once and each copy counted once, whatever come
         Check()
         Perhaps(0.5)
         Perhaps(1)
+        if off then
+            wow.type("/nlc drops on")
+            wow.type("/nlc drops show")
+        end
         Check(true)
     end
 end)
@@ -1203,6 +1223,223 @@ test("drops: a body reported between two winners of a roll for three takes one o
     wow.message("Seren Vale", "RAID", "E", 8, "Doran Pike", 280003, at + 10)
     wow.message("Seren Vale", "RAID", "E", 8, "Ilsa Marrow", 280003, at + 11)
     eq(winners(), "Seren Vale | x3 Ilsa Marrow; Doran Pike; Ilsa Marrow")
+end)
+
+-- As above: a council run by an addon up to 1.0.1.
+local function namedCouncil(sid, who)
+    wow.message("Seren Vale", "RAID", "S", sid, 280003, "council", 30, "Seren Vale", "Seren Vale", BOOTS)
+    if who then wow.message("Seren Vale", "RAID", "E", sid, who) end
+end
+
+test("drops: a name left over from one raid isn't what an award of the next is for", function()
+    local function shared(at, here)
+        wow.message("Seren Vale", "RAID", "LA", "Noctis", 280003, BOOTS, "Ilsa Marrow", "WARLOCK", at, "council", "", "", "", "", "", "", "", "Seren Vale",
+            "", "", "", "", here)
+    end
+    for _, here in ipairs({ 1, "" }) do -- today's addon says it's of the raid we're in; one of that time says nothing
+        for _, same in ipairs({ false, true }) do -- its time is the very second we heard the other's name
+            local ns = raid()
+            report("Seren Vale", BOOTS, FIRST, 1, 40, 45)
+            namedCouncil(7, "Ilsa Marrow")
+            local at = time()
+            local first = ns.ThisRaid()
+            leave()
+            wow.wait(600)
+            join()
+            report("Seren Vale", BOOTS, SECOND, 1, same and 700 or 5, same and 705 or 10)
+            namedCouncil(8)
+            wow.wait(5)
+            if not same then at = time() end
+            shared(at, here)
+            eq(#ns.PromisedAwards(), 1, "the first raid's")
+            eq(ns.PromisedAwards()[1].raid, first)
+            wow.message("Seren Vale", "RAID", "E", 8, "Ilsa Marrow")
+            eq(#ns.PromisedAwards(), 1)
+            eq(ns.db.log[1].raid, ns.ThisRaid())
+            eq(ns.CopiesLeft(ns.tonight[1]) + ns.CopiesLeft(ns.tonight[2]), 0)
+            eq(lines(), "Footpads of the Sisterhood: Ilsa Marrow · council")
+            -- Taken back, it's this raid's again, and the first one's is as it was.
+            wow.message("Seren Vale", "RAID", "LU", "Noctis", 280003, "Ilsa Marrow", at)
+            eq(#ns.PromisedAwards(), 1)
+            eq(lines(), "Footpads of the Sisterhood: Waiting for the loot master")
+        end
+    end
+    -- What's said to be of another raid is what that one's was for.
+    local ns = raid()
+    report("Seren Vale", BOOTS, FIRST, 1, 40, 45)
+    namedCouncil(7, "Ilsa Marrow")
+    local at, first = time(), ns.ThisRaid()
+    leave()
+    wow.wait(600)
+    join()
+    namedCouncil(8, "Ilsa Marrow")
+    shared(at + 5, 0)
+    eq(#ns.PromisedAwards(), 1)
+    eq(ns.PromisedAwards()[1].raid, ns.ThisRaid())
+    eq(ns.db.log[1].raid, first)
+    -- An award that came before this council began is another's.
+    ns = raid()
+    report("Seren Vale", BOOTS, FIRST, 2, 40, 45)
+    shared(time() - 20, "")
+    wow.wait(20)
+    namedCouncil(7, "Ilsa Marrow")
+    eq(ns.CopiesLeft(ns.tonight[1]), 0)
+end)
+
+test("drops: a winner only named goes to the body its award is said to be from, in the very second as well", function()
+    for _, skew in ipairs({ 0, 1, -300 }) do
+        local ns = raid(nil, nil, "Others")
+        report("Seren Vale", BOOTS, FIRST, 1, 40, 45)
+        report("Seren Vale", BOOTS, SECOND, 1, 40, 45)
+        namedCouncil(7, "Ilsa Marrow")
+        local at = time() + skew
+        eq(ns.CopiesLeft(ns.tonight[1]) + ns.CopiesLeft(ns.tonight[2]), 1)
+        wow.message("Seren Vale", "RAID", "E", 0, "Ilsa Marrow", 280003, at, THORNS, "n" .. SECOND, 40, 45)
+        eq(#ns.PromisedAwards(), 1)
+        for _, drop in ipairs(ns.tonight) do eq(ns.CopiesLeft(drop), drop.body == "n" .. SECOND and 0 or 1, drop.body) end
+        eq(winners(), "Ilsa Marrow | Waiting for the loot master")
+        -- Its time is known now, so whoever runs the loot can say if it was taken back while we were away.
+        wow.wait(90)
+        ns = reload(nil, "Others")
+        wow.wait(20)
+        local hellos = said("LH")
+        eq(hellos[#hellos][7], "280003:" .. at)
+        wow.message("Seren Vale", "RAID", "U", 280003, "Ilsa Marrow", at)
+        eq(#ns.PromisedAwards(), 0)
+    end
+end)
+
+test("drops: an award's line goes with it once it's said which body it was on", function()
+    local source = { THORNS, "n" .. FIRST, 40, 45 }
+    local function tell(how, who, at)
+        if how == "E" then wow.message("Seren Vale", "RAID", "E", 0, who, 280003, at, unpack(source))
+        else
+            wow.message("Seren Vale", "RAID", "LA", "Noctis", 280003, BOOTS, who, "WARLOCK", at, "council", "", "", "", "", "", "", "", "Seren Vale", unpack(source))
+        end
+    end
+    for _, how in ipairs({ "E", "LA" }) do
+        for _, named in ipairs({ true, false }) do -- or by an addon that says which award, but not what it's of
+            for _, skew in ipairs({ 0, 3 }) do
+                raid()
+                namedCouncil(7, named and "Ilsa Marrow" or nil)
+                local at = time() + skew
+                if not named then wow.message("Seren Vale", "RAID", "E", 7, "Ilsa Marrow", 280003, at) end
+                tell(how, "Ilsa Marrow", at)
+                eq(#rows(), 1, how)
+                assert(winners():find("^Ilsa Marrow"), winners())
+                wow.wait(3)
+                eq(#rows(), 1, how)
+                report("Seren Vale", BOOTS, SECOND, 1, 40, 45)
+                eq(#rows(), 2, how)
+                report("Seren Vale", BOOTS, FIRST, 1, 40, 45)
+                eq(#rows(), 2, how)
+                assert(winners():find("^Ilsa Marrow.* | Waiting for the loot master$"), winners())
+            end
+        end
+        -- One of two won together.
+        raid()
+        local at = time()
+        wow.message("Seren Vale", "RAID", "S", 7, BOOTS, "roll", 30, "2", 2)
+        wow.message("Seren Vale", "RAID", "E", 7, "Ilsa Marrow", 280003, at)
+        wow.message("Seren Vale", "RAID", "E", 7, "Seren Vale", 280003, at + 1)
+        eq(winners(), "x2 Ilsa Marrow; Seren Vale")
+        tell(how, "Ilsa Marrow", at)
+        eq(#rows(), 2)
+        report("Seren Vale", BOOTS, FIRST, 1, 40, 45)
+        eq(#rows(), 2)
+        report("Seren Vale", BOOTS, SECOND, 1, 40, 45)
+        eq(#rows(), 2)
+        assert(not winners():find("Waiting", 1, true), winners())
+    end
+    -- One that had a reported drop's row, as nobody knew better: the winner who takes its place there leaves it theirs.
+    raid()
+    namedCouncil(7, "Ilsa Marrow")
+    local at = time()
+    report("Seren Vale", BOOTS, SECOND, 1, 40, 45)
+    wow.wait(2)
+    namedCouncil(8, "Seren Vale")
+    eq(winners(), "Ilsa Marrow | Seren Vale")
+    tell("E", "Ilsa Marrow", at)
+    eq(winners(), "Ilsa Marrow | Seren Vale")
+    report("Seren Vale", BOOTS, FIRST, 1, 40, 45)
+    eq(winners(), "Ilsa Marrow | Seren Vale")
+    -- The same with a third, who has a line too.
+    raid()
+    namedCouncil(7, "Ilsa Marrow")
+    at = time()
+    report("Seren Vale", BOOTS, SECOND, 1, 40, 45)
+    wow.wait(2)
+    namedCouncil(8, "Seren Vale")
+    wow.wait(2)
+    namedCouncil(9, "Doran Pike")
+    tell("E", "Ilsa Marrow", at)
+    eq(winners(), "Doran Pike | Ilsa Marrow | Seren Vale")
+    -- Or a third whose award was taken back: that copy is the one on the row now.
+    raid()
+    namedCouncil(7, "Ilsa Marrow")
+    at = time()
+    report("Seren Vale", BOOTS, SECOND, 1, 40, 45)
+    wow.wait(2)
+    wow.message("Seren Vale", "RAID", "S", 8, BOOTS, "roll", 30, "2")
+    wow.message("Seren Vale", "RAID", "E", 8, "Seren Vale", 280003, time())
+    wow.message("Seren Vale", "RAID", "U", 280003, "Seren Vale", time())
+    eq(winners(), "Ilsa Marrow | Waiting for the loot master")
+    tell("E", "Ilsa Marrow", at)
+    eq(winners(), "Ilsa Marrow | Waiting for the loot master")
+    -- And a fourth, off the very body the first was on.
+    raid()
+    namedCouncil(7, "Ilsa Marrow")
+    at = time()
+    report("Seren Vale", BOOTS, SECOND, 1, 40, 45)
+    wow.wait(2)
+    wow.message("Seren Vale", "RAID", "S", 8, BOOTS, "roll", 30, "2", 2)
+    wow.message("Seren Vale", "RAID", "E", 8, "Seren Vale", 280003, time())
+    wow.message("Seren Vale", "RAID", "U", 280003, "Seren Vale", time())
+    wow.message("Seren Vale", "RAID", "E", 8, "Doran Pike", 280003, time() + 1, unpack(source))
+    tell("E", "Ilsa Marrow", at)
+    eq(winners(), "Doran Pike | Ilsa Marrow | Waiting for the loot master")
+    -- With the window off meanwhile.
+    raid()
+    wow.type("/nlc drops off")
+    at = time()
+    wow.message("Seren Vale", "RAID", "S", 7, BOOTS, "roll", 30, "2", 2)
+    wow.message("Seren Vale", "RAID", "E", 7, "Ilsa Marrow", 280003, at, unpack(source))
+    report("Seren Vale", BOOTS, FIRST, 1, 40, 45)
+    wow.message("Seren Vale", "RAID", "E", 7, "Seren Vale", 280003, at + 1)
+    report("Seren Vale", BOOTS, SECOND, 1, 40, 45)
+    wow.type("/nlc drops on")
+    wow.type("/nlc drops show")
+    eq(winners(), "Ilsa Marrow | Seren Vale")
+    -- The award first, then its end, which says the body: that's its line, and it has no other.
+    raid()
+    at = time()
+    wow.message("Seren Vale", "RAID", "S", 7, BOOTS, "roll", 30, "2")
+    wow.message("Seren Vale", "RAID", "LA", "Noctis", 280003, BOOTS, "Ilsa Marrow", "WARLOCK", at, "ms")
+    wow.message("Seren Vale", "RAID", "E", 7, "Ilsa Marrow", 280003, at, unpack(source))
+    wow.wait(3)
+    eq(#rows(), 1)
+    report("Seren Vale", BOOTS, FIRST, 1, 40, 45)
+    eq(#rows(), 1)
+end)
+
+test("drops: the winner named by someone who may no longer hand out loot counts for nothing", function()
+    for _, full in ipairs({ false, true }) do
+        for _, reported in ipairs({ true, false }) do
+            local ns = raid()
+            ILSA.assist = true
+            if reported then report("Seren Vale", BOOTS, FIRST, 1, 40, 45) end
+            wow.message("Ilsa Marrow", "RAID", "S", 7, 280003, "council", 30, "Ilsa Marrow", "Ilsa Marrow", BOOTS)
+            eq(#rows(), 1)
+            ILSA.assist = nil
+            wow.fire("GROUP_ROSTER_UPDATE")
+            if full then wow.message("Ilsa Marrow", "RAID", "E", 7, "Ilsa Marrow", 280003, time())
+            else wow.message("Ilsa Marrow", "RAID", "E", 7, "Ilsa Marrow") end
+            eq(#ns.PromisedAwards(), 0)
+            eq(#NoctisLootCouncilDB.promised["kadmai moonwhisper"], 0)
+            eq(lines(), reported and "Footpads of the Sisterhood: Waiting for the loot master" or "")
+            if reported then eq(ns.CopiesLeft(ns.tonight[1]), 1) end
+        end
+    end
 end)
 
 -- An early version kept who won and how, but not what.

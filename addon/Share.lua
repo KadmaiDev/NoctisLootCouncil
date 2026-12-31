@@ -144,8 +144,8 @@ end
 -- behind other messages and may take minutes, and that copy isn't anyone else's to hand out meanwhile. It
 -- goes when the award comes. In another guild's raid that never does, so they're kept over a /reload, for
 -- the night. One taken back is kept as well (gone = when), or an E that was late would bring it back.
--- Until 1.0.1 a council's end gave its winner's name alone: named = true, and its key has the time we heard it,
--- until something comes that says which award that was.
+-- Until 1.0.1 a council's end gave its winner's name alone: named = true, and it has a key no award has
+-- (NamedWinner), until something comes that says which award that was.
 local promised = {}
 ns.On("PLAYER_LOGIN", function()
     local me = ns.NameKey(ns.PlayerName())
@@ -191,18 +191,14 @@ end
 
 -- What we'd heard of an award, if we had: by its key, or else by its winner's name alone, if that isn't of an
 -- award we have already. The nearest in time, as the same raider may win two; and from now on it's this one's.
-local function Promise(key, id, who, at)
-    for _, p in ipairs(promised) do
-        if p.key == key then
-            p.named = nil
-            return p
-        end
-    end
+-- One of this raid's, unless the award is said to be of another (elsewhere): then not one of this raid's.
+local function Promise(key, id, who, at, elsewhere)
+    for _, p in ipairs(promised) do if p.key == key then return p end end
     if Find(ns.db.log, key) or Find(ns.db.undone, key) then return end
     local best
     for _, p in ipairs(promised) do
         if p.named and not p.gone and p.id == id and ns.NameKey(p.who) == ns.NameKey(who) and abs(p.at - at) <= NAMED
-            and (not best or abs(p.at - at) < abs(best.at - at)) then
+            and (not p.raid or ns.InRaid(p.raid)) == not elsewhere and (not best or abs(p.at - at) < abs(best.at - at)) then
             best = p
         end
     end
@@ -210,14 +206,14 @@ local function Promise(key, id, who, at)
     return best
 end
 
--- The same, and it's no longer waited for.
-local function Settled(key, id, who, at)
-    local p = Promise(key, id, who, at)
+-- The same, and it's no longer waited for. The windows are only to look again (Refresh) once what comes in its
+-- place is there: in between, nobody would have that copy.
+local function Settled(key, id, who, at, elsewhere)
+    local p = Promise(key, id, who, at, elsewhere)
     if not p or p.gone then return end
     for i, other in ipairs(promised) do
         if other == p then table.remove(promised, i) break end
     end
-    Refresh()
     return p
 end
 
@@ -229,11 +225,14 @@ ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note,
     if not id or not who or not HOW[how] or not InTime(at, OLDEST) then return end
     local key = Key(id, who, at)
     heard["LA" .. key] = time()
-    -- One of another raid isn't what a name we heard in this one was for.
-    local p, raid = Settled(key, here ~= "0" and id or nil, who, at) or {}, ns.ThisRaid()
+    local p, raid = Settled(key, id, who, at, here == "0"), ns.ThisRaid()
     if m.unit ~= "player" then ns.DropLater("LA" .. key) end
     local log = ns.db.log
-    if Find(log, key) or Find(ns.db.undone, key) then return end
+    if Find(log, key) or Find(ns.db.undone, key) then
+        if p then Refresh() end
+        return
+    end
+    p = p or {}
     by = Text(by) or m.name
     if ns.NameKey(by) == ns.NameKey(ns.PlayerName()) then by = nil end -- our own, lost in a crash
     local n = #log
@@ -277,9 +276,10 @@ ns.OnMessage("U", function(m, id, who, at)
     end
 end)
 
--- We've been told of an award that's here already: when, and that it's of this raid.
+-- We've been told of an award that's here already: when, that it's of this raid, and perhaps which drop's.
 local function Heard(e, src)
-    e.heard, e.raid, e.src = time(), e.raid and e.raid > 0 and e.raid or ns.ThisRaid(), e.src or src
+    if not e.heard then e.heard, e.raid = time(), e.raid and e.raid > 0 and e.raid or ns.ThisRaid() end
+    e.src = e.src or src
     Refresh()
 end
 
@@ -292,31 +292,34 @@ ns.OnMessage("E", function(m, sid, winner, id, at, enc, body, age, since)
     local i, src = Find(ns.db.log, key), ns.SourceOf(enc, body, age, since)
     if i then -- the award was here first
         local e = ns.db.log[i]
-        if e.by and not e.heard then Heard(e, src) end
+        if e.by and (not e.heard or src and not e.src) then Heard(e, src) end
         return
     end
     if Find(ns.db.undone, key) then return end
+    local p
+    for _, q in ipairs(promised) do if q.key == key then p = q end end
     -- Said again without its roll or council (0), it may be one we only had the winner's name of.
-    for _, p in ipairs(promised) do if p.key == key then return end end
-    local p = tonumber(sid) == 0 and Promise(key, id, winner, at)
+    p = p or tonumber(sid) == 0 and Promise(key, id, winner, at)
     if p then
-        p.src = p.src or src
+        if p.src or not src then return end
+        p.src = src
     else
         promised[#promised + 1] = { id = id, who = winner, at = time(), key = key, raid = ns.ThisRaid(), src = src }
     end
     Refresh()
 end)
 
--- A council's end that only gave its winner's name (RaidLoot.lua knows what it was for): it's the award that
--- came just before it, or one still to come. Returns its ns.AwardKey.
-function ns.NamedWinner(id, who)
+-- A council's end that only gave its winner's name (RaidLoot.lua knows what it was for, and since when): it's the
+-- award that came just before it, or one still to come. Returns its ns.AwardKey.
+function ns.NamedWinner(id, who, since)
     local now, name = time(), ns.NameKey(who)
-    local key = Key(id, who, now)
+    local key = Key(id, "?" .. who, now)
     if ns.previewing or not ns.db then return key end
     for i = #ns.db.log, 1, -1 do
         local e = ns.db.log[i]
         if e.at < now - NAMED then break end
-        if e.id == id and e.by and not e.heard and e.at <= now + NAMED and ns.NameKey(e.who) == name and ns.MayBeOf(e, ns.ThisRaid()) then
+        if e.id == id and e.by and not e.heard and ns.NameKey(e.who) == name and ns.MayBeOf(e, ns.ThisRaid())
+            and (heard["LA" .. Key(id, e.who, e.at)] or 0) >= since then
             Heard(e)
             return ns.AwardKey(e)
         end

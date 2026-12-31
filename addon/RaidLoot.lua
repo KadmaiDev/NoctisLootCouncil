@@ -11,7 +11,7 @@ local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
 
-local ipairs, pairs, type, tonumber, time, floor, max, min = ipairs, pairs, type, tonumber, time, math.floor, math.max, math.min
+local ipairs, pairs, next, type, tonumber, time, floor, max, min = ipairs, pairs, next, type, tonumber, time, math.floor, math.max, math.min
 local sort, concat = table.sort, table.concat
 
 local WIDTH, PAD = 360, 12
@@ -37,6 +37,8 @@ local extras = {}         -- items the loot master started that aren't among ton
                           -- two drops) }
 local won = {}            -- [drop or extra] = true: started, and somebody has won it (it may be taken back again)
 local results = {}        -- [ns.AwardKey] = the item's link: the awards of the rolls and councils we've seen the end of
+local unplaced = {}       -- [ns.AwardKey] = the extra without a src that has a copy for it
+local guessed = {}        -- [ns.AwardKey] = true: it has a drop's row, but nobody has said it's of that drop
 
 ---------------------------------------------------------------------------
 -- What's running
@@ -175,8 +177,42 @@ end
 -- An extra goes when its drop has been reported after all, and what's known of the one goes for the other; or
 -- when it was called off. One whose awards said which drop they're of waits for that very one: the same item
 -- may be on another body too. One of which that isn't known gives up a copy for each that's new on the list. An
--- award no row has room for keeps its line in any case.
-local function Reconcile(wins, rest)
+-- award no row has room for keeps its line in any case. Returns their awards, as Winners does.
+local function Reconcile(handed, spare)
+    local function Line(e, link)
+        local src = e.src and { id = e.id, enc = e.src.enc, body = e.src.body, at = e.src.at, killed = e.src.killed }
+        local x = { id = e.id, link = link, n = 0, at = e.heard or e.at, had = Dropped(e.id), src = src, extra = true }
+        extras[#extras + 1], won[x] = x, true
+        return x
+    end
+    -- First, an award that didn't say which drop it was of may have been told since: its copy goes with it.
+    local function Told(e)
+        local x = e.src and unplaced[ns.AwardKey(e)]
+        if not x or x.gone then return end
+        x.n = max(0, x.n - 1)
+        local line
+        for _, y in ipairs(extras) do if y.src and y.id == e.id and ns.IsFrom(e, y.src) then line = y break end end
+        line = line or Line(e, x.link)
+        line.n = line.n + 1
+    end
+    -- And an award with a row that was told to be of another drop needs a line, but there's no copy more for that:
+    -- the one on its row now is what somebody else had a line for, whether they've gone there (and left their copy
+    -- behind) or it was taken back from them. left = how many such there may be of each item's.
+    local left = {}
+    local function Left(e) left[e.id] = (left[e.id] or 0) + 1 end
+    if next(unplaced) or next(guessed) then
+        for _, drop in ipairs(ns.tonight) do
+            for _, e in ipairs(handed[drop] or {}) do
+                Told(e)
+                if not e.src and unplaced[ns.AwardKey(e)] then Left(e) end
+            end
+        end
+        for _, e in ipairs(spare) do
+            Told(e)
+            if e.src and guessed[ns.AwardKey(e)] then Left(e) end
+        end
+    end
+    local wins, rest = Winners(spare)
     local function Gone(i, drop)
         local x = table.remove(extras, i)
         x.gone = true
@@ -188,12 +224,12 @@ local function Reconcile(wins, rest)
         local x = extras[i]
         local drop = x.src and RowOf(x.id, x.src)
         if drop then
-            local left = #wins[x]
+            local more = #wins[x]
             for _, other in ipairs(extras) do -- that drop is no other line's
-                if other.id == x.id and not other.src then other.had = other.had + min(x.n - left, drop.n) end
+                if other.id == x.id and not other.src then other.had = other.had + min(x.n - more, drop.n) end
             end
-            x.n = left
-            if left == 0 then Gone(i, drop) end
+            x.n = more
+            if more == 0 then Gone(i, drop) end
         end
     end
     for i = #extras, 1, -1 do
@@ -211,11 +247,30 @@ local function Reconcile(wins, rest)
     for _, e in ipairs(rest) do
         local link = results[ns.AwardKey(e)]
         if link and ns.MayBeOf(e, ns.ThisRaid()) then
-            local src = e.src and { id = e.id, enc = e.src.enc, body = e.src.body, at = e.src.at, killed = e.src.killed }
-            local x = { id = e.id, link = link, n = 1, at = e.heard or e.at, had = Dropped(e.id), src = src, extra = true }
-            extras[#extras + 1], won[x], wins[x] = x, true, { e }
+            for i = #extras, 1, -1 do
+                local x = extras[i]
+                if x.id == e.id and not x.src and (left[e.id] or 0) > 0 and x.n > #wins[x] then
+                    x.n, left[e.id] = x.n - 1, left[e.id] - 1
+                    if x.n == 0 then Gone(i) end
+                    break
+                end
+            end
+            local x = Line(e, link)
+            x.n, wins[x] = 1, { e }
         end
     end
+    wipe(unplaced)
+    wipe(guessed)
+    for _, drop in ipairs(ns.tonight) do
+        for _, e in ipairs(handed[drop] or {}) do if not e.src then guessed[ns.AwardKey(e)] = true end end
+    end
+    for _, x in ipairs(extras) do
+        for _, e in ipairs(x.src and {} or wins[x]) do
+            local key = ns.AwardKey(e)
+            if results[key] then unplaced[key] = x end -- (one whose end is still to come gets its copy then: Give)
+        end
+    end
+    return wins
 end
 
 local function WinnerText(e)
@@ -248,8 +303,7 @@ local function List()
         local bis, names = ns.BisWanted(drop.id)
         out[#out + 1] = { drop = drop, run = run, got = got, done = done, bis = bis, names = names, place = #out }
     end
-    local wins, rest = Winners(spare)
-    Reconcile(wins, rest)
+    local wins = Reconcile(handed, spare)
     local drops = {}
     for _, drop in ipairs(ns.tonight) do
         if ns.ThisRaids(drop) and Listed(drop) then drops[#drops + 1] = drop end
@@ -438,7 +492,11 @@ local function Countdown(list)
 end
 
 function Refresh()
-    if not frame or not frame:IsShown() then return end
+    if not frame or not frame:IsShown() then
+        -- Its own lines are kept up all the same: they go by what comes one thing after another.
+        if extras[1] or next(results) then Reconcile(ns.HandedOut(extras[1] and extras[1].at)) end
+        return
+    end
     local list = List()
     for _, r in ipairs(list) do if r.done then known[r.drop] = nil end end
     Fill(list)
@@ -564,7 +622,7 @@ end
 -- Someone has won one.
 local function Give(r, who, id, at, src)
     id, at = tonumber(id), tonumber(at)
-    local key = id and at and ns.AwardKey({ id = id, who = who, at = at }) or ns.NamedWinner(r.id, who)
+    local key = id and at and ns.AwardKey({ id = id, who = who, at = at }) or ns.NamedWinner(r.id, who, r.since)
     results[key] = r.link
     if r.more then r.first.n, r.more = max(0, r.first.n - r.more), nil end -- it gets a copy a winner instead
     local x = LineOf(r, src, key)
@@ -574,10 +632,11 @@ local function Give(r, who, id, at, src)
     -- Not one of those it has given already, though that may have been taken back or turned up on the list since.
     if x == r.first and r.free > 0 then r.free = r.free - 1 else x.n = x.n + 1 end
     if src and not x.src then src.id, x.src = x.id, src end
+    if not x.src then unplaced[key] = x end
 end
 
 local function Start(m, r)
-    r.from, r.mine = m.name, m.unit == "player" or nil
+    r.from, r.mine, r.since = m.name, m.unit == "player" or nil, time()
     RowFor(r)
     running[m.key] = r
     Want()
@@ -632,6 +691,7 @@ end)
 ns.OnMessage("E", function(m, sid, winner, id, at, enc, body, age, since)
     local r = running[m.key]
     if not r or r.sid ~= tonumber(sid) then return end
+    if not ns.MayRunLoot(m.unit) then winner = nil end -- not any more: it's over, and nobody has won
     if winner and winner ~= "" then
         Give(r, winner, id, at, ns.SourceOf(enc, body, age, since))
     end
@@ -651,7 +711,9 @@ ns.DropsChanged = function()
     Refresh()
 end
 
-ns.On("GET_ITEM_INFO_RECEIVED", function() Refresh() end) -- names and qualities the client hadn't loaded
+ns.On("GET_ITEM_INFO_RECEIVED", function() -- names and qualities the client hadn't loaded
+    if frame and frame:IsShown() then Refresh() end
+end)
 
 ns.On("ENCOUNTER_START", function()
     fighting = true
@@ -679,6 +741,8 @@ ns.On("GROUP_ROSTER_UPDATE", function()
     wipe(extras)
     wipe(won)
     wipe(results)
+    wipe(unplaced)
+    wipe(guessed)
     later = false
     if frame then frame:Hide() end
 end)
@@ -689,6 +753,8 @@ function ns.DropRaidLoot()
     wipe(extras)
     wipe(won)
     wipe(results)
+    wipe(unplaced)
+    wipe(guessed)
     later = false
     if frame then frame:Hide() end
 end
