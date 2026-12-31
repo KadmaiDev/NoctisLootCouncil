@@ -282,10 +282,11 @@ local function ShowBest(o)
     ShowWorn(o.link)
 end
 
--- The specs best in slot is for have changed (BestInSlot.lua). What's been filled in stays.
+-- The specs best in slot is for have changed (BestInSlot.lua), or what we have. What's been filled in stays.
 function ns.PopupChanged()
     if open and frame then ShowBest(open) end
 end
+ns.On("BAG_UPDATE_DELAYED", function() ns.PopupChanged() end)
 
 local function Show(o)
     if not frame then CreateWindow() end

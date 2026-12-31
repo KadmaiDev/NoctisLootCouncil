@@ -179,6 +179,24 @@ function ns.TakenBack()
     return out
 end
 
+-- The time an award has by its loot master's clock (nil: we only have its winner's name).
+function ns.MadeAt(e)
+    if not e.key then return e.at end
+    return not e.named and tonumber(e.key:match("(%d+)$")) or nil
+end
+
+-- When the award of this ns.AwardKey was taken back, by our clock (nil: it wasn't, or we weren't told); its own time
+-- (ns.MadeAt); and true if we only know from a message that was queued: what came in its place may have been told
+-- of before.
+function ns.TakenBackAt(key)
+    for _, p in ipairs(ns.previewing and {} or promised) do
+        if p.gone and ns.AwardKey(p) == key then return p.gone, ns.MadeAt(p) end
+    end
+    for _, u in ipairs(ns.db.undone) do
+        if u.id and u.gone and ns.AwardKey(u) == key then return u.gone, u.at, u.queued end
+    end
+end
+
 -- Whether one of those is this very award: its item, winner and time (by its loot master's clock).
 function ns.AwardPromised(id, who, at)
     if not id then return false end
@@ -248,19 +266,29 @@ ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note,
     Refresh()
 end)
 
+-- Takes an award out of our log, or keeps it from getting there. queued = we've only been told in the message's
+-- turn, so what has come in its place may have been told of before.
+local function TakeOut(key, id, who, at, queued)
+    local p = Settled(key, id, who, at)
+    ns.DropLater("LA" .. key)
+    local undone, i = ns.db.undone, Find(ns.db.log, key)
+    local e = i and table.remove(ns.db.log, i) or { id = id, who = who, at = at, raid = p and p.raid, heard = p and p.at, src = p and p.src }
+    if not Find(undone, key) then
+        local u = ns.Undone(e)
+        u.queued = queued
+        undone[#undone + 1] = u
+    end
+    if i or p then Refresh() end -- now that it's known to be undone, loot chat about it doesn't count either
+end
+
 ns.OnMessage("LU", function(m, guild, id, who, at)
     if not Ours(guild, m) or not ns.MayRunLoot(m.unit) then return end
     id, at, who = tonumber(id), tonumber(at), Text(who)
     if not id or not who or not InTime(at, OLDEST) then return end
     local key = Key(id, who, at)
     heard["LU" .. key] = time()
-    local p = Settled(key, id, who, at)
     if m.unit ~= "player" then ns.DropLater("LU" .. key) end
-    ns.DropLater("LA" .. key)
-    local undone, i = ns.db.undone, Find(ns.db.log, key)
-    local e = i and table.remove(ns.db.log, i) or { id = id, who = who, at = at, raid = p and p.raid, heard = p and p.at, src = p and p.src }
-    if not Find(undone, key) then undone[#undone + 1] = ns.Undone(e) end
-    if i or p then Refresh() end -- now that it's known to be undone, loot chat about it doesn't count either
+    TakeOut(key, id, who, at, heard["U" .. key] == nil or nil)
 end)
 
 ns.OnMessage("U", function(m, id, who, at)
@@ -271,6 +299,8 @@ ns.OnMessage("U", function(m, id, who, at)
     if m.unit == "player" or m.key == ns.NameKey(ns.PlayerName()) then return end
     ns.DropLater("U" .. key)
     ns.DropLater("E" .. key)
+    -- From one of our guild it's as good as the LU still on its way: until that comes, nobody has this copy.
+    if Ours(MyGuild(), m) then return TakeOut(key, id, who, at) end
     local p = Promise(key, id, who, at)
     if not p then
         promised[#promised + 1] = { id = id, who = who, at = time(), key = key, gone = time() }
@@ -507,7 +537,8 @@ local function AnswerWaiting(waiting, guest)
                 local key = Key(e.id, e.who, e.at)
                 Answer("E" .. key, function()
                     if not Find(ns.db.log, key) then return end
-                    ns.SendInRaid("E" .. key, "E", function() return 0, e.who, e.id, e.at, ns.SourceFields(drop) end)
+                    -- (Where we were told it's from: the row it's on may only be the likeliest.)
+                    ns.SendInRaid("E" .. key, "E", function() return 0, e.who, e.id, e.at, ns.SourceFields(ns.AwardSource(e)) end)
                 end)
             end
         end

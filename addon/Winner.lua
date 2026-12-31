@@ -115,6 +115,7 @@ end
 
 local function Changed()
     if ns.CouncilChanged then ns.CouncilChanged() end -- the council's window (who has won before) and the loot master's
+    if ns.DropsChanged then ns.DropsChanged() end -- and the raiders', which an assistant has
 end
 
 -- Gives an award to someone else, or has it count as something else (kind: one of AWARD_KINDS; as it

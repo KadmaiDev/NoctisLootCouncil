@@ -25,6 +25,9 @@ local CLOSE_AFTER = 60    -- the window closes this long after the last one is
 local QUIET = 180         -- a roll or council whose loot master has gone silent, after its time was up
 local NO_CLOCK = 600      -- or with no clock running
 local CLOCKS = 600        -- seconds the loot master's clock may be off ours
+local QUEUED = 60         -- seconds that word of an award taken back may come after what's in its place, if it's queued
+local NEXT = 5            -- an award changed to somebody else has the first free second after its own (Winner.lua),
+local AT_ONCE = 2         -- and is told of within this many of its being taken back
 local STEPS = 500         -- how long to look for the best way to tell whose copy is whose (Pair)
 
 local frame
@@ -46,8 +49,9 @@ local decided = {}        -- [drop] = true: it has one of those
 ---------------------------------------------------------------------------
 -- By its loot master's messages: [name key] = { sid, id, link, phase = "roll"|"tie"|"bids"|"vote"|
 -- "rolloff"|"on", open, copies, total, ends|nil, untilAt, over = true once it has ended, from = who says
--- so, mine = true if that's us, since = when it began, lines = its results' (Lines), line = the one it's shown
--- on itself if there's no other, again = the results taken back it may be a new roll for }.
+-- so, mine = true if that's us, late = true if we came after its start, which says how many it's for, since =
+-- when it began, lines = its results' (Lines), line = the one it's shown on itself if there's no other, again = the
+-- results taken back it may be a new roll for }.
 local running = {}
 
 local function Clock(r, seconds)
@@ -141,9 +145,10 @@ local function Agree(id, a, b)
 end
 
 -- Who has had the copies of an item that were taken back (most = how many of those there are) since. takers = those
--- who may have: { id, src, row = the drop it's on, from = the results taken back it can be the next award of, res =
--- the result it is itself, if it's one }. First those that aren't, who were given one without a roll: a roll's winner
--- has a line in any case. Then the results, in their order. Each has one copy at most, and each copy goes to one of
+-- who may have: { id, src, row = the drop it's on, from = the results taken back it can be the next award of, how =
+-- { [each of those] = how likely that is, from 1 }, or nil if all are as good, res = the result it is itself, if it's
+-- one }. First those that aren't, who were given one without a roll: a roll's winner has a line in any case. Of them
+-- first the likeliest. Then the results, in their order. Each has one copy at most, and each copy goes to one of
 -- them; and as all that's said of one copy's awards must be true of one drop, what's known of one goes for those
 -- after it (of). Of all the ways, the first of those that leave the fewest copies. Counted(id, src) = whether that
 -- drop is on the list, where its copies are counted: if it isn't, somebody on another drop's row doesn't have it.
@@ -162,10 +167,11 @@ local function Pair(takers, most, Counted)
             return
         end
         local own, heir = Placed(t.src), t.res and used[t.res] -- (whoever has had its own copy since, if it was taken back)
-        for pass = 1, 3 do -- first one that's known to be of the same drop, then one of what may be the same
+        for pass = 1, 9 do -- first one that's known to be of the same drop, then one that may be; the likeliest first
             for _, old in ipairs(t.from) do
                 local src = of[old] or old.src
-                local rank = own and Placed(src) and 1 or t.src and src and 2 or 3
+                local how = t.how and t.how[old] or 1
+                local rank = own and src and (src.body or src.killed) and how or 2 * how + (t.src and src and 2 or 3)
                 if not used[old] and rank == pass and Agree(t.id, t.src, src) and (not heir or Agree(t.id, heir.src, own or src))
                     and (not t.row or not Placed(src) or CanBe(t.id, src, t.row) or Counted(t.id, src)) then
                     used[old], takes[t] = t, old
@@ -249,18 +255,47 @@ local function Lines()
         end
         if res.back then backs[res.id], takers[res.id] = (backs[res.id] or 0) + 1, {} end
     end
+    -- Whether this award, made without a roll, may be of the copy that was taken back from that result: 1 = it's the
+    -- very next one, as when a winner is changed; 2 = it was told of after that was; 3 = it may have been, if we've
+    -- heard of that late; nil = no, it stood before. (Of one we only have from its loot master's log we've just its
+    -- own time.) And when that was taken back.
+    local function After(e, res)
+        local gone, first, queued = ns.TakenBackAt(res.key)
+        local made, told = ns.MadeAt(e), e.heard or e.at
+        first = first or res.made
+        local following = made and first and made > first and made <= first + NEXT
+        if e.by and not e.heard then return following and 1 or made >= (first or res.at - CLOCKS) and 3 or nil, gone end
+        if not gone then return told >= res.at - 5 and (following and 1 or 3) or nil end
+        -- (One we've made ourselves in another's place has the time of that one.)
+        if following and told <= gone + AT_ONCE and (told >= gone or queued or not e.key and not e.by) then return 1, gone end
+        return told >= gone and 2 or queued and told >= gone - QUEUED and 3 or nil, gone
+    end
     local function Taker(t) if t.from[1] then table.insert(takers[t.id], t) end end
     if next(backs) then
-        -- (An award we've only been told of by its loot master's log has only its own time.)
         for _, t in ipairs(others) do
-            local e = t.e
+            t.how, t.best = {}, 0
+            local gone = {}
             for _, res in ipairs(results) do
-                local from = res.at - 5
-                if e.by and not e.heard then from = res.made or res.at - CLOCKS end
-                if res.back and res.id == e.id and (e.heard or e.at) >= from then t.from[#t.from + 1] = res end
+                if res.back and res.id == t.id then
+                    local how, at = After(t.e, res)
+                    if how then
+                        -- Of those as likely, the one that was taken back last.
+                        local n = #t.from
+                        while n > 0 and gone[t.from[n]] < (at or 0) do n = n - 1 end
+                        table.insert(t.from, n + 1, res)
+                        gone[res], t.how[res] = at or 0, how
+                        if t.best == 0 or how < t.best then t.best = how end
+                    end
+                end
             end
-            Taker(t)
         end
+        for i, t in ipairs(others) do t.nr, t.told = i, t.e.heard or t.e.at end
+        table.sort(others, function(a, b) -- the likeliest, and of those as likely whoever was given one first
+            if a.best ~= b.best then return a.best < b.best end
+            if a.told ~= b.told then return a.told < b.told end
+            return a.nr < b.nr
+        end)
+        for _, t in ipairs(others) do Taker(t) end
         for _, res in ipairs(results) do
             if res.again[1] then
                 local t = { res = res, id = res.id, src = res.src, row = not res.back and res.row or nil, from = {} }
@@ -712,7 +747,7 @@ ns.OnMessage("H", function(m, sid, id, left)
         return
     end
     local item = ns.db.items[id]
-    r = { sid = sid, id = id, link = item and item.link or "item:" .. id, phase = "on" }
+    r = { sid = sid, id = id, link = item and item.link or "item:" .. id, phase = "on", late = true }
     Clock(r, Number(left))
     Start(m, r)
 end)
@@ -726,7 +761,7 @@ ns.OnMessage("E", function(m, sid, winner, id, at)
     end
     -- A roll for several says each of its winners: over once the last of them has.
     r.untilAt, r.over = time() + 1, true
-    if not (r.copies and winner and winner ~= "") then running[m.key] = nil end
+    if not ((r.copies or r.late) and winner and winner ~= "") then running[m.key] = nil end
     Refresh()
     if C_Timer and C_Timer.After then C_Timer.After(2, Refresh) end
 end)
@@ -740,9 +775,10 @@ ns.DropsChanged = function()
     Refresh()
 end
 
-ns.On("GET_ITEM_INFO_RECEIVED", function() -- names and qualities the client hadn't loaded
-    if frame and frame:IsShown() then Refresh() end
-end)
+-- Names and qualities the client hadn't loaded; and what's in gold may be in our bags by now.
+for _, event in ipairs({ "GET_ITEM_INFO_RECEIVED", "BAG_UPDATE_DELAYED" }) do
+    ns.On(event, function() if frame and frame:IsShown() then Refresh() end end)
+end
 
 ns.On("ENCOUNTER_START", function()
     fighting = true

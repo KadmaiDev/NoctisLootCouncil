@@ -216,6 +216,7 @@ function ns.BackInRaid(id, at, from)
     this.id = r.id
     for key in pairs(r.who) do this.who[key] = true end
     for _, k in ipairs(r.kills) do ns.NoteKill(k.id, k.at) end
+    ns.SameBodies()
     ns.MergeDrops()
     return true
 end
@@ -335,6 +336,8 @@ local function Record(itemID, link, q, inst, src, killKey, kind, n, body)
             item.seen = item.seen + add
             c.guild = c.guild or ns.RaidGuild() -- as the raid was at the drop, whoever leaves after
             added = { id = itemID, at = time(), src = src, inst = inst, n = add, guild = c.guild }
+            c.added = c.added or {}
+            c.added[#c.added + 1] = added
             db.drops[#db.drops + 1] = added
             dropped[#dropped + 1] = { drop = added, got = 0 }
             if src then
@@ -448,6 +451,48 @@ local function SeenBefore(guid, killKey, itemID, src, body)
     end
 end
 
+-- Takes n copies back out of what goes to the bot, from the newest of these entries of db.drops.
+local function TakeOff(entries, n)
+    for i = #entries, 1, -1 do
+        local d = entries[i]
+        local off = math.min(n, d.n)
+        d.n, n = d.n - off, n - off
+        if d.n == 0 then
+            table.remove(entries, i)
+            for j = #ns.db.drops, 1, -1 do
+                if ns.db.drops[j] == d then table.remove(ns.db.drops, j) break end
+            end
+        end
+    end
+end
+
+-- We're back in a raid we'd left (ns.BackInRaid). A body opened again before we knew that was taken for another
+-- raid's: it's the one it was before the /reload, as SeenBefore would have said, and counts once.
+function ns.SameBodies()
+    for i = #ns.tonight, 1, -1 do
+        local row = ns.tonight[i]
+        local c = row.guid and kills[row.guid] and kills[row.guid][row.id]
+        for _, d in ipairs(c and not before[row] and not row.by and row.raid == this.id and ns.tonight or {}) do
+            if before[d] and before[d] > 0 and not d.by and not claimed[d] and d.raid == this.id and ns.SameDrop(d, row) then
+                local was, now = d.own or d.n, row.own or row.n
+                local most = max(was, now)
+                local twice, item, src = was + now - most, ns.db.items[row.id], c.added and c.added[1] and c.added[1].src
+                TakeOff(c.added or {}, twice)
+                if item then
+                    item.seen = max(item.seen - twice, 0)
+                    if src and item.from and item.from[src] then item.from[src] = max(item.from[src] - twice, 0) end
+                end
+                c.counted, c.window, c.bodies = most, most, { [row.body or ""] = most }
+                d.own, d.n, d.guid, d.told = most, max(d.n, row.n, most), row.guid, max(d.told or 0, row.told or 0)
+                claimed[d], told[RowKey(row.guid, row.body, row.id)] = true, d
+                for _, e in ipairs(ns.db.log) do if e.id == row.id and e.drop == row.at then e.drop = d.at end end
+                table.remove(ns.tonight, i)
+                break
+            end
+        end
+    end
+end
+
 -- Tells the loot master about a drop, once per kill: how it's handled if that's decided
 -- (perhaps before it ever dropped for us), else that it's new to our raids. A later read of
 -- the same loot showing more copies (one slot's link wasn't readable at first) adds them to
@@ -546,17 +591,18 @@ local function Source(guid)
     return "e" .. boss, guid, body -- a boss opened long after its kill: the corpse is the kill
 end
 
--- The open loot window: { key, at, inst, provisional = { [itemID] = { drops = { db.drops entries }, row } },
--- known = { [itemID] = { src, killKey, body } } }. A slot whose source the game doesn't give is kept
--- under one key while the window is open (LOOT_READY and LOOT_OPENED may come on different
--- frames); if a later look gives its source, what was noted is moved to it, and a later look
--- that loses it again uses the one given before, so it's still one drop. A new window: LOOT_CLOSED, or should
--- that not come, a read more than WINDOW_SAME seconds after the last or in another instance.
+-- The open loot window: { key, at, inst, provisional = { [itemID] = { n = copies, drops = { db.drops entries }, row } },
+-- items = { [itemID] = { on = { [guid] = the most copies a look showed on it }, all = the most in one look } } }.
+-- Slots whose source the game doesn't give are kept under one key while the window is open (LOOT_READY and
+-- LOOT_OPENED may come on different frames); as many as a later look gives the source of are moved to it. How many
+-- are still without one is what's left of all the slots there were, so a look that loses a source again shows
+-- nothing new. A new window: LOOT_CLOSED, or should that not come, a read more than WINDOW_SAME seconds after
+-- the last or in another instance.
 local WINDOW_SAME = 10
 local window
 local function Window(inst)
     if not window or window.inst ~= inst or GetTime() - window.at > WINDOW_SAME then
-        window = { key = "window" .. inst .. "@" .. GetTime(), inst = inst, provisional = {}, known = {} }
+        window = { key = "window" .. inst .. "@" .. GetTime(), inst = inst, provisional = {}, items = {} }
     end
     window.at = GetTime()
     return window
@@ -593,18 +639,10 @@ local function Resolve(w, itemID, src, killKey, body)
         local twice = had.counted + here.counted - most
         had.counted = most
         item.seen = max(item.seen - twice, 0)
-        for i = #p.drops, 1, -1 do
-            local d = p.drops[i]
-            local off = math.min(twice, d.n)
-            d.n, twice = d.n - off, twice - off
-            if d.n == 0 then
-                table.remove(p.drops, i)
-                for j = #db.drops, 1, -1 do
-                    if db.drops[j] == d then table.remove(db.drops, j) break end
-                end
-            end
-        end
+        TakeOff(p.drops, twice)
         had.guild = had.guild or here.guild
+        had.added = had.added or {}
+        for _, d in ipairs(p.drops) do had.added[#had.added + 1] = d end
     else
         kills[killKey][itemID] = had or here
     end
@@ -630,6 +668,36 @@ local function Resolve(w, itemID, src, killKey, body)
     row = row or p.row
     if row then row.guild = whose or row.guild end
     told[RowKey(killKey, body, itemID)] = row
+    if kills[w.key] then kills[w.key][itemID] = nil end
+    told[RowKey(w.key, nil, itemID)] = nil
+end
+
+-- The same for n of its copies, when a body has only so many of them: the others are still without a source.
+local function ResolveSome(w, itemID, src, killKey, body, n)
+    local p, c = w.provisional[itemID], kills[w.key][itemID]
+    local rest = p.n - n
+    if rest <= 0 then return Resolve(w, itemID, src, killKey, body) end
+    local left = { n = rest, drops = {} }
+    local off = rest
+    for i = #p.drops, 1, -1 do
+        local d = p.drops[i]
+        if off >= d.n then
+            table.remove(p.drops, i)
+            left.drops[#left.drops + 1], off = d, off - d.n
+        elseif off > 0 then
+            local other = {}
+            for k, v in pairs(d) do other[k] = v end
+            d.n, other.n, off = d.n - off, off, 0
+            ns.db.drops[#ns.db.drops + 1] = other
+            dropped[#dropped + 1] = { drop = other, got = 0 }
+            left.drops[#left.drops + 1] = other
+        end
+    end
+    p.n, c.window, c.bodies, c.counted, c.added = n, n, { [""] = n }, n, p.drops
+    if p.row then p.row.own, p.row.n = n, max(p.row.n - rest, n) end
+    Resolve(w, itemID, src, killKey, body)
+    w.provisional[itemID] = left
+    kills[w.key][itemID] = { window = rest, bodies = { [""] = rest }, counted = rest, guild = c.guild, added = { unpack(left.drops) } }
 end
 
 local function ReadLootWindow()
@@ -658,22 +726,43 @@ local function ReadLootWindow()
         end
     end
     local w = Window(inst)
+    local more, gone = {}, {} -- [guid] = { [itemID] = copies this look is the first to show on it }; [itemID] = without a source before, but not now
+    local all = {}
     for guid, list in pairs(found) do
-        local src, killKey, body = Source(guid ~= "?" and guid or nil)
-        killKey = killKey or w.key
+        more[guid] = {}
         for itemID, seen in pairs(list) do
-            local src, killKey, body = src, killKey, body
-            if killKey == w.key and w.known[itemID] then
-                src, killKey, body = w.known[itemID].src, w.known[itemID].killKey, w.known[itemID].body
-            elseif killKey ~= w.key then
-                SeenBefore(guid, killKey, itemID, src, body)
-                if w.provisional[itemID] then Resolve(w, itemID, src, killKey, body) end
-                w.known[itemID] = { src = src, killKey = killKey, body = body }
+            local slots = w.items[itemID] or { on = {}, all = 0 }
+            w.items[itemID], all[itemID] = slots, (all[itemID] or 0) + seen.n
+            if guid ~= "?" then
+                more[guid][itemID] = max(seen.n - (slots.on[guid] or 0), 0)
+                slots.on[guid] = max(slots.on[guid] or 0, seen.n)
             end
-            local item, new, added = Record(itemID, seen.link, seen.q, inst, src, killKey, "window", seen.n, body)
-            Tell(killKey, body, itemID, item, new, src, seen.n, guid ~= "?" and guid or nil)
-            local row = told[RowKey(killKey, body, itemID)]
-            if guid ~= "?" and row then
+        end
+    end
+    for itemID, n in pairs(all) do
+        local slots, p = w.items[itemID], w.provisional[itemID]
+        slots.all, slots.left = max(slots.all, n), 0
+        for _, on in pairs(slots.on) do slots.left = slots.left + on end
+        slots.left = max(slots.all - slots.left, 0)
+        gone[itemID] = p and max(p.n - slots.left, 0) or 0
+    end
+    local function Note(guid, itemID, seen, src, killKey, body, n)
+        local item, new, added = Record(itemID, seen.link, seen.q, inst, src, killKey, "window", n, body)
+        Tell(killKey, body, itemID, item, new, src, n, guid)
+        return added, told[RowKey(killKey, body, itemID)]
+    end
+    for guid, list in pairs(found) do
+        local src, killKey, body
+        if guid ~= "?" then src, killKey, body = Source(guid) end
+        for itemID, seen in pairs(killKey and list or {}) do
+            SeenBefore(guid, killKey, itemID, src, body)
+            local moved = math.min(more[guid][itemID], gone[itemID])
+            if moved > 0 then
+                gone[itemID] = gone[itemID] - moved
+                ResolveSome(w, itemID, src, killKey, body, moved)
+            end
+            local _, row = Note(guid, itemID, seen, src, killKey, body, seen.n)
+            if row then
                 local late = body and not row.body
                 row.guid, row.body, row.enc = guid, body, row.enc or Encounter(src)
                 if late then -- now it can be told whether someone else has seen it
@@ -681,12 +770,17 @@ local function ReadLootWindow()
                     ns.JoinDrop(row)
                 end
             end
-            if killKey == w.key then
-                local p = w.provisional[itemID] or { drops = {} }
-                w.provisional[itemID] = p
-                if added then p.drops[#p.drops + 1] = added end
-                p.row = row
-            end
+        end
+    end
+    for itemID, slots in pairs(w.items) do
+        local seen, p = found["?"] and found["?"][itemID], w.provisional[itemID]
+        -- (One whose slot doesn't show any more still has a row, when the row it had went to a body with another copy.)
+        if slots.left > 0 and (seen or p and not p.row) then
+            local added, row = Note(nil, itemID, seen or ns.db.items[itemID], nil, w.key, nil, slots.left)
+            p = p or { drops = {} }
+            w.provisional[itemID] = p
+            if added then p.drops[#p.drops + 1] = added end
+            p.n, p.row = slots.left, row
         end
     end
     ns.ShareDrops() -- with the rest of the raid

@@ -93,14 +93,19 @@ local function Handed(since)
         return order[a] < order[b]
     end)
     -- Where we've been told which drop it's of, it's of that one or of none here: those whose body is known
-    -- first, as one of which we only know the boss, or when it dropped, may be of either of two.
+    -- first, as one of which we only know the boss, or when it dropped, may be of either of two. It's then of the one
+    -- seen at the nearest time to that.
     for pass = 1, 2 do
         for _, e in ipairs(loose) do
             if e.src and (e.src.body ~= nil) == (pass == 1) then
-                local got = spare
+                local best, off
                 for _, drop in ipairs(list) do
-                    if #out[drop] < drop.n and ns.IsFrom(e, drop) then got = out[drop] break end
+                    if #out[drop] < drop.n and ns.IsFrom(e, drop) then
+                        local apart = e.src.at and math.abs(e.src.at - drop.at) or 0
+                        if not best or apart < off then best, off = drop, apart end
+                    end
                 end
+                local got = best and out[best] or spare
                 got[#got + 1] = e
             end
         end

@@ -810,6 +810,7 @@ ns.Command("undo", function()
     ns.TakeBackAward(e)
     ns.Say(L["Removed: %s won %s."]:format(e.who, e.link or "?"))
     if ns.RollChanged then ns.RollChanged() end
+    if ns.DropsChanged then ns.DropsChanged() end -- the raiders' window, which an assistant has
 end, L["remove your last award (it no longer counts as a win)"])
 
 ns.Command("secondms", function(text)
@@ -860,6 +861,7 @@ function ns.Disenchant(id, link, drop)
     ns.SayAward(0, award)
     ns.Announce(L["%s goes to %s to disenchant."]:format(link, m.name))
     if ns.RollChanged then ns.RollChanged() end
+    if ns.DropsChanged then ns.DropsChanged() end
     return true
 end
 

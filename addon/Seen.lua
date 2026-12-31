@@ -47,16 +47,22 @@ local function Own(drop) return drop.own or (drop.by and 0 or drop.n) end
 
 local function Near(a, b, within) return a - b <= within and b - a <= within end
 
+-- Whether one, of which we don't know when its boss died, was seen before the other's had: they're two drops then,
+-- whatever else we don't know. (If we know both deaths, those say more.)
+local function Before(a, b)
+    if a.killed and b.killed then return false end
+    return a.killed and b.at < a.killed - 5 or b.killed and a.at < b.killed - 5 or false
+end
+
 -- Whether two sightings are of one drop.
 local function Same(a, b)
-    if a.id ~= b.id or a.raid ~= b.raid then return false end
+    if a.id ~= b.id or a.raid ~= b.raid or Before(a, b) then return false end
     -- Someone who has come in after the kill can't tell a boss's body from any other.
     if a.enc ~= b.enc then return not (a.enc and b.enc) and a.body ~= nil and a.body == b.body and Near(a.at, b.at, SAME_TRASH) end
     if a.body ~= b.body and (not a.enc or a.body and b.body) then return false end
     if not a.enc then return Near(a.at, b.at, SAME_TRASH) end
     -- The same boss can die twice in an hour: which kill, or if one of us can't tell, not before the other's.
     if a.killed and b.killed then return Near(a.killed, b.killed, SAME_KILL) end
-    if (a.killed or b.killed) and (a.killed and b.at or a.at) < (a.killed or b.killed) - 5 then return false end
     return Near(a.at, b.at, SAME_BOSS)
 end
 ns.SameDrop = Same
@@ -91,7 +97,7 @@ local function Guess(drop)
     local found
     for _, d in ipairs(ns.tonight) do
         if d ~= drop and d.id == drop.id and d.raid == drop.raid and d.by ~= drop.by and Unplaced(d) ~= Unplaced(drop)
-            and (d.loose or drop.loose) and Near(d.at, drop.at, SAME_TRASH) then
+            and (d.loose or drop.loose) and Near(d.at, drop.at, SAME_TRASH) and not Before(d, drop) then
             found = d
         end
     end
@@ -147,6 +153,7 @@ function ns.IsFrom(e, drop)
     local src = e.src
     if e.id ~= drop.id or not ns.MayBeOf(e, drop.raid) then return false end
     if not (e.raid and e.raid > 0) and drop.at > (e.heard or e.at) then return false end
+    if Before(src, drop) then return false end
     if Unplaced(src) or Unplaced(drop) then return Near(src.at, drop.at, SAME_TRASH) end
     return Same(drop, { id = drop.id, raid = drop.raid, enc = src.enc, body = src.body, at = src.at, killed = src.killed })
 end
@@ -261,6 +268,22 @@ local function Hear(drop, n)
     heard[What(drop)] = { id = drop.id, raid = drop.raid, enc = drop.enc, body = drop.body, at = drop.at, killed = drop.killed, n = n }
 end
 
+local lately = {} -- { { drop, n, at = when, nr }, ... }: what has gone over the raid in the last LATELY seconds
+local LATELY = 60
+local count = 0   -- how many that have been, ever: the last one's nr
+local function Note(drop, n)
+    local now = time()
+    while lately[1] and lately[1].at < now - LATELY do table.remove(lately, 1) end
+    count = count + 1
+    lately[#lately + 1] = { drop = drop, n = n, at = now, nr = count }
+end
+local function SaidSince(drop, n, since)
+    for _, l in ipairs(lately) do
+        if l.nr > since and l.n >= n and Same(l.drop, drop) then return true end
+    end
+    return false
+end
+
 local function InGroup() return IsInGroup and IsInGroup() and not ns.previewing end
 
 local function Send(drop, n)
@@ -370,6 +393,7 @@ ns.OnMessage("D", function(m, enc, body, n, age, link, boss, since)
     drop.killed = enc and Killed(drop, tonumber(since), m.key) or nil
     drop.loose = Unplaced(drop) or nil
     Hear(drop, n)
+    Note({ id = id, raid = drop.raid, enc = enc, body = body, at = drop.at, killed = drop.killed }, n)
     if m.unit == "player" or m.key == ns.NameKey(ns.PlayerName()) then return end
     local group, guessed = Match(drop)
     for _, d in ipairs(group) do
@@ -399,30 +423,54 @@ ns.OnMessage("D", function(m, enc, body, n, age, link, boss, since)
 end)
 
 -- Tells the raid of a drop again, for whoever wasn't here. Tried again when the game won't take it, for as
--- long as there's any of it left to hand out in this raid.
+-- long as there's any of it left to hand out in this raid, and nobody else has said it (since = the last thing
+-- said before we were asked).
 local again = {} -- [row] = true: waiting to be tried again
-local function TellAgain(drop, tries)
+local function TellAgain(drop, tries, since)
     again[drop] = nil
     if not InGroup() or not ns.ThisRaids(drop) or ns.CopiesLeft(drop) <= 0 then return end
-    if Send(drop, (Copies(Group(drop)))) or tries >= TRIES then return end
+    local n = Copies(Group(drop))
+    if since and SaidSince(drop, n, since) or Send(drop, n) or tries >= TRIES then return end
     again[drop] = true
-    C_Timer.After(AGAIN, function() TellAgain(drop, tries + 1) end)
+    C_Timer.After(AGAIN, function() TellAgain(drop, tries + 1, since) end)
+end
+local function TellAll(since, ours)
+    if not InGroup() then return end
+    for _, drop in ipairs(ns.tonight) do
+        if not again[drop] and drop.at >= time() - CATCH_UP and (ns.ItemQuality(drop.link) or 0) >= EPIC
+            and (drop.loose or not Unplaced(drop)) and (ours == nil or ours == (drop.by == nil)) then
+            TellAgain(drop, 1, since)
+        end
+    end
+end
+
+-- Whether this member hands out the loot: the master looter, or without one the leader.
+local function HandsOut(m)
+    local is, name = ns.MasterLooter()
+    if is and name then return ns.NameKey(name) == m.key end
+    return m.unit ~= nil and UnitIsGroupLeader ~= nil and UnitIsGroupLeader(m.unit) == true
 end
 
 -- Someone's addon has just loaded (its hello, Share.lua): the loot master's tells them what's still to be
--- handed out, once for all who come in together.
+-- handed out, once for all who come in together. To the loot master it's the raiders' that do, as somebody may
+-- have opened a body meanwhile: each after a moment of its own, what we have seen ourselves before what we've
+-- only been told, and leaving out what somebody else has said by then.
 local telling
 ns.OnMessage("LH", function(m)
-    if telling or m.unit == "player" or ns.previewing or not ns.IsLootMaster() or not (C_Timer and C_Timer.After) then return end
-    telling = true
-    C_Timer.After(3, function()
-        telling = nil
-        if not InGroup() then return end
-        for _, drop in ipairs(ns.tonight) do
-            if not again[drop] and drop.at >= time() - CATCH_UP and (ns.ItemQuality(drop.link) or 0) >= EPIC
-                and (drop.loose or not Unplaced(drop)) then
-                TellAgain(drop, 1)
-            end
-        end
-    end)
+    if telling or m.unit == "player" or ns.previewing or not (C_Timer and C_Timer.After) then return end
+    if ns.IsLootMaster() then
+        telling = true
+        C_Timer.After(3, function()
+            telling = nil
+            TellAll()
+        end)
+    elseif HandsOut(m) then
+        local since = count
+        telling = true
+        C_Timer.After(1 + random() * 3, function() TellAll(since, true) end)
+        C_Timer.After(5 + random() * 3, function()
+            telling = nil
+            TellAll(since, false)
+        end)
+    end
 end)

@@ -205,6 +205,32 @@ async def test_a_report_the_game_never_took_goes_after_a_reload(realm):
     assert window(r.vespera)
 
 
+async def test_the_loot_master_was_away_when_it_was_seen(realm):
+    """Whoever saw it tells them when they're back, once, whether or not they've been told themselves."""
+    r = realm
+    r.clock = int(time.time())
+    r.login()
+    r.wait(30)
+    r.logout(r.lm)
+    r.kill(THORNS, "Council of Thorns")
+    r.loot(r.ilsa, [(HELM, 4), (HELM, 4)], npc=FIRST)
+    r.wait(5)
+    r.loot(r.doran, [(SASH, 4)], npc=SECOND)
+    r.wait(60)
+    assert len(r.addon_messages("D")) == 2
+    r.logout(r.doran)  # gone, but the others have been told
+    r.players.remove(r.doran)
+    r.login()
+    r.wait(20)
+    assert [d[:2] for d in drops(r.lm)] == [(16866, 2), (18000, 1)]
+    r.lm.type("/nlc show")
+    assert r.lm.sees("Helm of Might") and r.lm.sees("Sash of the Unseen")
+    # Not by everyone: at most two at once, when neither has heard the other yet.
+    assert len(r.addon_messages("D")) <= 6
+    for p in (r.seren, r.vespera, r.ilsa):
+        assert [d[:2] for d in drops(p)] == [(16866, 2), (18000, 1)], p.name
+
+
 async def test_drops_of_a_raid_we_left_stay_there(realm):
     """Out of the raid with a report still to be made, and into another that has killed the same boss."""
     r = realm
