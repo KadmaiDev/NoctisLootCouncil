@@ -185,6 +185,12 @@ function ns.KillOf(id, at)
     return best
 end
 
+-- Whether a boss has died in this raid between those two times.
+function ns.KilledBetween(from, to)
+    for _, k in ipairs(this.kills) do if k.at > from + SAME_KILL and k.at <= to then return true end end
+    return false
+end
+
 -- Notes a kill and returns its time: the one it has already, if we know of it.
 function ns.NoteKill(id, at)
     for _, k in ipairs(this.kills) do
@@ -208,7 +214,7 @@ function ns.BackInRaid(id, at, from)
     local r, was = table.remove(this.past, found), this.id
     became[was] = r.id
     for old, new in pairs(became) do if new == was then became[old] = r.id end end
-    for _, list in ipairs({ ns.tonight, ns.db.log, ns.db.undone, ns.db.promised and ns.db.promised[ns.NameKey(ns.PlayerName())] or {} }) do
+    for _, list in ipairs({ ns.tonight, ns.nameless, ns.db.log, ns.db.undone, ns.db.promised and ns.db.promised[ns.NameKey(ns.PlayerName())] or {} }) do
         for _, e in ipairs(list) do
             if e.raid == was then e.raid = r.id elseif e.raid == -was then e.raid = -r.id end
         end
@@ -216,6 +222,10 @@ function ns.BackInRaid(id, at, from)
     this.id = r.id
     for key in pairs(r.who) do this.who[key] = true end
     for _, k in ipairs(r.kills) do ns.NoteKill(k.id, k.at) end
+    -- What we've looted since didn't know of those kills: the same boss may have died twice.
+    for _, d in ipairs(ns.tonight) do
+        if d.raid == this.id and d.enc then d.killed = d.killed or ns.KillOf(d.enc, d.at) end
+    end
     ns.SameBodies()
     ns.MergeDrops()
     return true
@@ -367,7 +377,7 @@ end
 -- guid = the corpse, enc = the boss's encounter ID, killed = when that boss died (nil if we can't tell),
 -- body = "n<npcID>"|"o<objectID>", own = the copies we've seen ourselves, by = who saw it if we haven't,
 -- raid = which raid (ns.ThisRaid), told = the copies the raid has been told of, loose = true if the game
--- never said where it's from (all three Seen.lua) }.
+-- never said where it's from, rest = how many others have told of without saying where (also = who): all five Seen.lua }.
 -- From login on it's this character's list in the saved file (db.tonight), so a /reload in the
 -- middle of a raid doesn't empty the window.
 ns.tonight = {}
@@ -420,6 +430,7 @@ ns.On("PLAYER_LOGIN", function()
             drop.boss = drop.boss or ns.EncounterName(drop.enc)
         end
         drop.loose = not drop.enc and not drop.body or nil
+        if drop.loose and drop.by and not drop.rest then drop.rest, drop.also = drop.n, drop.by end
         before[drop] = drop.own or (drop.by and 0 or drop.n)
         if drop.guid then
             local n = drop.own or drop.n
@@ -487,6 +498,7 @@ function ns.SameBodies()
                 claimed[d], told[RowKey(row.guid, row.body, row.id)] = true, d
                 for _, e in ipairs(ns.db.log) do if e.id == row.id and e.drop == row.at then e.drop = d.at end end
                 table.remove(ns.tonight, i)
+                ns.RowMoved(row, d)
                 break
             end
         end
@@ -615,7 +627,7 @@ end)
 -- An item noted without a source in this window, whose source is known now: its drops, its
 -- boss's count and its row move to that source and kill. If that kill had it already (from loot
 -- chat, or the corpse opened before), it's the same drop: what was counted twice is taken back.
-local function Resolve(w, itemID, src, killKey, body)
+local function Resolve(w, itemID, src, killKey, body, guid)
     local p = w.provisional[itemID]
     w.provisional[itemID] = nil
     local db = ns.db
@@ -655,29 +667,25 @@ local function Resolve(w, itemID, src, killKey, body)
             item.from[src] = (item.from[src] or 0) + d.n
         end
     end
-    if p.row and src then p.row.boss = BossName(src) end
-    local row = told[RowKey(killKey, body, itemID)]
-    if row and p.row and row ~= p.row then -- one row for the drop: the one it had
-        row.own = max(row.own or row.n, p.row.own or p.row.n)
-        row.n = max(row.n, row.own)
-        for i = #ns.tonight, 1, -1 do
-            if ns.tonight[i] == p.row then table.remove(ns.tonight, i) break end
-        end
+    if p.row then -- the copies are on that body's row now
+        local key, row, enc = RowKey(killKey, body, itemID), nil, Encounter(src)
+        ns.BodyNamed(p.row, p.n, told[key])
+        told[key] = told[key] or ns.AddOwnDrop({ id = itemID, link = p.row.link, boss = BossName(src), n = p.n, own = p.n, at = p.row.at,
+            new = p.row.new, guild = p.row.guild, raid = p.row.raid, enc = enc, killed = enc and ns.KillOf(enc, time()), body = body, guid = guid })
+        row = told[key]
+        row.guild = whose or row.guild
         if ns.DropsChanged then ns.DropsChanged() end
     end
-    row = row or p.row
-    if row then row.guild = whose or row.guild end
-    told[RowKey(killKey, body, itemID)] = row
     if kills[w.key] then kills[w.key][itemID] = nil end
     told[RowKey(w.key, nil, itemID)] = nil
 end
 
 -- The same for n of its copies, when a body has only so many of them: the others are still without a source.
-local function ResolveSome(w, itemID, src, killKey, body, n)
+local function ResolveSome(w, itemID, src, killKey, body, guid, n)
     local p, c = w.provisional[itemID], kills[w.key][itemID]
     local rest = p.n - n
-    if rest <= 0 then return Resolve(w, itemID, src, killKey, body) end
-    local left = { n = rest, drops = {} }
+    if rest <= 0 then return Resolve(w, itemID, src, killKey, body, guid) end
+    local left = { n = rest, drops = {}, row = p.row }
     local off = rest
     for i = #p.drops, 1, -1 do
         local d = p.drops[i]
@@ -694,9 +702,8 @@ local function ResolveSome(w, itemID, src, killKey, body, n)
         end
     end
     p.n, c.window, c.bodies, c.counted, c.added = n, n, { [""] = n }, n, p.drops
-    if p.row then p.row.own, p.row.n = n, max(p.row.n - rest, n) end
-    Resolve(w, itemID, src, killKey, body)
-    w.provisional[itemID] = left
+    Resolve(w, itemID, src, killKey, body, guid)
+    w.provisional[itemID], told[RowKey(w.key, nil, itemID)] = left, p.row
     kills[w.key][itemID] = { window = rest, bodies = { [""] = rest }, counted = rest, guild = c.guild, added = { unpack(left.drops) } }
 end
 
@@ -759,17 +766,10 @@ local function ReadLootWindow()
             local moved = math.min(more[guid][itemID], gone[itemID])
             if moved > 0 then
                 gone[itemID] = gone[itemID] - moved
-                ResolveSome(w, itemID, src, killKey, body, moved)
+                ResolveSome(w, itemID, src, killKey, body, guid, moved)
             end
             local _, row = Note(guid, itemID, seen, src, killKey, body, seen.n)
-            if row then
-                local late = body and not row.body
-                row.guid, row.body, row.enc = guid, body, row.enc or Encounter(src)
-                if late then -- now it can be told whether someone else has seen it
-                    row.loose, row.killed = nil, row.killed or row.enc and ns.KillOf(row.enc, time())
-                    ns.JoinDrop(row)
-                end
-            end
+            if row then row.guid, row.body, row.enc = guid, body, row.enc or Encounter(src) end
         end
     end
     for itemID, slots in pairs(w.items) do

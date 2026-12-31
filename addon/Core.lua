@@ -148,7 +148,7 @@ local BREAK_FIELDS = { ends = "number", seconds = "number", by = "string", me = 
     dbm = "boolean", fojji = "boolean" }
 local TONIGHT_FIELDS = { id = "number", link = "string", boss = "string", n = "number", at = "number", new = "boolean",
     guild = "string", guid = "string", enc = "number", body = "string", own = "number", by = "string",
-    raid = "number", killed = "number", told = "number" }
+    raid = "number", killed = "number", told = "number", rest = "number", also = "string" }
 local SRC_FIELDS = { enc = "number", body = "string", at = "number", killed = "number" }
 local PROMISED_FIELDS = { id = "number", who = "string", at = "number", key = "string", named = "boolean", raid = "number", gone = "number",
     src = "table" }

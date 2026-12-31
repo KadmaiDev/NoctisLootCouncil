@@ -118,6 +118,18 @@ local function Changed()
     if ns.DropsChanged then ns.DropsChanged() end -- and the raiders', which an assistant has
 end
 
+-- Which award one we've made has taken the place of, since we logged in: by that the raiders' window (RaidLoot.lua)
+-- knows whose copy it is. key = an ns.AwardKey; true if it's that one, or one that had its place before.
+local instead = {} -- [ns.AwardKey of the new one] = the old one's
+function ns.InsteadOf(e, key)
+    local was = instead[ns.AwardKey(e)]
+    for _ = 1, 100 do -- (each change is of one before it, but let's not trust that)
+        if not was or was == key then break end
+        was = instead[was]
+    end
+    return was ~= nil and was == key
+end
+
 -- Gives an award to someone else, or has it count as something else (kind: one of AWARD_KINDS; as it
 -- was if not given). Returns the new award.
 function ns.ChangeAward(e, name, kind)
@@ -156,6 +168,7 @@ function ns.ChangeAward(e, name, kind)
     local n = #log
     while n > 0 and log[n].at > new.at do n = n - 1 end -- the log is in time order
     table.insert(log, n + 1, new)
+    instead[ns.AwardKey(new)] = ns.AwardKey(e)
     -- At once, as for any award (Rolls.lua): the two above are queued, and until they've gone another
     -- loot master's window would have the item free to hand out.
     if new.id and new.at >= ns.NightStart() then ns.SayAward(0, new) end

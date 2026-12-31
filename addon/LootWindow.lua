@@ -93,16 +93,16 @@ local function Handed(since)
         return order[a] < order[b]
     end)
     -- Where we've been told which drop it's of, it's of that one or of none here: those whose body is known
-    -- first, as one of which we only know the boss, or when it dropped, may be of either of two. It's then of the one
-    -- seen at the nearest time to that.
+    -- first, as one of which we only know the boss, or when it dropped, may be of either of two. It's of a drop we know
+    -- as much of (ns.SourceFit) before one it only may be of, and of those as good, the one seen at the nearest time.
     for pass = 1, 2 do
         for _, e in ipairs(loose) do
             if e.src and (e.src.body ~= nil) == (pass == 1) then
-                local best, off
+                local best, fit, off
                 for _, drop in ipairs(list) do
                     if #out[drop] < drop.n and ns.IsFrom(e, drop) then
-                        local apart = e.src.at and math.abs(e.src.at - drop.at) or 0
-                        if not best or apart < off then best, off = drop, apart end
+                        local how, apart = ns.SourceFit(e.src, drop), e.src.at and math.abs(e.src.at - drop.at) or 0
+                        if not best or how < fit or how == fit and apart < off then best, fit, off = drop, how, apart end
                     end
                 end
                 local got = best and out[best] or spare
@@ -181,7 +181,8 @@ function ns.DropState(drop, handed)
     end
     local prefix = #got > 0 and L["%d of %d handed out · %s"]:format(#got, drop.n, AwardText(got[#got])) .. " · " or ""
     -- On a body someone else opened and we haven't (Seen.lua).
-    if drop.by then prefix = prefix .. L["Seen by %s only"]:format(drop.by) .. " · " end
+    local by = ns.SeenBy(drop)
+    if by then prefix = prefix .. L["Seen by %s only"]:format(by) .. " · " end
     if ns.IsCouncilItem(item) then
         return prefix .. L["Council item"] .. (item.note and " · " .. item.note or ""), "council"
     elseif item.handling == "roll" then
@@ -358,7 +359,7 @@ local function RefreshDrops()
             -- The one that's running stands out; what's been handed out steps back.
             row:Tint(kind == "running" and "running" or "card")
             row:SetAlpha(kind == "done" and 0.6 or 1)
-            local c = kind == "running" and ns.C.gold or (kind == "council" or drop.by and kind ~= "done") and ns.C.amber or ns.C.dim
+            local c = kind == "running" and ns.C.gold or (kind == "council" or kind ~= "done" and ns.SeenBy(drop)) and ns.C.amber or ns.C.dim
             row.state:SetTextColor(c[1], c[2], c[3])
         end
     end

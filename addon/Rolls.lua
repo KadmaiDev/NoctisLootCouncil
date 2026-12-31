@@ -243,7 +243,7 @@ end
 -- or the oldest of tonight's with a copy left): its boss, else the boss killed last.
 function ns.LogAward(award, unit, drop)
     local named = drop ~= nil
-    drop = drop or (ns.OpenDrop and ns.OpenDrop(award.id))
+    drop = named and ns.RowNow(drop) or (ns.OpenDrop and ns.OpenDrop(award.id))
     if unit and UnitClass then
         local _, class = UnitClass(unit)
         if Plain(class) and type(class) == "string" then award.class = class end

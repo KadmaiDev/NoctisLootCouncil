@@ -2,7 +2,7 @@
 -- the loot master may have opened only the first: whoever opens another, their addon tells the raid,
 -- and it's in the loot master's window and the raiders' (RaidLoot.lua) before the loot master gets there.
 --
---   D  encounter ID ("" for trash), body ("n<npcID>"|"o<objectID>"), copies, seconds since it was seen,
+--   D  encounter ID ("" for trash), body ("n<npcID>"|"o<objectID>", "" = in all, see below), copies, seconds since it was seen,
 --      link, the boss's name, seconds since the boss died ("" if not known): one item on a body. Epics
 --      and better only.
 --
@@ -18,13 +18,13 @@
 -- are the most any one of us has seen of it, never added up between players: two on one body are two from
 -- the first report on, and someone who opens it with one already handed out doesn't take that back.
 --
--- The game may not say at first, or at all, which body a slot of the loot window is from. Such a drop is
--- held back a little; if it's never said, it's told without a body, and is the same as one of that item
--- that somebody could place.
+-- The game may not say at first, or at all, which body a slot of the loot window is from. Such copies are
+-- held back a little; if it's never said, they're told without a body, and as how many there are of the item in
+-- all, those on the bodies we know of included: they may be any of those, and only what's beyond them is more.
 local ADDON, ns = ...
 if ns.disabled then return end
 
-local ipairs, type, tonumber, time, max, random = ipairs, type, tonumber, time, math.max, math.random
+local ipairs, type, tonumber, time, max, min, random = ipairs, type, tonumber, time, math.max, math.min, math.random
 
 local SAME_BOSS = 3600 -- seconds within which sightings are of one kill of a boss
 local SAME_TRASH = 900 -- and of the same trash
@@ -70,6 +70,13 @@ ns.SameDrop = Same
 -- One the game hasn't said the body of.
 local function Unplaced(drop) return not drop.enc and not drop.body end
 
+-- Whether copies without a body (u) may be some of those on this one (d): the same item, about then, not before its
+-- boss died, nor after the next one has.
+local function MayBe(u, d)
+    return d.id == u.id and d.raid == u.raid and not Unplaced(d) and Near(d.at, u.at, SAME_TRASH) and not Before(d, u)
+        and not ns.KilledBetween(d.killed or d.at, u.at)
+end
+
 -- What one sighting of a drop says that another couldn't: whose body it is, and when that boss died.
 local function Learn(d, drop)
     if not d.enc and drop.enc then d.enc, d.boss = drop.enc, drop.boss end
@@ -89,34 +96,6 @@ local function Copies(group)
     local all, own = 0, 0
     for _, d in ipairs(group) do all, own = all + d.n, own + Own(d) end
     return all, own
-end
-
--- The newest row a drop may be where only one of the two could be placed: the same item, about then. Not
--- one from the same player, who knows them for two.
-local function Guess(drop)
-    local found
-    for _, d in ipairs(ns.tonight) do
-        if d ~= drop and d.id == drop.id and d.raid == drop.raid and d.by ~= drop.by and Unplaced(d) ~= Unplaced(drop)
-            and (d.loose or drop.loose) and Near(d.at, drop.at, SAME_TRASH) and not Before(d, drop) then
-            found = d
-        end
-    end
-    return found
-end
-
--- And that one is where the other is.
-local function PutWith(row, drop)
-    row.enc, row.body, row.killed, row.boss, row.loose = drop.enc, drop.body, drop.killed, drop.boss, nil
-end
-
--- The rows that are this drop, or may be: Group, but for a guess when there's no other.
-local function Match(drop)
-    local group = Group(drop)
-    for _, d in ipairs(group) do if d ~= drop then return group, false end end
-    local other = Guess(drop)
-    if not other then return group, false end
-    if Unplaced(other) then PutWith(other, drop) end
-    return Group(other), true
 end
 
 -- Into tonight's list, which is in the order things dropped. No two of an item have the same time, since an
@@ -140,10 +119,141 @@ local function Settle(group, total)
     end
 end
 
+---------------------------------------------------------------------------
+-- Copies without a body
+---------------------------------------------------------------------------
+-- All we know of them is how many we've looted ourselves (own), and how many there are in all by what others have told
+-- (rest; also = who). How many there are beyond those on the bodies we know of is worked out from that each time either
+-- changes, so it doesn't matter in which order we hear of them. Those with none beyond aren't on the list, but here.
+ns.nameless = {}
+
+local function Listed(drop)
+    for i, d in ipairs(ns.tonight) do if d == drop then return i end end
+end
+
+-- All of these rows' item that are the same as this one, on the list or not, oldest first.
+local function Nameless(drop)
+    local out = {}
+    for _, list in ipairs({ ns.tonight, ns.nameless }) do
+        for _, d in ipairs(list) do
+            if d == drop or Unplaced(d) and Same(d, drop) then out[#out + 1] = d end
+        end
+    end
+    table.sort(out, function(a, b) return a.at < b.at end)
+    return out
+end
+
+-- How many there are in all: those on bodies, and beyond them; and of the first how many we've looted ourselves.
+local function InAll(group)
+    local named, ours, own, rest, also = 0, 0, 0, 0, nil
+    for _, d in ipairs(ns.tonight) do
+        local may = false
+        for _, u in ipairs(group) do may = may or MayBe(u, d) end
+        if may then named, ours = named + d.n, ours + Own(d) end
+    end
+    for _, u in ipairs(group) do
+        own = own + Own(u)
+        if (u.rest or 0) > rest then rest, also = u.rest, u.also end
+    end
+    -- What we've looted off a body with a name isn't what we've looted off one without: that may only be others'.
+    local total = max(named, own + ours, rest)
+    return total, total - named, also
+end
+
+-- The awards made from a row that no longer has as many copies are of one that has: first of the one they turned
+-- out to be on (to).
+local function Rehome(u, to)
+    local function Awards(row)
+        local out = {}
+        for _, e in ipairs(ns.db.log) do if e.drop == row.at and e.id == row.id then out[#out + 1] = e end end
+        return out
+    end
+    for _, d in ipairs(ns.tonight) do if d ~= u and d.id == u.id and d.at == u.at then return end end -- they're that one's
+    local over, on = Awards(u), Listed(u) and u.n or 0
+    if #over <= on then return end
+    local rows = { to }
+    for _, d in ipairs(ns.tonight) do if d ~= u and d ~= to and (MayBe(u, d) or Unplaced(d) and Same(u, d)) then rows[#rows + 1] = d end end
+    for i = on + 1, #over do
+        for _, d in ipairs(rows) do
+            if #Awards(d) < d.n then over[i].drop = d.at break end
+        end
+    end
+end
+
+local became = setmetatable({}, { __mode = "k" }) -- [a row that's gone] = the one that has its place
+function ns.RowMoved(from, to) became[from] = to end
+
+-- The row a drop's copies are on now: what was started from a row is of the one that has its place.
+function ns.RowNow(drop)
+    for _ = 1, 20 do
+        if Listed(drop) or not became[drop] then break end
+        drop = became[drop]
+    end
+    return drop
+end
+
+-- Works out how many of an item there are without a body, and which rows show them. to = the row whose copies have
+-- changed; if it's new, it takes the place of one that shows none any more, by whose time an award may know it.
+local function Level(id, to, new)
+    local rows, done = {}, {}
+    for _, list in ipairs({ ns.tonight, ns.nameless }) do
+        for _, d in ipairs(list) do if d.id == id and Unplaced(d) then rows[#rows + 1] = d end end
+    end
+    for _, row in ipairs(rows) do
+        local group = done[row] and {} or Nameless(row)
+        local _, more, also = InAll(group)
+        for _, u in ipairs(group) do
+            done[u], u.own = true, Own(u)
+            u.n = min(u.own, more)
+            more = more - u.n
+        end
+        if group[1] then group[1].n = group[1].n + more end
+        for _, u in ipairs(group) do
+            local i = Listed(u)
+            if u.own == 0 then u.by = also or u.by else u.by = nil end
+            for j, d in ipairs(ns.nameless) do if d == u then table.remove(ns.nameless, j) break end end
+            if u.n == 0 then
+                if i then table.remove(ns.tonight, i) end
+                if i and new and to then
+                    table.remove(ns.tonight, Listed(to))
+                    to.at, to.new, new, became[u] = u.at, to.new or u.new, nil, to
+                    Insert(to)
+                end
+                if u.own > 0 or u.rest then ns.nameless[#ns.nameless + 1] = u end
+            elseif not i then
+                Insert(u)
+                became[u] = nil
+            end
+        end
+        for _, u in ipairs(group) do Rehome(u, to) end
+    end
+end
+
+-- Who has seen a drop if we haven't, nor one without a body that may be of it.
+function ns.SeenBy(drop)
+    if not drop.by or Unplaced(drop) then return drop.by end
+    local ours, rows = 0, {}
+    for _, list in ipairs({ ns.tonight, ns.nameless }) do
+        for _, u in ipairs(list) do
+            if Unplaced(u) and Own(u) > u.n and MayBe(u, drop) then rows[#rows + 1], ours = u, ours + Own(u) - u.n end
+        end
+    end
+    for _, d in ipairs(rows[1] and ns.tonight or {}) do -- the oldest it may be of, if it may be of several
+        if d == drop then break end
+        local may = false
+        for _, u in ipairs(rows) do may = may or MayBe(u, d) end
+        if may then ours = ours - (d.n - Own(d)) end
+    end
+    return ours <= 0 and drop.by or nil
+end
+
 -- A row's own copies have changed.
 function ns.SettleDrops(drop)
-    local group = Group(drop)
-    Settle(group, max((Copies(group))))
+    if not Unplaced(drop) then
+        local group = Group(drop)
+        Settle(group, (Copies(group)))
+    end
+    Level(drop.id, not Unplaced(drop) and drop or nil)
 end
 
 -- Whether an award is of this drop, by where its loot master's addon said it's from (award.src: the drop's
@@ -156,6 +266,13 @@ function ns.IsFrom(e, drop)
     if Before(src, drop) then return false end
     if Unplaced(src) or Unplaced(drop) then return Near(src.at, drop.at, SAME_TRASH) end
     return Same(drop, { id = drop.id, raid = drop.raid, enc = src.enc, body = src.body, at = src.at, killed = src.killed })
+end
+
+-- How well that fits a drop it may be from: 1 = the body, or the boss, it names (or neither of the two has one), 2 = it
+-- isn't known of one of them.
+function ns.SourceFit(src, drop)
+    if Unplaced(src) or Unplaced(drop) then return Unplaced(src) == Unplaced(drop) and 1 or 2 end
+    return (src.body and src.body == drop.body or not src.body and src.enc == drop.enc) and 1 or 2
 end
 
 -- What two messages say of where one award is from, together: the later one adds what the earlier couldn't tell
@@ -192,64 +309,65 @@ end
 -- A drop we've just looted: its row in tonight's list. If someone had reported it, theirs becomes
 -- ours, with the time it had, by which an award may already know it.
 function ns.AddOwnDrop(drop)
-    local group = Match(drop)
+    local nameless = Unplaced(drop)
+    local group = nameless and Nameless(drop) or Group(drop)
     local total = Copies(group)
     for _, d in ipairs(group) do
-        if d.by then
+        if d.by or nameless and Own(d) == 0 then
             d.own = max(Own(d), drop.n)
             d.by, d.loose = nil, nil
             d.link, d.guid, d.guild, d.raid = drop.link, drop.guid, drop.guild or d.guild, drop.raid
             Learn(d, drop)
             d.boss, d.body, d.new = d.boss or drop.boss, d.body or drop.body, drop.new
-            Settle(group, max(total, d.own))
+            if not nameless then Settle(group, max(total, d.own)) end
+            Level(d.id, not nameless and d or nil)
             return d
         end
+    end
+    if nameless then
+        ns.nameless[#ns.nameless + 1] = drop
+        Level(drop.id)
+        return drop
     end
     local _, own = Copies(group)
     if total > own then drop.at = group[1].at end -- others had seen this one too
     Insert(drop)
-    group = Group(drop)
-    Settle(group, max(total, own + drop.n))
+    Settle(Group(drop), max(total, own + drop.n))
+    Level(drop.id, drop, #group == 0)
     return drop
 end
 
--- A row of ours that was made before the game said which body it's from: what others had reported of it
--- goes into it.
-function ns.JoinDrop(drop)
-    local group = Match(drop)
-    local ours, most = 0, 0 -- ours may hold copies others told of already
-    for i = #group, 1, -1 do
-        local d = group[i]
-        if d.by and d ~= drop then
-            most = max(most, d.n)
-            drop.told = max(drop.told or 0, d.told or 0)
-            Learn(drop, d)
-            if d.at < drop.at then drop.at = d.at end
-            table.remove(group, i)
-            for j, x in ipairs(ns.tonight) do if x == d then table.remove(ns.tonight, j) break end end
-        else
-            ours = ours + d.n
-        end
+-- The game has said which body n of our copies without one are from: they're on that one's row now (to; nil if it
+-- hasn't one yet).
+function ns.BodyNamed(u, n, to)
+    u.own = max(Own(u) - n, 0)
+    if to then
+        to.own = max(Own(to), n)
+        to.n = max(to.n, to.own)
+        ns.SettleDrops(to)
     end
-    Settle(group, max(ours, most))
 end
 
 -- Two raids have turned out to be one (Discovery.lua): rows only told of in the one that are in the other.
 function ns.MergeDrops()
+    local ids = {}
     for i = #ns.tonight, 1, -1 do
         local d = ns.tonight[i]
-        local group = d.by and Group(d) or {}
+        ids[d.id] = true
+        local group = d.by and not Unplaced(d) and Group(d) or {}
         if #group > 1 then
             table.remove(ns.tonight, i)
             for j, x in ipairs(group) do if x == d then table.remove(group, j) break end end
             group[1].told = max(group[1].told or 0, d.told or 0)
             Settle(group, max((Copies(group)), d.n))
+            became[d] = group[1]
         end
     end
+    for id in pairs(ids) do Level(id) end
 end
 
 -- What's been handed out by its own addon's word goes by the row's time (award.drop), so a row's time
--- never changes once it's in the list, but for the two cases above.
+-- never changes once it's in the list, but for the cases above.
 
 ---------------------------------------------------------------------------
 -- Telling the raid
@@ -266,6 +384,15 @@ end
 local function Hear(drop, n)
     if Said(drop, n) then return end
     heard[What(drop)] = { id = drop.id, raid = drop.raid, enc = drop.enc, body = drop.body, at = drop.at, killed = drop.killed, n = n }
+end
+
+-- What there is to say of a row: our own copies on its body, or if it has none, how many there are in all. And how many
+-- of them the raid knows of.
+local function ToTell(drop)
+    local group = Unplaced(drop) and Nameless(drop) or Group(drop)
+    local told, all, own = 0, Copies(group)
+    for _, d in ipairs(group) do told = max(told, d.told or 0) end
+    return Unplaced(drop) and min((InAll(group)), COPIES_MAX) or own, told, all
 end
 
 local lately = {} -- { { drop, n, at = when, nr }, ... }: what has gone over the raid in the last LATELY seconds
@@ -299,9 +426,10 @@ local asked = {} -- [row] = copies: those already on their way
 -- known after a /reload too.
 local function Told(drop, n) drop.told = max(drop.told or 0, n) end
 
--- Says it, unless someone else has meanwhile, or we're in another raid by now.
+-- Says it, unless someone else has meanwhile, or we're in another raid by now, or it's turned out to be on a body
+-- that's been told of.
 local function Try(drop, n, tries)
-    if InGroup() and drop.raid == ns.ThisRaid() then
+    if InGroup() and drop.raid == ns.ThisRaid() and Listed(drop) then
         if Said(drop, n) or Send(drop, n) then
             Hear(drop, n)
             Told(drop, n)
@@ -317,14 +445,7 @@ local held = {}  -- [row] = true: held back until the game says where it's from
 
 -- The game hasn't named this drop's body in all this time.
 local function NeverPlaced(drop)
-    if not Unplaced(drop) then return end
     drop.loose = true
-    local other = Guess(drop)
-    if other and other.by then -- somebody has seen it, and where
-        PutWith(drop, other)
-        ns.JoinDrop(drop)
-    end
-    if ns.DropsChanged then ns.DropsChanged() end
     ns.ShareDrops()
 end
 
@@ -334,18 +455,15 @@ function ns.ShareDrops()
     if not InGroup() or not (C_Timer and C_Timer.After) then return end
     for _, drop in ipairs(ns.tonight) do
         if not drop.by and drop.raid == ns.ThisRaid() and time() - drop.at <= SAME_BOSS and (ns.ItemQuality(drop.link) or 0) >= EPIC then
-            local group = Group(drop)
-            local _, own = Copies(group)
-            local told = 0
-            for _, d in ipairs(group) do told = max(told, d.told or 0, asked[d] or 0) end
+            local n, told = ToTell(drop)
             if Unplaced(drop) and not drop.loose then
                 if not held[drop] then
                     held[drop] = true
                     C_Timer.After(HOLD, function() NeverPlaced(drop) end)
                 end
-            elseif own > told then
-                asked[drop] = own
-                C_Timer.After(ns.IsLootMaster() and 0 or 0.5 + random() * 2, function() Try(drop, own, 1) end)
+            elseif n > max(told, asked[drop] or 0) then
+                asked[drop] = n
+                C_Timer.After(ns.IsLootMaster() and 0 or 0.5 + random() * 2, function() Try(drop, n, 1) end)
             end
         end
     end
@@ -391,35 +509,38 @@ ns.OnMessage("D", function(m, enc, body, n, age, link, boss, since)
     local drop = { id = id, link = link, enc = enc, body = body, n = n, own = 0, at = time() - age, by = m.name, raid = ns.ThisRaid(), told = n,
         boss = enc and (ns.EncounterName(enc) or boss) or nil }
     drop.killed = enc and Killed(drop, tonumber(since), m.key) or nil
-    drop.loose = Unplaced(drop) or nil
     Hear(drop, n)
     Note({ id = id, raid = drop.raid, enc = enc, body = body, at = drop.at, killed = drop.killed }, n)
     if m.unit == "player" or m.key == ns.NameKey(ns.PlayerName()) then return end
-    local group, guessed = Match(drop)
+    local nameless, had = Unplaced(drop), 0
+    local group = nameless and Nameless(drop) or Group(drop)
+    for _, d in ipairs(ns.tonight) do had = had + d.n end
     for _, d in ipairs(group) do
-        Learn(d, drop)
+        if not nameless then Learn(d, drop) end
         Told(d, n)
     end
-    local have = Copies(group)
-    if n <= have then -- nothing new, unless we've come in, or reloaded, since
-        if guessed and ns.DropsChanged then ns.DropsChanged() end
-        if ns.DropShown then ns.DropShown(group[1]) end
-        return
-    end
-    if #group > 0 then
-        Settle(group, n)
-        drop = group[1]
-    else
+    if #group == 0 then
         made[m.key] = (made[m.key] or 0) + 1
         if made[m.key] > ROWS_MAX then return end
         local item = ns.db.items[id]
         drop.new = (not item or item.seen == 0) or nil
         drop.guild = ns.RaidGuild()
-        Insert(drop)
+        if nameless then ns.nameless[#ns.nameless + 1] = drop else Insert(drop) end
     end
+    if nameless then
+        local u = group[1] or drop
+        if n > (u.rest or 0) then u.rest, u.also = n, m.name end
+        Level(id)
+    else
+        if n > Copies(group) and group[1] then Settle(group, n) end
+        Level(id, group[1] or drop, not group[1])
+    end
+    local now = 0
+    for _, d in ipairs(ns.tonight) do now = now + d.n end
     if ns.DropsChanged then ns.DropsChanged() end
-    ns.DropReported()
-    if ns.DropShown then ns.DropShown(drop) end
+    if now > had then ns.DropReported() end
+    -- (Nothing new, unless we've come in, or reloaded, since.)
+    if ns.DropShown then ns.DropShown() end
 end)
 
 -- Tells the raid of a drop again, for whoever wasn't here. Tried again when the game won't take it, for as
@@ -429,7 +550,8 @@ local again = {} -- [row] = true: waiting to be tried again
 local function TellAgain(drop, tries, since)
     again[drop] = nil
     if not InGroup() or not ns.ThisRaids(drop) or ns.CopiesLeft(drop) <= 0 then return end
-    local n = Copies(Group(drop))
+    local own, _, all = ToTell(drop)
+    local n = Unplaced(drop) and own or all
     if since and SaidSince(drop, n, since) or Send(drop, n) or tries >= TRIES then return end
     again[drop] = true
     C_Timer.After(AGAIN, function() TellAgain(drop, tries + 1, since) end)
@@ -438,7 +560,7 @@ local function TellAll(since, ours)
     if not InGroup() then return end
     for _, drop in ipairs(ns.tonight) do
         if not again[drop] and drop.at >= time() - CATCH_UP and (ns.ItemQuality(drop.link) or 0) >= EPIC
-            and (drop.loose or not Unplaced(drop)) and (ours == nil or ours == (drop.by == nil)) then
+            and (drop.loose or drop.rest or not Unplaced(drop)) and (ours == nil or ours == (drop.by == nil)) then
             TellAgain(drop, 1, since)
         end
     end
