@@ -64,6 +64,8 @@ local function Ours(guild, m)
 end
 
 local function Key(id, who, at) return id .. "|" .. (ns.NameKey(who) or "") .. "|" .. at end
+-- The same of an award in the loot log or one of ns.PromisedAwards().
+function ns.AwardKey(e) return e.key or Key(e.id, e.who, e.at) end
 local function InTime(at, oldest)
     local now = time()
     return at and at >= now - oldest and at <= now + AHEAD

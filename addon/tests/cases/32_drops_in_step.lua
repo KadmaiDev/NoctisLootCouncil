@@ -894,6 +894,166 @@ test("drops: a roll's result stays when the same item turns up on another body",
     eq(lines(), "Footpads of the Sisterhood: Waiting for the loot master\nFootpads of the Sisterhood x2: Ilsa Marrow; Seren Vale")
 end)
 
+-- Each line's winners, in any order: "Ilsa Marrow | Seren Vale", with x2 before the ones of a line of two.
+local function winners()
+    local out = {}
+    for i, f in ipairs(rows()) do out[i] = (f.drop.n > 1 and "x" .. f.drop.n .. " " or "") .. f.state:GetText() end
+    table.sort(out)
+    return table.concat(out, " | ")
+end
+
+test("drops: both winners of a roll for two are shown, whatever is known of the bodies the copies were on", function()
+    local function ends(who, at, body)
+        wow.message("Seren Vale", "RAID", "E", 7, who, 280003, at, body and THORNS or "", body and "n" .. body or "", body and 40 or "", body and 45 or "")
+    end
+    local function starts() wow.message("Seren Vale", "RAID", "S", 7, BOOTS, "roll", 30, "2", 2) end
+    -- /nlc start <item> x2 with one copy on the loot master's list: only the first award says where it's from.
+    for _, late in ipairs({ "one", "both", "another", "after" }) do
+        raid()
+        local at = time()
+        starts()
+        ends("Ilsa Marrow", at, FIRST)
+        ends("Seren Vale", at + 1)
+        eq(winners(), "Ilsa Marrow | Seren Vale", late)
+        wow.wait(3)
+        eq(winners(), "Ilsa Marrow | Seren Vale", late)
+        if late == "one" then
+            report("Seren Vale", BOOTS, FIRST, 1, 45, 50)
+            eq(winners(), "Ilsa Marrow | Seren Vale", late)
+            -- The other one's body as well, seen before the roll was over.
+            report("Seren Vale", BOOTS, SECOND, 1, 45, 50)
+            eq(winners(), "Ilsa Marrow | Seren Vale", late)
+        elseif late == "both" then
+            report("Seren Vale", BOOTS, FIRST, 2, 45, 50)
+            eq(winners(), "x2 Ilsa Marrow; Seren Vale", late)
+        elseif late == "another" then -- before the first's: the one nobody has placed may be this one
+            report("Seren Vale", BOOTS, SECOND, 1, 45, 50)
+            eq(winners(), "Ilsa Marrow | Seren Vale", late)
+            report("Seren Vale", BOOTS, FIRST, 1, 45, 50)
+            eq(winners(), "Ilsa Marrow | Seren Vale", late)
+        else -- found on a body only now: one more, still to be had
+            report("Seren Vale", BOOTS, SECOND, 1, 0, 50)
+            eq(winners(), "Ilsa Marrow | Seren Vale | Waiting for the loot master", late)
+        end
+    end
+    -- The other way round, and with the one body reported in the middle of the roll.
+    for _, during in ipairs({ false, true }) do
+        for _, first in ipairs({ true, false }) do
+            raid()
+            local at = time()
+            starts()
+            if during then report("Seren Vale", BOOTS, FIRST, 1, 5, 25) end
+            wow.wait(30)
+            ends("Ilsa Marrow", at, first and FIRST or nil)
+            ends("Seren Vale", at + 1, not first and FIRST or nil)
+            wow.wait(3)
+            eq(winners(), "Ilsa Marrow | Seren Vale")
+            report("Seren Vale", BOOTS, FIRST, 1, 45, 50)
+            eq(winners(), "Ilsa Marrow | Seren Vale")
+        end
+    end
+    -- Two on one body, rolled for together: from the moment the first winner is said.
+    raid()
+    report("Seren Vale", BOOTS, FIRST, 2, 5, 25)
+    starts()
+    ends("Ilsa Marrow", time(), FIRST)
+    eq(winners(), "x2 1 of 2 handed out · Ilsa Marrow")
+    ends("Seren Vale", time() + 1, FIRST)
+    eq(winners(), "x2 Ilsa Marrow; Seren Vale")
+    -- Two off one body, of which somebody has reported a single copy.
+    raid()
+    local at = time()
+    starts()
+    ends("Ilsa Marrow", at, FIRST)
+    ends("Seren Vale", at + 1, FIRST)
+    report("Ilsa Marrow", BOOTS, FIRST, 1, 45, 50)
+    eq(winners(), "Ilsa Marrow | Seren Vale")
+    report("Seren Vale", BOOTS, FIRST, 2, 45, 50)
+    eq(winners(), "x2 Ilsa Marrow; Seren Vale")
+    -- One taken back is still to be had, whichever it was, and is that body's once it's reported.
+    for _, who in ipairs({ "Ilsa Marrow", "Seren Vale" }) do
+        raid()
+        at = time()
+        starts()
+        ends("Ilsa Marrow", at, FIRST)
+        ends("Seren Vale", at + 1)
+        wow.wait(3)
+        wow.message("Seren Vale", "RAID", "U", 280003, who, who == "Ilsa Marrow" and at or at + 1)
+        local other = who == "Ilsa Marrow" and "Seren Vale" or "Ilsa Marrow"
+        eq(winners(), other .. " | Waiting for the loot master")
+        report("Seren Vale", BOOTS, FIRST, 1, 45, 50)
+        eq(winners(), other .. " | Waiting for the loot master")
+        report("Seren Vale", BOOTS, SECOND, 1, 45, 50)
+        eq(winners(), other .. " | Waiting for the loot master")
+    end
+    -- Both taken back, and one of them rolled for again.
+    raid()
+    at = time()
+    starts()
+    ends("Ilsa Marrow", at)
+    ends("Seren Vale", at + 1)
+    wow.wait(3)
+    wow.message("Seren Vale", "RAID", "U", 280003, "Ilsa Marrow", at)
+    wow.message("Seren Vale", "RAID", "U", 280003, "Seren Vale", at + 1)
+    wow.message("Seren Vale", "RAID", "S", 8, BOOTS, "roll", 30, "2")
+    wow.message("Seren Vale", "RAID", "E", 8, "Ilsa Marrow", 280003, at + 40)
+    wow.wait(3)
+    eq(winners(), "x2 1 of 2 handed out · Ilsa Marrow")
+end)
+
+test("drops: each winner is shown once and each copy counted once, whatever comes in whichever order", function()
+    local names = { "Seren Vale", "Ilsa Marrow", "Doran Pike" }
+    for seed = 1, 80 do
+        math.randomseed(seed)
+        local function Chance(p) return math.random() < p end
+        local function Either() return Chance(0.5) and FIRST or SECOND end
+        local on, given = { [FIRST] = math.random(0, 2), [SECOND] = math.random(0, 2) }, { [FIRST] = 0, [SECOND] = 0 }
+        local copies, at, undone, what = math.random(3), time(), nil, "seed " .. seed .. ":"
+        raid()
+        at = time()
+        local function Report(body)
+            if on[body] == 0 then return end
+            what = what .. " D" .. body .. "x" .. on[body]
+            report("Seren Vale", BOOTS, body, on[body], 45, 50)
+        end
+        local function Check(all)
+            local text, total = {}, 0
+            for i, f in ipairs(rows()) do text[i], total = f.state:GetText(), total + f.drop.n end
+            text = table.concat(text, " | ")
+            for i = 1, copies do
+                local _, times = text:gsub(names[i], "")
+                eq(times, i == undone and 0 or 1, what .. " " .. names[i] .. " in " .. text)
+            end
+            local there = on[FIRST] + on[SECOND]
+            if all then assert(total >= there and total <= math.max(there, copies), what .. " " .. total .. " copies in " .. text) end
+        end
+        if Chance(0.3) then Report(Either()) end
+        wow.message("Seren Vale", "RAID", "S", 7, BOOTS, "roll", 30, "2", copies > 1 and copies or nil)
+        if Chance(0.3) then Report(Either()) end
+        for i = 1, copies do
+            local body = Either()
+            if given[body] < on[body] and Chance(0.6) then given[body] = given[body] + 1 else body = nil end
+            what = what .. " E" .. (body or "?")
+            wow.message("Seren Vale", "RAID", "E", 7, names[i], 280003, at + i, body and THORNS or "", body and "n" .. body or "",
+                body and 45 or "", body and 50 or "")
+        end
+        Check()
+        wow.wait(3)
+        Check()
+        if Chance(0.4) then
+            undone = math.random(copies)
+            what = what .. " U" .. undone
+            wow.message("Seren Vale", "RAID", "U", 280003, names[undone], at + undone)
+            Check()
+        end
+        local first = Either()
+        Report(first)
+        Check()
+        Report(first == FIRST and SECOND or FIRST)
+        Check(true)
+    end
+end)
+
 test("drops: an award taken back before it came, after the winner was handed the item, is off the window at once", function()
     raid()
     report("Seren Vale", BOOTS, FIRST)
