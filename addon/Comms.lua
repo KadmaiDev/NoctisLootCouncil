@@ -18,6 +18,8 @@
 -- ns.SendLater: a queue under a prefix of its own, since the game limits how many messages each
 -- prefix may send, and these mustn't hold up a bid or a vote. One of any length goes in parts,
 -- and one the game won't take now (too many at once, or during a fight) is tried again.
+--
+-- What's on the bodies (Seen.lua) goes at once, under a third prefix, for the same reason.
 local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
@@ -27,6 +29,7 @@ local Plain = ns.Plain
 
 local PREFIX = "NoctisLC"
 local LATER = "NoctisLS"
+local DROPS = "NoctisLD"
 local MAX = 255
 
 local handlers = {} -- [kind] = { fn(member, fields...) }
@@ -35,6 +38,7 @@ local warned = false
 if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
     pcall(C_ChatInfo.RegisterAddonMessagePrefix, PREFIX)
     pcall(C_ChatInfo.RegisterAddonMessagePrefix, LATER)
+    pcall(C_ChatInfo.RegisterAddonMessagePrefix, DROPS)
 end
 
 local function Escape(s)
@@ -88,6 +92,13 @@ function ns.Broadcast(kind, ...)
     local ok = Raw(ns.Encode(kind, ...), channel)
     if not ok then Failed() end
     return ok
+end
+
+-- The same for what's on a body: a failure isn't told, since it's tried again (Seen.lua).
+function ns.BroadcastDrop(kind, ...)
+    if ns.previewing then return ns.Receive(nil, kind, ...) end
+    local channel = GroupChannel()
+    return channel ~= nil and Raw(ns.Encode(kind, ...), channel, nil, DROPS)
 end
 
 local function Deliver(m, fields)
@@ -255,8 +266,8 @@ function ns.OnMessage(kind, fn)
 end
 
 ns.On("CHAT_MSG_ADDON", function(prefix, text, _, sender)
-    if not Plain(prefix) or (prefix ~= PREFIX and prefix ~= LATER) or not Plain(text) or not Plain(sender) or type(text) ~= "string" then return end
-    local fields = prefix == PREFIX and ns.Decode(text)
+    if not Plain(prefix) or (prefix ~= PREFIX and prefix ~= LATER and prefix ~= DROPS) or not Plain(text) or not Plain(sender) or type(text) ~= "string" then return end
+    local fields = prefix ~= LATER and ns.Decode(text)
     if fields and not handlers[fields[1]] then return end
     -- Only group members count; ourselves too (raid-wide messages come back to us), as "player".
     local m

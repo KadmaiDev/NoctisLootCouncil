@@ -2,7 +2,7 @@
 ## Title: Noctis Loot Council
 ## Author: Kadmai
 ## Notes: Loot rolls and loot council for raiding guilds, and a list of every raid drop seen. /nlc
-## Version: 1.8.0
+## Version: 1.9.0
 ## IconTexture: Interface\AddOns\NoctisLootCouncil\media\icon.tga
 ## Category: Loot
 ## Category-deDE: Beute
@@ -22,6 +22,7 @@ Core.lua
 UI.lua
 Comms.lua
 Discovery.lua
+Seen.lua
 Timers.lua
 Spec.lua
 Gear.lua
@@ -37,6 +38,7 @@ Durability.lua
 Export.lua
 Winner.lua
 LootWindow.lua
+RaidLoot.lua
 MasterLooter.lua
 Options.lua
 DisenchantPrompt.lua

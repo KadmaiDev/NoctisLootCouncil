@@ -10,7 +10,7 @@ local ipairs, pairs, type, tostring, tonumber, pcall = ipairs, pairs, type, tost
 local floor, max, ceil = math.floor, math.max, math.ceil
 local concat, sort = table.concat, table.sort
 
-local WIDTH, PAD = 660, 18
+local WIDTH, PAD = 684, 18
 local INNER = WIDTH - 2 * PAD
 local TEXT_W = 330 -- a setting's name and what it does
 local CTRL_X = PAD + TEXT_W + 24 -- its control, at the right
@@ -253,15 +253,7 @@ local function Stepper(parent, width, step, reset, state)
     return box
 end
 
--- Whether best in slot is shown: on the windows' tab and on the raider's page.
-local function BisChoice(p)
-    return Choice(p, OnOff(), function() return ns.BisOn() and "on" or "off" end, function(v) ns.RunQuietly("bis", v) end)
-end
-local function BisSetting(lay, control)
-    lay.Setting(L["Best in slot"], L["Marks what Wowhead's class guides call best in slot, and for which specs: on item tooltips, the loot pop-up and the loot windows. Tier tokens count as their pieces."], control)
-end
-
--- The raid tools' break timer, on the same two pages; nil if they're turned off.
+-- The raid tools' break timer, on the windows' tab and the raider's page; nil if they're turned off.
 local function BreakChoice(p)
     if not ns.BreakTimerOn then return nil end
     return Choice(p, OnOff(), function() return ns.BreakTimerOn() and "on" or "off" end, function(v) ns.RunQuietly("break", v) end)
@@ -564,16 +556,52 @@ local function SizeStepper(p)
         function() return ("%d%%"):format(floor(ns.WindowScale() * 100 + 0.5)), ns.db.scale ~= nil end)
 end
 
-local function BuildWindows()
-    local p = NewPage("windows")
+-- What a raider sees of the loot: everyone's own, whoever runs it.
+local function BuildLoot()
+    local p = NewPage("loot")
     p.popup = Choice(p, OnOff(), function() return ns.db.popupOff and "off" or "on" end,
         function(v) ns.RunQuietly("popup", v) end)
+    p.drops = Choice(p, OnOff(), function() return ns.RaidLootOn() and "on" or "off" end,
+        function(v) ns.RunQuietly("drops", v) end)
+    p.bis = Choice(p, OnOff(), function() return ns.BisOn() and "on" or "off" end,
+        function(v) ns.RunQuietly("bis", v) end)
+    p.widgets = { p.popup, p.drops, p.bis }
+    p.Fill = function(lay)
+        lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
+        lay.Next()
+        lay.Setting(L["Raid's loot window"], L["Opens when anyone with the addon loots a boss: what dropped, what's being rolled and who won. Your best in slot is in gold if you don't have it. Not while you're loot master, who has a window of their own. /nlc drops show opens it any time."], p.drops)
+        lay.Next()
+        lay.Setting(L["Best in slot"], L["Marks what Wowhead's class guides call best in slot, and for which specs: on item tooltips, the loot pop-up and the loot windows. Tier tokens count as their pieces."], p.bis)
+        lay.Next()
+        local picked, own = ns.BisSpecs()
+        local specs, now = ns.MySpecs(), {}
+        for _, s in ipairs(specs) do if picked and picked[s.spec] then now[#now + 1] = s.name end end
+        lay.Setting(L["Your spec, for best in slot"], own and L["Best in slot is for what's ticked, whatever your talents are. The council is told that spec too when you bid."]
+            or picked and L["Goes by your talents (now %s). If you gather for another spec than the one you raid in, tick it, or several."]:format(concat(now, ", "))
+            or L["Your talents can't be read yet, so nothing is marked as yours. Tick your spec, or several."])
+        local chips = { p.pool:Get(L["From my talents"], not own, function() ns.SetBisSpecs({}) end) }
+        for i, s in ipairs(specs) do
+            chips[i + 1] = p.pool:Get(s.name, own and picked[s.spec], function()
+                local keys = {}
+                for _, other in ipairs(specs) do
+                    local on = own and picked[other.spec] or false
+                    if other == s then on = not on end
+                    if on then keys[#keys + 1] = other.key end
+                end
+                ns.SetBisSpecs(keys)
+            end)
+        end
+        lay.Chips(chips)
+    end
+end
+
+local function BuildWindows()
+    local p = NewPage("windows")
     p.auto = Choice(p, { { "on", L["By itself"] }, { "off", L["When I ask"] } },
         function() return ns.db.autoOpenOff and "off" or "on" end,
         function(v) ns.RunQuietly("autoopen", v) end)
     p.size = SizeStepper(p)
-    p.bis = BisChoice(p)
-    p.widgets = { p.popup, p.auto, p.size, p.bis }
+    p.widgets = { p.auto, p.size }
     if ns.ShowRaidCheck then -- the raid tools are on
         p.check = Choice(p, { { "on", L["Mine"] }, { "any", L["Anyone's"] }, { "off", L["When I ask"] } },
             function() return ns.db.raidCheckOff and "off" or ns.db.raidCheckAny and "any" or "on" end,
@@ -583,11 +611,7 @@ local function BuildWindows()
     p.breaks = BreakChoice(p)
     p.widgets[#p.widgets + 1] = p.breaks
     p.Fill = function(lay)
-        lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
-        lay.Next()
-        lay.Setting(L["Loot master's window"], L["Opens when you loot a boss as loot master. /nlc show opens it any time."], p.auto)
-        lay.Next()
-        BisSetting(lay, p.bis)
+        lay.Setting(L["Loot master's window"], L["Opens when a boss is looted while you're loot master. /nlc show opens it any time."], p.auto)
         lay.Next()
         if p.check then
             lay.Setting(L["Raid check"], L["Who is missing raid buffs, a flask or food, or needs a repair. Opens by itself on a ready check, yours or anyone's; /nlc raidcheck opens it any time."], p.check)
@@ -768,26 +792,19 @@ local function BuildInvites()
 end
 
 ---------------------------------------------------------------------------
--- A raider's settings: all a guild member who doesn't run the loot has
+-- The rest of a raider's settings: with the Loot tab, all a guild member who doesn't run the loot has
 ---------------------------------------------------------------------------
 local function BuildRaider()
     local p = NewPage("raider")
-    p.popup = Choice(p, OnOff(), function() return ns.db.popupOff and "off" or "on" end,
-        function(v) ns.RunQuietly("popup", v) end)
     p.size = SizeStepper(p)
-    p.bis = BisChoice(p)
     -- Off is the default (auto), which is off for anyone who isn't an officer.
     p.logging = Choice(p, { { "on", L["On in raids"] }, { "auto", L["Off"] } },
         function() return ns.db.logging == true and "on" or "auto" end,
         function(v) ns.RunQuietly("logging", v) end)
-    p.widgets = { p.popup, p.bis, p.size, p.logging, InviteWidgets(p, "NoctisLootCouncilOptionsRaiderInviteWords") }
+    p.widgets = { p.size, p.logging, InviteWidgets(p, "NoctisLootCouncilOptionsRaiderInviteWords") }
     p.breaks = BreakChoice(p)
     p.widgets[#p.widgets + 1] = p.breaks
     p.Fill = function(lay)
-        lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
-        lay.Next()
-        BisSetting(lay, p.bis)
-        lay.Next()
         if p.breaks then
             BreakSetting(lay, p.breaks)
             lay.Next()
@@ -810,6 +827,8 @@ function ns.SeesAllSettings()
 end
 
 local TABS = {
+    { "loot", L["Loot"], BuildLoot },
+    { "raider", L["General"], BuildRaider }, -- only for those who don't see the rest
     { "council", L["Council"], BuildCouncil },
     { "rolls", L["Rolls"], BuildRolls },
     { "timers", L["Timers"], BuildTimers },
@@ -819,17 +838,28 @@ local TABS = {
     { "invites", L["Invites"], BuildInvites },
 }
 
+-- Where a raider finds what an officer has on another tab.
+local GENERAL = { raider = true, windows = true, recording = true, invites = true }
+
 local refreshing, again
 local function Redraw()
-    local all = ns.SeesAllSettings()
-    local open = all and tab or "raider"
+    local all = ns.SeesAllSettings() and true or false
+    local open = all and (tab == "raider" and "windows" or tab) or not all and (GENERAL[tab] and "raider" or "loot")
     CommitTyping(pages[open]) -- a page about to be hidden keeps what was typed on it
-    for name, b in pairs(frame.tabs) do
-        if name == tab then b:Disable() else b:Enable() end
+    local after
+    for _, t in ipairs(TABS) do
+        local name, b = t[1], frame.tabs[t[1]]
+        if name == open then b:Disable() else b:Enable() end
         b:Paint()
-        b:SetShown(all)
+        local on = name == "loot" or all == (name ~= "raider")
+        b:SetShown(on)
+        if on then
+            b:ClearAllPoints()
+            b:SetPoint("LEFT", after or frame.title, "RIGHT", after and 2 or 14, 0)
+            after = b
+        end
     end
-    local height = all and MIN_HEIGHT or 0
+    local height = MIN_HEIGHT
     for name, page in pairs(pages) do
         Clear(page)
         page:SetShown(name == open)
@@ -878,20 +908,16 @@ local function CreateWindow()
     f.title:ClearAllPoints()
     f.title:SetPoint("LEFT", f.logo, "RIGHT", 6, 0)
     f.tabs = {}
-    local after = f.title
-    for i, t in ipairs(TABS) do
+    for _, t in ipairs(TABS) do
         local b = ns.Button(f, t[2], 60, function()
             tab = t[1]
             Refresh()
         end, "tab")
         FitWidth(b, t[2], 14)
         b:SetHeight(22)
-        b:SetPoint("LEFT", after, "RIGHT", i == 1 and 14 or 2, 0)
         f.tabs[t[1]] = b
-        after = b
     end
     for _, t in ipairs(TABS) do t[3]() end
-    BuildRaider()
     f.foot = ns.Label(f, "GameFontDisableSmall", ns.C.faint)
     f.foot:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", PAD, 14)
     f.foot:SetText(L["Typed instead: /nlc help lists the commands."])
@@ -906,7 +932,7 @@ end
 -- Opens the settings window, on a tab if given.
 function ns.ShowOptions(which)
     if not frame then CreateWindow() end
-    if which and pages[which] and which ~= "raider" then tab = which end
+    if which and pages[which] then tab = which end
     if frame:IsShown() then Refresh() else frame:Show() end
 end
 
@@ -923,7 +949,7 @@ function ns.OptionsChanged() Refresh() end
 ns.Command("options", function(text)
     text = (text or ""):lower()
     ns.ShowOptions(text ~= "" and text or nil) -- a tab it doesn't know opens the one last open
-end, L["[council|rolls|timers|windows|recording|milestones|invites]: the settings window (/nlc alone opens it too)"])
+end, L["[loot|council|rolls|timers|windows|recording|milestones|invites]: the settings window (/nlc alone opens it too)"])
 ns.Command("settings", function(text) ns.ShowOptions(text ~= "" and text:lower() or nil) end)
 
 ---------------------------------------------------------------------------

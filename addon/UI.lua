@@ -151,7 +151,7 @@ end
 local C = {
     bg = { 0.066, 0.074, 0.094, 0.97 }, head = { 0.094, 0.105, 0.133, 1 }, line = { 0.175, 0.19, 0.225, 1 },
     card = { 0.094, 0.105, 0.133, 1 }, input = { 0.043, 0.047, 0.06, 1 }, raised = { 0.13, 0.14, 0.175, 1 },
-    text = { 0.9, 0.91, 0.93 }, dim = { 0.6, 0.63, 0.68 }, faint = { 0.43, 0.46, 0.51 }, white = { 1, 1, 1 },
+    text = { 0.9, 0.91, 0.93 }, dim = { 0.6, 0.63, 0.68 }, faint = { 0.43, 0.46, 0.51 }, white = { 1, 1, 1 }, ink = { 0.1, 0.08, 0 },
     gold = { 1, 0.82, 0 }, blue = { 0.184, 0.435, 0.86, 1 }, green = { 0.49, 0.86, 0.54 }, amber = { 0.94, 0.78, 0.29 },
 }
 ns.C = C
@@ -163,6 +163,8 @@ local TINTS = {
     running = { { 0.105, 0.155, 0.225, 1 }, { 0.23, 0.36, 0.55, 1 } },
     leader = { { 0.085, 0.15, 0.105, 1 } },
     warn = { { 0.165, 0.14, 0.08, 1 }, { 0.3, 0.25, 0.12, 1 } },
+    bis = { { 0.17, 0.14, 0.05, 1 }, C.gold }, -- best in slot, and not had yet
+    gold = { C.gold, C.gold },
     none = {},
 }
 
@@ -227,7 +229,7 @@ function ns.Rule(parent, y, from)
 end
 
 -- A panel inside a window: a card, a table, a banner. panel:Tint(name) changes how it's tinted
--- ("card", "plain", "running", "leader", "warn", "none").
+-- ("card", "plain", "running", "leader", "warn", "bis", "gold", "none").
 function ns.Panel(parent, tint)
     local p = CreateFrame("Frame", nil, parent)
     local t = TINTS[tint or "card"]
@@ -237,6 +239,31 @@ function ns.Panel(parent, tint)
         Paint(self, to[1], to[2])
     end
     return p
+end
+
+-- A gold frame round a panel or a window, for what shouldn't be missed: a solid line, and a fainter one
+-- outside it. Hidden until it's shown.
+function ns.GoldFrame(f)
+    local g = CreateFrame("Frame", nil, f)
+    g:SetAllPoints(f)
+    for ring = 1, 2 do
+        local alpha = ring == 1 and 1 or 0.35
+        for _, e in ipairs({ { "TOPLEFT", "TOPRIGHT", 0, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", 0, -1 }, { "TOPLEFT", "BOTTOMLEFT", -1, 0 }, { "TOPRIGHT", "BOTTOMRIGHT", 1, 0 } }) do
+            local t = Tex(g, "OVERLAY", nil, { C.gold[1], C.gold[2], C.gold[3], alpha })
+            local x, y = e[3] * ring, e[4] * ring
+            if y ~= 0 then
+                t:SetPoint(e[1], g, e[1], -ring, y)
+                t:SetPoint(e[2], g, e[2], ring, y)
+                t:SetHeight(1)
+            else
+                t:SetPoint(e[1], g, e[1], x, 0)
+                t:SetPoint(e[2], g, e[2], x, 0)
+                t:SetWidth(1)
+            end
+        end
+    end
+    g:Hide()
+    return g
 end
 
 ---------------------------------------------------------------------------

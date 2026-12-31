@@ -34,18 +34,63 @@ local SLOT_ITEM = Enum and Enum.LootSlotType and Enum.LootSlotType.Item or 1
 
 local kill       -- the last boss kill this session: { id, at = GetTime(), key, inst, claimed }
 local kills = {} -- per kill (or trash corpse): { [itemID] = { window, chat, roll, counted, guild } }; session only
-local told = {}  -- [kill key .. ":" .. itemID] = its row in ns.tonight, once the loot master was told about it
+local told = {}  -- [RowKey(kill key, body, itemID)] = its row in ns.tonight, once the loot master was told about it
+
+-- A body is a kind of creature or chest, "n<npcID>" or "o<objectID>": the part of its GUID that's the
+-- same on everyone's PC (the rest isn't what the combat log says, so it's never compared between players).
+local Body
+-- And any other fight with several: whatever the game showed a boss frame for, this session.
+local engaged = {}
+local pulled -- the encounter ID of the fight on
+local function Engaged()
+    if not pulled or not UnitGUID then return end
+    for i = 1, 5 do
+        local body = Body(UnitGUID("boss" .. i))
+        if body then engaged[body] = pulled end
+    end
+end
+ns.On("ENCOUNTER_START", function(id)
+    pulled = Plain(id) and type(id) == "number" and id or nil
+    Engaged()
+end)
+ns.On("INSTANCE_ENCOUNTER_ENGAGE_UNIT", Engaged)
+
+function Body(guid)
+    if not Plain(guid) or type(guid) ~= "string" then return nil end
+    local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
+    return (kind == "Creature" or kind == "Vehicle") and "n" .. id or kind == "GameObject" and "o" .. id or nil
+end
+
+-- Fights with several bodies, any of which may have loot: only the first one opened is learned as the
+-- boss's, so those are given here. From the guild's own combat logs of Hyjal Summit and The Barrow Deeps.
+local BODIES = {}
+for boss, npcs in pairs({
+    [3339] = { 250080, 250081, 261790 },         -- Time-Lost Battalion: Basaltus, Vaelorian, Astraea
+    [3340] = { 250071, 257638 },                 -- Sylvestris and Stormwraith
+    [3342] = { 253861, 254160, 254161 },         -- The Restoration of Ala'ro: Elder Minderel, two huntresses
+    [3347] = { 250082, 250083, 250084, 250085 }, -- Council of Thorns
+    [3485] = { 259905, 259906 },                 -- Torment of the Sayaad: Ravus, Darlissa
+    [3489] = { 259902, 271308 },                 -- Khalith the Dreadspinner, Broodweaver Arrax
+}) do
+    for _, npc in ipairs(npcs) do BODIES["n" .. npc] = boss end
+end
 
 -- This raid's drops, to know whose raid a received one dropped in: { { drop = its entry in db.drops,
 -- got = copies received }, ... }. Session only, and forgotten on leaving the group, so another
 -- character's or another raid's drop is never taken for this one's. So is the last boss kill.
 local dropped, raid = {}, 1
-ns.On("GROUP_ROSTER_UPDATE", function()
-    if IsInGroup and not IsInGroup() then dropped, raid, kill = {}, raid + 1, nil end
+local before = {}    -- [row of ns.tonight] = true for those from before the login or /reload
+local still = true   -- we've been in one group ever since, so theirs is this raid too
+local function Alone()
+    if IsInGroup and not IsInGroup() then dropped, raid, kill, still = {}, raid + 1, nil, false end
+end
+ns.On("GROUP_ROSTER_UPDATE", Alone)
+ns.On("PLAYER_ENTERING_WORLD", function(login, reload)
+    if ns.Plain(login) and login or ns.Plain(reload) and reload then Alone() end
 end)
 
 -- Whether a row of ns.tonight is from the raid we're in now.
-function ns.ThisRaids(drop) return drop.raid == raid end
+function ns.ThisRaids(drop) return drop.raid == raid or before[drop] == true and still end
 
 function ns.MinQuality() return ns.db.minQuality or DEFAULT_QUALITY end
 
@@ -121,9 +166,15 @@ ns.On("PLAYER_LOGIN", function()
 end)
 
 -- Adds a sighting to the list. kind is "window" (n = copies in the window at once), "chat",
--- "roll" or "encounter" (one copy each). Returns the item, whether it was new, and the entry
--- added to db.drops if it added one.
-local function Record(itemID, link, q, inst, src, killKey, kind, n)
+-- "roll" or "encounter" (one copy each). body is which one a window's were on: a boss may have several,
+-- each with a copy. Returns the item, whether it was new, and the entry added to db.drops if it added one.
+local function OnBodies(c)
+    local all = 0
+    for _, n in pairs(c.bodies) do all = all + n end
+    return all
+end
+
+local function Record(itemID, link, q, inst, src, killKey, kind, n, body)
     local db = ns.db
     local item = db.items[itemID]
     local new = not item or item.seen == 0 -- an item added unseen (/nlc council <link>) is new to our raids
@@ -142,7 +193,13 @@ local function Record(itemID, link, q, inst, src, killKey, kind, n)
         kills[killKey] = k
         local c = k[itemID] or { counted = 0 }
         k[itemID] = c
-        if kind == "window" then c.window = max(c.window or 0, n) else c[kind] = (c[kind] or 0) + 1 end
+        if kind == "window" then
+            c.bodies = c.bodies or {}
+            c.bodies[body or ""] = max(c.bodies[body or ""] or 0, n)
+            c.window = OnBodies(c)
+        else
+            c[kind] = (c[kind] or 0) + 1
+        end
         local most = max(c.window or 0, c.chat or 0, c.roll or 0, c.encounter or 0)
         if most > c.counted then
             local add = most - c.counted
@@ -167,12 +224,27 @@ local function BossName(src)
     return e and e.name
 end
 
--- The drops this character has looted tonight, for the loot window:
+-- What a boss is called, by its encounter ID, and when it was last killed this session (time()).
+function ns.EncounterName(id)
+    local e = id and ns.db.encounters[id]
+    return e and e.name
+end
+function ns.KilledAt(id) return kill and kill.id == id and kill.time or nil end
+
+-- Tonight's drops, for the loot windows: those this character has looted, and those others in the raid
+-- have seen on bodies we haven't opened (Seen.lua, which also keeps the two together):
 -- { id, link, boss, n = copies, at = time(), new = true if first seen, guild = whose raid it was,
--- guid = the corpse, raid = which of this session's (nil from before a /reload) }.
+-- guid = the corpse, enc = the boss's encounter ID, body = "n<npcID>"|"o<objectID>", own = the copies
+-- we've seen ourselves, by = who saw it if we haven't, raid = which of this session's (nil from before
+-- a /reload) }.
 -- From login on it's this character's list in the saved file (db.tonight), so a /reload in the
 -- middle of a raid doesn't empty the window.
 ns.tonight = {}
+
+local function RowKey(killKey, body, itemID) return killKey .. ":" .. (body or "") .. ":" .. itemID end
+
+function ns.ThisRaid() return raid end
+function ns.FromBefore(drop) return before[drop] == true end
 
 ns.On("PLAYER_LOGIN", function()
     local db, me = ns.db, ns.NameKey(ns.PlayerName())
@@ -189,10 +261,13 @@ ns.On("PLAYER_LOGIN", function()
     db.tonight, ns.tonight = saved, saved[me]
     -- A corpse opened again is the same drops: neither listed nor counted twice.
     for _, drop in ipairs(ns.tonight) do
+        before[drop] = true
         if drop.guid then
+            local n, body = drop.own or drop.n, Body(drop.guid)
+            drop.body = drop.body or body
             kills[drop.guid] = kills[drop.guid] or {}
-            kills[drop.guid][drop.id] = { window = drop.n, counted = drop.n, guild = drop.guild }
-            told[drop.guid .. ":" .. drop.id] = drop
+            kills[drop.guid][drop.id] = { window = n, bodies = { [body or ""] = n }, counted = n, guild = drop.guild }
+            told[RowKey(drop.guid, body, drop.id)] = drop
         end
     end
 end)
@@ -201,22 +276,23 @@ end)
 -- (perhaps before it ever dropped for us), else that it's new to our raids. A later read of
 -- the same loot showing more copies (one slot's link wasn't readable at first) adds them to
 -- the row, without telling again.
-local function Tell(killKey, itemID, item, new, src, n)
-    local key = killKey .. ":" .. itemID
+ns.looted = 0 -- how many drops we've looted: the loot master's window opens when it grows
+local function Tell(killKey, body, itemID, item, new, src, n, guid)
+    local key = RowKey(killKey, body, itemID)
     n = n or 1
     local drop = told[key]
     if drop then
-        if type(drop) == "table" and n > drop.n then
-            drop.n = n
+        if n > (drop.own or drop.n) then
+            drop.own = n
+            ns.SettleDrops(drop)
             if ns.DropsChanged then ns.DropsChanged() end
         end
         return
     end
     local c = kills[killKey] and kills[killKey][itemID]
-    drop = { id = itemID, link = item.link, boss = BossName(src), n = n, at = time(), new = new or nil,
-        guild = c and c.guild or ns.RaidGuild(), raid = raid }
-    told[key] = drop
-    ns.tonight[#ns.tonight + 1] = drop
+    told[key] = ns.AddOwnDrop({ id = itemID, link = item.link, boss = BossName(src), n = n, own = n, at = time(), new = new or nil,
+        guild = c and c.guild or ns.RaidGuild(), raid = raid, enc = src and tonumber(src:match("^e(%d+)$")) or nil, body = body, guid = guid })
+    ns.looted = ns.looted + 1
     if ns.DropsChanged then ns.DropsChanged() end
     if item.handling then
         local how = item.handling == "council" and L["council item"] or L["roll item"]
@@ -241,7 +317,7 @@ local function Killed(id, name)
     ns.db.encounters[id] = e
     if Plain(name) and type(name) == "string" and name ~= "" then e.name = name end
     e.inst = inst
-    kill = { id = id, at = GetTime(), key = "k" .. id .. "@" .. floor(GetTime()), inst = inst }
+    kill = { id = id, at = GetTime(), time = time(), key = "k" .. id .. "@" .. floor(GetTime()), inst = inst }
 end
 
 ns.On("ENCOUNTER_END", function(id, name, _, _, success)
@@ -267,20 +343,16 @@ end
 ---------------------------------------------------------------------------
 -- The loot window
 ---------------------------------------------------------------------------
--- The source key and kill key for a corpse or chest GUID.
+-- The source key and kill key for a corpse or chest GUID, and which body it is.
+local opened = {} -- [guid] = { src, kill key }: a boss's body opened again long after its kill is still that kill's
 local function Source(guid)
     if not Plain(guid) or type(guid) ~= "string" then return nil, nil end
-    local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")
-    local src
-    if kind == "Creature" or kind == "Vehicle" then
-        src = "n" .. id
-    elseif kind == "GameObject" then
-        src = "o" .. id
-    else
-        return nil, guid
-    end
+    local src = Body(guid)
+    if not src then return nil, guid end
+    local body, was = src, opened[guid]
+    if was then return was[1], was[2], body end
     local db = ns.db
-    local boss = db.bossSources[src]
+    local boss = db.bossSources[src] or BODIES[src] or engaged[src]
     local k = RecentKill()
     if not boss and k and not k.claimed then
         local e = db.encounters[k.id]
@@ -288,16 +360,17 @@ local function Source(guid)
             boss, e.src, db.bossSources[src] = k.id, src, k.id
         end
     end
-    if not boss then return src, guid end
+    if not boss then return src, guid, body end
     if k and k.id == boss then
         k.claimed = true
-        return "e" .. boss, k.key
+        opened[guid] = { "e" .. boss, k.key }
+        return "e" .. boss, k.key, body
     end
-    return "e" .. boss, guid -- a boss opened long after its kill: the corpse is the kill
+    return "e" .. boss, guid, body -- a boss opened long after its kill: the corpse is the kill
 end
 
 -- The open loot window: { key, at, inst, provisional = { [itemID] = { drops = { db.drops entries }, row } },
--- known = { [itemID] = { src, killKey } } }. A slot whose source the game doesn't give is kept
+-- known = { [itemID] = { src, killKey, body } } }. A slot whose source the game doesn't give is kept
 -- under one key while the window is open (LOOT_READY and LOOT_OPENED may come on different
 -- frames); if a later look gives its source, what was noted is moved to it, and a later look
 -- that loses it again uses the one given before, so it's still one drop. A new window: LOOT_CLOSED, or should
@@ -319,16 +392,23 @@ end)
 -- An item noted without a source in this window, whose source is known now: its drops, its
 -- boss's count and its row move to that source and kill. If that kill had it already (from loot
 -- chat, or the corpse opened before), it's the same drop: what was counted twice is taken back.
-local function Resolve(w, itemID, src, killKey)
+local function Resolve(w, itemID, src, killKey, body)
     local p = w.provisional[itemID]
     w.provisional[itemID] = nil
     local db = ns.db
     local item = db.items[itemID]
     kills[killKey] = kills[killKey] or {}
     local had, here = kills[killKey][itemID], (kills[w.key] or {})[itemID]
+    if here and here.bodies then here.bodies = { [body or ""] = here.bodies[""] } end
     if had and here then
         local most = 0
-        for _, kind in ipairs({ "window", "chat", "roll", "encounter" }) do
+        for on, n in pairs(here.bodies or {}) do
+            had.bodies = had.bodies or {}
+            had.bodies[on] = max(had.bodies[on] or 0, n)
+        end
+        if had.bodies then had.window, here.window = OnBodies(had), nil end
+        most = had.window or 0
+        for _, kind in ipairs({ "chat", "roll", "encounter" }) do
             local n = max(had[kind] or 0, here[kind] or 0)
             had[kind] = n > 0 and n or nil
             most = max(most, n)
@@ -361,9 +441,10 @@ local function Resolve(w, itemID, src, killKey)
         end
     end
     if p.row and src then p.row.boss = BossName(src) end
-    local row = told[killKey .. ":" .. itemID]
+    local row = told[RowKey(killKey, body, itemID)]
     if row and p.row and row ~= p.row then -- one row for the drop: the one it had
-        row.n = max(row.n, p.row.n)
+        row.own = max(row.own or row.n, p.row.own or p.row.n)
+        row.n = max(row.n, row.own)
         for i = #ns.tonight, 1, -1 do
             if ns.tonight[i] == p.row then table.remove(ns.tonight, i) break end
         end
@@ -371,7 +452,7 @@ local function Resolve(w, itemID, src, killKey)
     end
     row = row or p.row
     if row then row.guild = whose or row.guild end
-    told[killKey .. ":" .. itemID] = row
+    told[RowKey(killKey, body, itemID)] = row
 end
 
 local function ReadLootWindow()
@@ -401,28 +482,33 @@ local function ReadLootWindow()
     end
     local w = Window(inst)
     for guid, list in pairs(found) do
-        local src, killKey = Source(guid ~= "?" and guid or nil)
+        local src, killKey, body = Source(guid ~= "?" and guid or nil)
         killKey = killKey or w.key
         for itemID, seen in pairs(list) do
-            local src, killKey = src, killKey
+            local src, killKey, body = src, killKey, body
             if killKey == w.key and w.known[itemID] then
-                src, killKey = w.known[itemID].src, w.known[itemID].killKey
+                src, killKey, body = w.known[itemID].src, w.known[itemID].killKey, w.known[itemID].body
             elseif killKey ~= w.key then
-                if w.provisional[itemID] then Resolve(w, itemID, src, killKey) end
-                w.known[itemID] = { src = src, killKey = killKey }
+                if w.provisional[itemID] then Resolve(w, itemID, src, killKey, body) end
+                w.known[itemID] = { src = src, killKey = killKey, body = body }
             end
-            local item, new, added = Record(itemID, seen.link, seen.q, inst, src, killKey, "window", seen.n)
-            Tell(killKey, itemID, item, new, src, seen.n)
-            local row = told[killKey .. ":" .. itemID]
-            if guid ~= "?" and type(row) == "table" then row.guid = guid end
+            local item, new, added = Record(itemID, seen.link, seen.q, inst, src, killKey, "window", seen.n, body)
+            Tell(killKey, body, itemID, item, new, src, seen.n, guid ~= "?" and guid or nil)
+            local row = told[RowKey(killKey, body, itemID)]
+            if guid ~= "?" and row then
+                local late = body and not row.body
+                row.guid, row.body, row.enc = guid, body, row.enc or src and tonumber(src:match("^e(%d+)$")) or nil
+                if late then ns.JoinDrop(row) end -- now it can be told whether someone else has seen it
+            end
             if killKey == w.key then
                 local p = w.provisional[itemID] or { drops = {} }
                 w.provisional[itemID] = p
                 if added then p.drops[#p.drops + 1] = added end
-                p.row = told[killKey .. ":" .. itemID]
+                p.row = row
             end
         end
     end
+    ns.ShareDrops() -- with the rest of the raid
 end
 ns.On("LOOT_READY", ReadLootWindow)
 ns.On("LOOT_OPENED", ReadLootWindow)
@@ -499,6 +585,7 @@ local function Got(itemID, inst, who)
     end
     local got = ns.db.got
     got[#got + 1] = { id = itemID, who = m.name, class = class, at = time(), inst = inst, guild = DropGuild(itemID, inst) }
+    if ns.DropsChanged then ns.DropsChanged() end
 end
 
 ns.On("CHAT_MSG_LOOT", function(text)

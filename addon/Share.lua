@@ -97,8 +97,19 @@ end
 -- What another loot master's addon has said it awarded (in its E, Rolls.lua and Council.lua) and the
 -- award itself hasn't come for yet: { id, who, at = when we heard, key }. The award is queued behind
 -- other messages and may take minutes, and that copy isn't anyone else's to hand out meanwhile. It
--- goes when the award comes, or word that it was taken back.
+-- goes when the award comes, or word that it was taken back. In another guild's raid neither does, so
+-- they're kept over a /reload, for the night.
 local promised = {}
+ns.On("PLAYER_LOGIN", function()
+    local me = ns.NameKey(ns.PlayerName())
+    if not me then return end
+    local since = ns.NightStart()
+    ns.db.promised = ns.db.promised or {}
+    for _, p in ipairs(ns.db.promised[me] or {}) do
+        if p.at >= since then promised[#promised + 1] = p end
+    end
+    ns.db.promised[me] = promised
+end)
 function ns.PromisedAwards() return ns.previewing and {} or promised end
 
 -- Whether one of those is this very award: its item, winner and time (by its loot master's clock).

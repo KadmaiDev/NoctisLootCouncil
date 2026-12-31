@@ -75,6 +75,41 @@ for _, step in ipairs(steps) do
         wow.group[2].leader = true
         wow.fire("CHAT_MSG_ADDON", "D5", "\t1\tBT\t600", "RAID", wow.group[2][1] .. " " .. wow.group[2][2])
         wow.wait(201)
+    elseif step == "raidloot" or step == "seenby" then -- a raid of someone else's (or ours), two of a boss's bodies opened by others
+        wow.player.class, wow.player.talents = "PRIEST", { 0, 0, 51 }
+        local people = { { "Seren", "Vale", class = "PRIEST", leader = step == "raidloot" }, { "Moogorn", "Bullring", class = "WARRIOR" }, { "Bengee", "Lionheart", class = "DRUID" } }
+        wow.leader = step == "seenby"
+        wow.raid(people)
+        wow.fire("GROUP_ROSTER_UPDATE")
+        wow.kill(3347, "Council of Thorns")
+        local DAGGER = wow.link(279484, "Shawl of the Seventh Vision", 4) -- just below the best for Shadow
+        for id = 270000, 290000 do -- one that's best for Shadow, under the dagger's name
+            if (ns.BIS_ITEMS[id] or ""):find("%f[%d]16b") then DAGGER = wow.link(id, "Astralthorn Dagger", 4) break end
+        end
+        ns.db.dePrompted = time()
+        local GLOVES, BOOTS = wow.link(18000, "Gloves of Flourishing Grace", 4), wow.link(18001, "Footpads of the Sisterhood", 4)
+        local function Report(who, link, body, n) wow.message(who, "RAID", "D", 3347, body, n or 1, 0, link, "Council of Thorns") end
+        if step == "seenby" then
+            wow.open({ { BOOTS, 4, wow.npc(250085) }, { GLOVES, 4, wow.npc(250085) } })
+            ns.LogAward({ id = 18001, link = BOOTS, who = "Bengee Lionheart", how = "ms", roll = 88 }, nil, ns.OpenDrop(18001))
+            Report("Moogorn Bullring", DAGGER, "n250083")
+            ns.StartItem(18000, GLOVES, "roll")
+            wow.wait(12)
+        else
+            Report("Seren Vale", BOOTS, "n250085", 2)
+            Report("Seren Vale", GLOVES, "n250085")
+            Report("Moogorn Bullring", DAGGER, "n250083")
+            wow.message("Seren Vale", "RAID", "LA", "Noctis", 18001, BOOTS, "Bengee Lionheart", "DRUID", time(), "ms", 88, "", "", "", "", "", "", "Seren Vale")
+            wow.message("Seren Vale", "RAID", "S", 7, GLOVES, "roll", 30, "2")
+            ns.PopupClose()
+            wow.wait(12)
+        end
+    elseif step == "bisroll" then -- the pop-up for something best in slot we don't have (after "raidloot")
+        wow.message("Seren Vale", "RAID", "E", 7, "Moogorn Bullring", 18000, time())
+        for _, d in ipairs(ns.tonight) do
+            if d.link:find("Astralthorn", 1, true) then wow.message("Seren Vale", "RAID", "S", 8, d.link, "roll", 30, "2") end
+        end
+        wow.wait(6)
     elseif step == "ownlist" then -- the settings with a council list of our own
         wow.type("/nlc councillors Seren Vale")
     elseif step == "openroll" then -- the loot master's window with an open roll running

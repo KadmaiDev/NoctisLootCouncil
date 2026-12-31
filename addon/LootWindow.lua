@@ -105,6 +105,8 @@ local function Handed()
     return out
 end
 
+ns.HandedOut = Handed
+
 -- How many copies of one of tonight's drops nobody has been given yet.
 function ns.CopiesLeft(drop)
     local got = Handed()[drop]
@@ -152,6 +154,8 @@ function ns.DropState(drop, handed)
         return L["Done · %s"]:format(concat(texts, "; ")), "done"
     end
     local prefix = #got > 0 and L["%d of %d handed out · %s"]:format(#got, drop.n, AwardText(got[#got])) .. " · " or ""
+    -- On a body someone else opened and we haven't (Seen.lua).
+    if drop.by then prefix = prefix .. L["Seen by %s only"]:format(drop.by) .. " · " end
     if ns.IsCouncilItem(item) then
         return prefix .. L["Council item"] .. (item.note and " · " .. item.note or ""), "council"
     elseif item.handling == "roll" then
@@ -328,7 +332,7 @@ local function RefreshDrops()
             -- The one that's running stands out; what's been handed out steps back.
             row:Tint(kind == "running" and "running" or "card")
             row:SetAlpha(kind == "done" and 0.6 or 1)
-            local c = kind == "running" and ns.C.gold or kind == "council" and ns.C.amber or ns.C.dim
+            local c = kind == "running" and ns.C.gold or (kind == "council" or drop.by and kind ~= "done") and ns.C.amber or ns.C.dim
             row.state:SetTextColor(c[1], c[2], c[3])
         end
     end
@@ -766,18 +770,27 @@ function ns.PickDisenchanter()
     ns.ShowLootWindow("drops")
 end
 
--- Opens by itself when the loot master loots something worth recording.
+-- Opens by itself when the loot master loots something worth recording, or someone else in the raid
+-- reports a drop (Seen.lua): that not in the middle of a fight, but after it.
 local function Looted()
     if frame and frame:IsShown() then return end
     if ns.IsLootMaster() and not ns.db.autoOpenOff then ns.ShowLootWindow("drops") end
 end
-local seen = 0
-ns.On("PLAYER_LOGIN", function() seen = #ns.tonight end) -- those from before a /reload (Discovery.lua)
+local seen, reported = 0, false
 ns.On("LOOT_OPENED", function()
-    if #ns.tonight > seen then
-        seen = #ns.tonight
+    if ns.looted > seen then
+        seen = ns.looted
         Looted()
     end
+end)
+function ns.DropReported()
+    reported = InCombatLockdown and InCombatLockdown() and true or false
+    if not reported then Looted() end
+end
+ns.On("PLAYER_REGEN_ENABLED", function()
+    if not reported then return end
+    reported = false
+    Looted()
 end)
 
 ns.Command("show", function(text)
@@ -788,5 +801,5 @@ end, L["[items|log]: open the loot master's window"])
 ns.Command("autoopen", function(text)
     text = text:lower()
     if text == "off" then ns.db.autoOpenOff = true elseif text == "on" then ns.db.autoOpenOff = nil end
-    ns.Say(ns.db.autoOpenOff and L["The loot window won't open by itself."] or L["The loot window opens by itself when you loot a boss as loot master."])
-end, L["on|off: open the loot master's window when you loot a boss"])
+    ns.Say(ns.db.autoOpenOff and L["The loot window won't open by itself."] or L["The loot window opens by itself when you, or someone else with the addon, loot a boss while you're loot master."])
+end, L["on|off: open the loot master's window when a boss is looted"])

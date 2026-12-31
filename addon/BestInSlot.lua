@@ -2,10 +2,14 @@
 -- Shown to everyone with the addon:
 --  * on item tooltips, anywhere in the game: "Best in slot: Mage (Fire), Warlock", the ones best only
 --    in some fights, just below the best, and best before raids. A tier token has its pieces' specs.
---  * in the pop-up, when a roll or council item is best for your class: for your spec if your
---    talents are among those it's best for
+--  * in the pop-up, when a roll or council item is best for your class: for your spec if that's among
+--    those it's best for. In gold, there and in the raid's loot window (RaidLoot.lua), when it's your
+--    spec's best and you don't have it
 --  * on the loot master's window's drops, and the council's: who it's best for, and by each
 --    candidate whether that's them
+-- Your spec is your talents', unless you've picked which it's for (/nlc spec, or the settings): some
+-- raid in a spec that isn't the one they gather for. Each character's own choice, and as many specs
+-- as they like. What the council is told of your spec goes by it too.
 -- /nlc bis off turns all of it off, for this account. It's the guides' opinion, on the day they were
 -- gathered: it decides nothing.
 local ADDON, ns = ...
@@ -92,6 +96,56 @@ local function MyClass()
     return Plain(class) and class or nil
 end
 
+---------------------------------------------------------------------------
+-- Which specs are ours
+---------------------------------------------------------------------------
+-- Our class's specs: { { spec = number, key, name, tab } }.
+function ns.MySpecs()
+    local class, out = MyClass(), {}
+    for i, s in ipairs(ns.BIS_SPECS) do
+        if s[1] == class then out[#out + 1] = { spec = i, key = s[2], name = L[s[3]], tab = TAB[i] } end
+    end
+    return out
+end
+
+-- The ones best in slot is for: { [spec number] = true }, and whether they were picked. Not picked,
+-- they're the talents' (both kinds of Feral); nil if those can't be told either.
+function ns.BisSpecs()
+    local me, picked, any = ns.NameKey(ns.PlayerName()), {}, false
+    local wanted = {}
+    for _, key in ipairs(me and ns.db.bisSpecs and ns.db.bisSpecs[me] or {}) do wanted[key] = true end
+    local specs = ns.MySpecs()
+    for _, s in ipairs(specs) do
+        if wanted[s.key] then picked[s.spec], any = true, true end
+    end
+    if any then return picked, true end
+    local tab = ns.TalentTab()
+    if not tab then return nil, false end
+    for _, s in ipairs(specs) do
+        if s.tab == tab then picked[s.spec] = true end
+    end
+    return picked, false
+end
+
+-- Picks them, by their keys; none is back to the talents'.
+function ns.SetBisSpecs(keys)
+    local me = ns.NameKey(ns.PlayerName())
+    if not me then return end
+    ns.db.bisSpecs = ns.db.bisSpecs or {}
+    ns.db.bisSpecs[me] = #keys > 0 and keys or nil
+    if next(ns.db.bisSpecs) == nil then ns.db.bisSpecs = nil end
+    for _, changed in ipairs({ ns.OptionsChanged, ns.DropsChanged, ns.CouncilChanged }) do changed() end
+end
+
+-- "Fire, Frost": the names of what BisSpecs gave.
+local function SpecNames(specs)
+    local names = {}
+    for _, s in ipairs(ns.MySpecs()) do
+        if specs[s.spec] then names[#names + 1] = s.name end
+    end
+    return concat(names, ", ")
+end
+
 -- "Mage (Fire, Frost), Warlock": the classes these entries are for, ours first, with their specs
 -- unless it's all of them.
 local function Names(list)
@@ -162,17 +216,89 @@ end
 
 local function Label(how) return LEVELS[RANK[how]].label end
 
+-- How good an item is for our own specs: how, their names, and the talent tab of the first; nil if it's
+-- nothing to them. always: with /nlc bis off too, for the council.
+local function ForUs(item, always)
+    local ours = ns.BisSpecs()
+    if not ours then return nil end
+    local best, names, tab = nil, {}, nil
+    for _, e in ipairs(always and Entries(item) or ns.Bis(item) or {}) do
+        if ours[e.spec] then
+            if not best or RANK[e.how] < RANK[best] then best, names, tab = e.how, {}, e.tab end
+            if e.how == best then names[#names + 1] = e.note and e.name .. " " .. e.note or e.name end
+        end
+    end
+    if best then return best, concat(names, ", "), tab end
+end
+
 -- What an item is to us, for the pop-up, and whether it's our own spec's best: "Best in slot for
 -- your spec (Fire)", or for another of our class's specs. nil if it's nothing to our class.
 function ns.BisForMe(item)
-    local class, tab = MyClass(), ns.TalentTab()
+    local class = MyClass()
     if not class then return nil end
-    if tab then
-        local how, names = ns.BisFor(item, class, tab)
-        if how then return L["%s for your spec (%s)"]:format(Label(how), names), how == "b" or how == "s" end
+    if ns.previewing and ns.BisOn() and ns.PreviewBis(item) then
+        local _, names = ns.BisWanted(item)
+        return L["%s for your spec (%s)"]:format(Label("b"), names), true
     end
-    local how, names = ns.BisFor(item, class)
+    local how, names = ForUs(item)
+    if how then return L["%s for your spec (%s)"]:format(Label(how), names), how == "b" or how == "s" end
+    how, names = ns.BisFor(item, class)
     if how then return L["%s for %s (%s)"]:format(Label(how), ClassLabel(class), names), false end
+end
+
+-- How many of an item we have: worn, in our bags or in the bank (as it was when last opened).
+local function Have(id)
+    local count = C_Item and C_Item.GetItemCount or GetItemCount
+    local n = count and count(id, true)
+    return Plain(n) and type(n) == "number" and n or 0
+end
+
+-- Is it something we have already? A tier token is if one of the pieces it's traded for is, of those
+-- that are for our specs.
+function ns.Owned(item)
+    local id = type(item) == "number" and item or ns.ItemID(item)
+    if not id then return false end
+    if Have(id) > 0 then return true end
+    local ours = ns.BisSpecs() or {}
+    for _, piece in ipairs(ns.TOKEN_PIECES[id] or {}) do
+        for _, e in ipairs(Entries(piece) or {}) do
+            if ours[e.spec] then
+                if Have(piece) > 0 then return true end
+                break
+            end
+        end
+    end
+    return false
+end
+
+-- What an item is to our own specs, for the gold: "bis" if it's their best and we don't have it, "some"
+-- if that's in some fights only, "have" if it's either and we do; nil otherwise. And the specs' names.
+function ns.BisWanted(item)
+    if ns.previewing and ns.BisOn() and ns.PreviewBis(item) then
+        local specs = ns.MySpecs()
+        return "bis", specs[1] and SpecNames(ns.BisSpecs() or { [specs[1].spec] = true }) or L["your spec"]
+    end
+    local how, names = ForUs(item)
+    if how ~= "b" and how ~= "s" then return nil end
+    return ns.Owned(item) and "have" or how == "b" and "bis" or "some", names
+end
+
+-- The talent tab the council is told is ours: the spec this item is best for, of those we picked, else the
+-- talents' if it's one of them, else the first we picked; the talents' if we haven't.
+function ns.MyTab(item)
+    local ours, picked = ns.BisSpecs()
+    local tab = ns.TalentTab()
+    if not picked then return tab end
+    local _, _, best = ForUs(item, true)
+    if best then return best end
+    local first
+    for _, s in ipairs(ns.MySpecs()) do
+        if ours[s.spec] then
+            if s.tab == tab then return tab end
+            first = first or s.tab
+        end
+    end
+    return first
 end
 
 -- The same about a candidate, for the council: "Best in slot (Fire)".
@@ -219,6 +345,41 @@ local function LinkOf(id)
     if C_Item and C_Item.GetItemInfo then _, link = C_Item.GetItemInfo(id) end
     return Plain(link) and link or "item:" .. id
 end
+
+-- The specs a text names, by their names or the start of one: "holy, prot". nil and the word that
+-- names none of ours.
+local function SpecsNamed(text)
+    local keys = {}
+    for word in text:gmatch("[^,]+") do
+        word = word:match("^%s*(.-)%s*$"):lower()
+        local found
+        for _, s in ipairs(ns.MySpecs()) do
+            if word ~= "" and (s.key:sub(1, #word) == word or s.name:lower():sub(1, #word) == word) then
+                keys[#keys + 1], found = s.key, true
+            end
+        end
+        if not found then return nil, word end
+    end
+    return keys
+end
+
+ns.Command("spec", function(text)
+    local names = {}
+    for i, s in ipairs(ns.MySpecs()) do names[i] = s.name end
+    if text ~= "" then
+        local keys, unknown = {}, nil
+        if text:lower() ~= "auto" then keys, unknown = SpecsNamed(text) end
+        if not keys then
+            ns.Say(L["No spec of yours is called %s. Yours are: %s."]:format(unknown, concat(names, ", ")))
+            return
+        end
+        ns.SetBisSpecs(keys)
+    end
+    local specs, picked = ns.BisSpecs()
+    ns.Say(picked and L["Best in slot is for %s, as you picked, whatever your talents are. The council is told that too when you bid. /nlc spec auto goes by your talents again."]:format(SpecNames(specs))
+        or specs and L["Best in slot is for your talents' spec: %s. /nlc spec <name> picks another, or several with commas."]:format(SpecNames(specs))
+        or L["Your talents can't be read, so best in slot is for your class. /nlc spec <name> picks a spec, or several with commas: %s."]:format(concat(names, ", ")))
+end, L["[auto|name, name]: the spec best in slot is for: your talents' (auto), or the ones you name"])
 
 ns.Command("bis", function(text)
     local word = text:lower()

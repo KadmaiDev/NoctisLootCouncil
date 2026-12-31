@@ -168,10 +168,35 @@ test("rolls: without the guild's ranks, they're typed", function()
     assert(shows("Trial ranks: Recruit, Trial."))
 end)
 
-test("windows: the pop-up, the loot master's window opening by itself, and the size", function()
+test("loot: the pop-up, the raid's loot window, best in slot, and whose", function()
+    local ns = open("loot")
+    local function press(label, field, want) -- the button of that name that sets it
+        for _, f in ipairs(wow.frames) do
+            if f.kind == "Button" and f:IsVisible() and inside(f) and f:GetText() == label and ns.db[field] ~= want then f:Click() end
+        end
+        eq(ns.db[field], want, field)
+    end
+    press("Off", "popupOff", true)
+    press("Off", "raidLootOff", true)
+    press("On", "raidLootOff", nil)
+    -- A hunter: a chip for each spec, and one for the talents'.
+    assert(chip("From my talents"):GetChecked())
+    assert(shows("Your talents can't be read yet"))
+    chip("Survival"):Click()
+    chip("Marksmanship"):Click()
+    assert(chip("Survival"):GetChecked() and chip("Marksmanship"):GetChecked() and not chip("From my talents"):GetChecked())
+    eq(table.concat(ns.db.bisSpecs["kadmai moonwhisper"], ","), "marksmanship,survival")
+    chip("Survival"):Click()
+    chip("Marksmanship"):Click()
+    assert(chip("From my talents"):GetChecked(), "none ticked: by the talents again")
+    eq(ns.db.bisSpecs, nil)
+    wow.player.talents = { 0, 31, 20 }
+    wow.type("/nlc options loot")
+    assert(shows("Goes by your talents (now Marksmanship)"))
+end)
+
+test("windows: the loot master's window opening by itself, and the size", function()
     local ns = open("windows")
-    button("Off"):Click()
-    eq(ns.db.popupOff, true)
     button("When I ask"):Click()
     eq(ns.db.autoOpenOff, true)
     button("By itself"):Click()
@@ -224,7 +249,7 @@ test("the loot master's window has a Settings button; each tab fits its settings
     wow.type("/nlc show")
     NoctisLootCouncilLoot.settings:Click()
     assert(opts():IsShown())
-    for _, name in ipairs({ "council", "rolls", "windows", "recording", "milestones" }) do
+    for _, name in ipairs({ "loot", "council", "rolls", "timers", "windows", "recording", "milestones", "invites" }) do
         opts().tabs[name]:Click()
         assert(not opts().tabs[name]:IsEnabled(), name .. " is the open tab")
         assert(opts():GetHeight() >= 300)
@@ -237,10 +262,14 @@ test("a guild member who doesn't run the loot sees only their own settings: the 
     wow.player.rank = "Raider"
     wow.type("/nlc")
     assert(opts():IsShown())
-    for _, name in ipairs({ "council", "rolls", "windows", "recording", "milestones" }) do
+    for _, name in ipairs({ "council", "rolls", "timers", "windows", "recording", "milestones", "invites" }) do
         eq(opts().tabs[name]:IsShown(), false, name .. " tab")
     end
-    assert(shows("Loot pop-up") and shows("Window size") and shows("Combat log in raids"))
+    assert(shows("Loot pop-up") and shows("Raid's loot window") and shows("Best in slot"))
+    button("Off"):Click()
+    eq(ns.db.popupOff, true)
+    tab("General")
+    assert(shows("Window size") and shows("Combat log in raids") and not shows("Loot pop-up"))
     assert(not shows("Who votes on council items") and not shows("Second main spec") and not shows("Disenchanter")
         and not shows("Drops noted from") and not shows("Guild level milestones"))
     -- In a raid as a raider: the same. A tab named in the command doesn't change it.
@@ -248,24 +277,20 @@ test("a guild member who doesn't run the loot sees only their own settings: the 
     wow.fire("GROUP_ROSTER_UPDATE")
     wow.type("/nlc options council")
     assert(not shows("Who votes on council items"))
+    assert(shows("Loot pop-up"))
+    tab("General")
     -- Its settings work.
-    button("Off"):Click()
-    eq(ns.db.popupOff, true)
     find("Button", "On in raids"):Click()
     eq(ns.db.logging, true)
-    -- The pop-up's Off, best in slot's, then the combat log's.
-    local offs = {}
-    for _, f in ipairs(wow.frames) do
-        if f.kind == "Button" and f:IsVisible() and inside(f) and f:GetText() == "Off" then offs[#offs + 1] = f end
-    end
-    offs[3]:Click()
+    button("Off"):Click() -- the first on the page: the combat log's
     eq(ns.db.logging, nil, "Off is the default, off for raiders")
     button("+"):Click()
     eq(ns.db.scale, 1.1)
     -- Made an assistant (or leader, or master looter): everything, as they may run the loot.
     wow.player.assist = true
     wow.fire("GROUP_ROSTER_UPDATE")
-    assert(opts().tabs.council:IsShown())
+    assert(opts().tabs.council:IsShown() and not opts().tabs.raider:IsShown())
+    tab("Council")
     assert(shows("Who votes on council items"))
     wow.player.assist = nil
     wow.fire("GROUP_ROSTER_UPDATE")

@@ -328,8 +328,8 @@ test("copies: the settings' Rolls tab switches it, and the preview's belt shows 
     assert(printed():find("Several of the same item go in one roll", 1, true), printed())
     wow.type("/nlc preview master")
     for _, f in ipairs(wow.frames) do
-        if f.drop and f.drop.id == 279517 and f:IsShown() then eq(f.start:GetText(), "Roll ×2") end
-        if f.drop and f.drop.id == 278426 and f:IsShown() then eq(f.start:GetText(), "Roll", "one of its two is gone") end
+        if f.start and f.drop and f.drop.id == 279517 and f:IsShown() then eq(f.start:GetText(), "Roll ×2") end
+        if f.start and f.drop and f.drop.id == 278426 and f:IsShown() then eq(f.start:GetText(), "Roll", "one of its two is gone") end
     end
     wow.type("/nlc preview off")
     wow.type("/nlc copies off")

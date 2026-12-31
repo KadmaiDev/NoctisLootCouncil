@@ -116,8 +116,9 @@ end, L["on|off: whether the council sees each candidate's gear score, on items y
 
 -- The pieces a unit wears (us, or whoever is being inspected) that are best in slot for their spec:
 -- their IDs. nil if their spec can't be told, or the game won't say all they wear, or shows nothing.
-function ns.BisWorn(unit)
-    local tab = ns.TalentTab(unit ~= "player")
+-- Ours is the spec best in slot is for (BestInSlot.lua), or the talent tab given.
+function ns.BisWorn(unit, tab)
+    if unit == "player" then tab = tab or ns.MyTab() else tab = ns.TalentTab(true) end
     local _, class
     if UnitClass then _, class = UnitClass(unit) end
     if not tab or not Plain(class) then return nil end
@@ -146,13 +147,14 @@ end, L["on|off: whether the council sees how many best in slot pieces each candi
 ---------------------------------------------------------------------------
 -- Ours, sent to the council
 ---------------------------------------------------------------------------
--- What goes with a bid on this item: the worn IDs, our score, our talent tab and how many best in
+-- What goes with a bid on this item: the worn IDs, our score, our spec's talent tab and how many best in
 -- slot pieces we wear; "" for what can't be told, or the loot master doesn't want: want = { scores,
 -- counts }.
 function ns.MyGear(link, want)
     local score = want.scores and ns.GearScore()
-    local have = want.counts and ns.BisWorn("player")
-    return ns.WornIDs(link), score and ns.ScoreText(score) or "", ns.TalentTab() or "", have and #have or ""
+    local tab = ns.MyTab(link)
+    local have = want.counts and ns.BisWorn("player", tab)
+    return ns.WornIDs(link), score and ns.ScoreText(score) or "", tab or "", have and #have or ""
 end
 
 -- What the loot master wants of it, from the last field of a council's start: "g" gear scores, "c"

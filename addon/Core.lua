@@ -96,7 +96,11 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   bisOff = true|nil,                  -- /nlc bis off: no best in slot on tooltips or in our windows (BestInSlot.lua)
 --   breakTimer = true|false|nil,        -- /nlc break on|off: whether breaks show on our screen (nil: if no other addon does it) (raidtools/Break.lua)
 --   breakNow = { ends, seconds, by, ... }|nil, -- the break running, kept over a /reload
---   tonight = { [character's name key] = { { id, link, boss, n, at, ... } } }|nil, -- the loot master's window's drops, kept over a /reload (Discovery.lua)
+--   tonight = { [character's name key] = { { id, link, boss, n, at, ... } } }|nil, -- the loot windows' drops, kept over a /reload (Discovery.lua, Seen.lua)
+--   promised = { [character's name key] = { { id, who, at, key } } }|nil, -- awards another loot master has told of, not come yet (Share.lua)
+--   raidLootOff = true|nil,             -- /nlc drops off: the raider's loot window doesn't open by itself (RaidLoot.lua)
+--   raidLootAt = { x, y }|nil,          -- where that window was dragged to: its top left corner, on the screen
+--   bisSpecs = { [character's name key] = { "holy", ... } }|nil, -- /nlc spec: the specs best in slot is for (nil = by the talents) (BestInSlot.lua)
 --   popupOff = true|nil,                -- no Main spec / Off spec / Pass pop-up (Popup.lua)
 --   autoOpenOff = true|nil,             -- the loot master's window doesn't open by itself (LootWindow.lua)
 --   disenchanter = "First Last"|nil,    -- who items nobody wants go to (Rolls.lua)
@@ -123,7 +127,8 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     gearScoreOff = "boolean", bisCountOff = "boolean", timers = "table", bisOff = "boolean",
     councils = "table", councilAll = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
     inviteGuildOnly = "boolean", inviteAdvert = "string",
-    raidCheckOff = "boolean", raidCheckAny = "boolean", breakTimer = "boolean", breakNow = "table", tonight = "table" }
+    raidCheckOff = "boolean", raidCheckAny = "boolean", breakTimer = "boolean", breakNow = "table", tonight = "table",
+    raidLootOff = "boolean", raidLootAt = "table", bisSpecs = "table", promised = "table" }
 ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "number", seen = "number",
     from = "table", inst = "number", handling = "string", note = "string",
     slot = "string", sub = "string" }
@@ -137,7 +142,8 @@ local GOT_FIELDS = { id = "number", who = "string", class = "string", at = "numb
 local BREAK_FIELDS = { ends = "number", seconds = "number", by = "string", me = "string", solo = "boolean", mine = "boolean",
     dbm = "boolean", fojji = "boolean" }
 local TONIGHT_FIELDS = { id = "number", link = "string", boss = "string", n = "number", at = "number", new = "boolean",
-    guild = "string", guid = "string" }
+    guild = "string", guid = "string", enc = "number", body = "string", own = "number", by = "string" }
+local PROMISED_FIELDS = { id = "number", who = "string", at = "number", key = "string" }
 local UNDONE_FIELDS = { id = "number", who = "string", at = "number" }
 local MS_FIELDS = { on = "boolean", tell = "boolean", sound = "boolean", levels = "table", guilds = "table" }
 local MS_GUILD_FIELDS = { name = "string", realm = "string", scanned = "number", members = "table", levels = "table" }
@@ -260,15 +266,27 @@ function ns.Repair(db)
     if db.council then
         db.council = Compact(db.council, function(r) return type(r) == "string" end)
     end
-    if db.councils then
-        for key, list in pairs(db.councils) do
+    for _, field in ipairs({ "councils", "bisSpecs" }) do
+        for key, list in pairs(db[field] or {}) do
             if type(key) ~= "string" or type(list) ~= "table" then
-                db.councils[key] = nil
+                db[field][key] = nil
             else
-                db.councils[key] = Compact(list, function(r) return type(r) == "string" end)
+                db[field][key] = Compact(list, function(r) return type(r) == "string" end)
             end
         end
     end
+    for key, list in pairs(db.promised or {}) do
+        if type(key) ~= "string" or type(list) ~= "table" then
+            db.promised[key] = nil
+        else
+            db.promised[key] = Compact(list, function(p)
+                if type(p) ~= "table" then return false end
+                KeepTyped(p, PROMISED_FIELDS)
+                return p.id ~= nil and p.who ~= nil and p.at ~= nil and p.key ~= nil
+            end)
+        end
+    end
+    if db.raidLootAt and not (type(db.raidLootAt.x) == "number" and type(db.raidLootAt.y) == "number") then db.raidLootAt = nil end
     for _, field in ipairs({ "autoInvite", "councilAll" }) do
         for key, on in pairs(db[field] or {}) do
             if type(key) ~= "string" or on ~= true then db[field][key] = nil end

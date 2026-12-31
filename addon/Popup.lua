@@ -201,6 +201,7 @@ local function CreateWindow()
     f.bis:SetPoint("TOPLEFT", f, "TOPLEFT", PAD, Y_WEAR)
     f.bis:SetWidth(INNER)
     f.bis:SetWordWrap(false)
+    f.gold = ns.GoldFrame(f)
     f.wearLabel = ns.Label(f, "GameFontHighlightSmall", ns.C.dim)
     f.wearLabel:SetText(L["You wear"])
     f.worn = {}
@@ -278,9 +279,13 @@ local function Show(o)
         f.won.text:SetText(L["You've won %s tonight. You can still roll main spec: those who haven't won one yet come first."]:format(ns.ItemText(won.link or "")))
     end
     f.won:SetShown(won and true or false)
-    -- Best in slot, if a guide says so for our class: gold for our own spec.
+    -- Best in slot, if a guide says so for our class: gold for our own spec, with a gold frame round the
+    -- window if we don't have it.
     local bis, ours = ns.BisForMe(o.id or o.link)
+    local want = ns.BisWanted(o.id or o.link)
+    if want == "have" then bis, ours = L["%s: you have it"]:format(bis), false end
     local c = ours and ns.C.gold or ns.C.dim
+    f.gold:SetShown(want == "bis")
     f.bis:SetText(bis or "")
     f.bis:SetTextColor(c[1], c[2], c[3])
     Place(f, bis and BIS_H or 0)

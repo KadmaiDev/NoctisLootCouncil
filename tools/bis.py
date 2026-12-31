@@ -40,7 +40,12 @@ SLOTS = {"Head": 1, "Neck": 2, "Shoulders": 3, "Chest": 5, "Waist": 6, "Legs": 7
 
 
 def gathered(items, specs):
-    """The list from what was gathered: {date, specs, tokens: {id: slot}, items: {id: [[spec, level, note]]}}."""
+    """The list from what was gathered: {date, specs, tokens: {id: slot}, pieces: {token's id: [id]},
+    items: {id: [[spec, level, note]]}}."""
+    pieces = {}
+    for item in items:
+        if item.get("token"):
+            pieces.setdefault(str(item["token"]), []).append(item["id"])
     order = {s["key"].rstrip("-"): n for n, s in enumerate(specs)}
     raid_sets = {k: set() for k in order}
     pre_sets = {k: set() for k in order}
@@ -81,6 +86,7 @@ def gathered(items, specs):
         "specs": [{"key": s["key"].rstrip("-"), "cls": s["cls"], "spec": re.sub(r"[()]", "", s["spec"]), "role": s["role"],
                    "url": s["url"], "date": s["date"]} for s in specs],
         "tokens": {str(i["token"]): SLOTS[i["slot"]] for i in sorted(items, key=lambda i: i.get("token") or 0) if i.get("token")},
+        "pieces": {token: sorted(pieces[token]) for token in sorted(pieces, key=int)},
         "items": {str(i): [[order[k], level, note] if note else [order[k], level]
                            for k, (level, note) in sorted(have.items(), key=lambda kv: order[kv[0]])]
                   for i, have in sorted(out.items()) if have},
@@ -93,7 +99,8 @@ def as_json(data):
     specs = ",\n".join("  " + json.dumps(s, ensure_ascii=False) for s in data["specs"])
     items = ",\n".join('  "%s": %s' % (i, json.dumps(v, ensure_ascii=False, separators=(",", ":")))
                        for i, v in data["items"].items())
-    return "{%s,\n\"specs\": [\n%s\n],\n\"tokens\": %s,\n\"items\": {\n%s\n}}\n" % (head, specs, json.dumps(data["tokens"]), items)
+    return "{%s,\n\"specs\": [\n%s\n],\n\"tokens\": %s,\n\"pieces\": %s,\n\"items\": {\n%s\n}}\n" % (
+        head, specs, json.dumps(data["tokens"]), json.dumps(data["pieces"]), items)
 
 
 def quoted(text):
@@ -126,6 +133,8 @@ def as_lua(data):
         lines.append("    [%s] = %s," % (item, quoted(text)))
     lines += ["}", "-- Tier token's ID -> the slot its piece goes in.", "ns.TOKEN_SLOTS = {"]
     lines += ["    [%s] = %d," % (token, slot) for token, slot in data["tokens"].items()]
+    lines += ["}", "-- And the pieces it's traded for: whoever wears one has no more use for the token.", "ns.TOKEN_PIECES = {"]
+    lines += ["    [%s] = { %s }," % (token, ", ".join(map(str, ids))) for token, ids in data["pieces"].items()]
     lines.append("}")
     return "\n".join(lines) + "\n"
 

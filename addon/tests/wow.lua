@@ -13,6 +13,7 @@ local KNOWN_EVENTS = {
     GUILD_ROSTER_UPDATE = true, PLAYER_GUILD_UPDATE = true, GROUP_ROSTER_UPDATE = true, PARTY_LEADER_CHANGED = true, ENCOUNTER_START = true, LOOT_CLOSED = true,
     PARTY_LOOT_METHOD_CHANGED = true, PLAYER_REGEN_ENABLED = true, READY_CHECK = true, CHAT_MSG_WHISPER = true,
     ADDON_ACTION_BLOCKED = true, INSPECT_READY = true, CHAT_MSG_ADDON_LOGGED = true,
+    INSTANCE_ENCOUNTER_ENGAGE_UNIT = true,
 }
 
 -- A secret value: issecretvalue says so, and using it the ways the game forbids throws.
@@ -236,7 +237,14 @@ function M.load(files, addonName)
     -- client hasn't loaded yet, by item ID. M.inspects: the names asked about. `far`: out of reach;
     -- `shy`: the game never answers.
     M.inspects, M.inspected, M.unloaded, M.levels = {}, nil, {}, {}
-    UnitGUID = function(unit) local u = Unit(unit) return u and ("Player-4170-" .. u[1] .. u[2]) end
+    -- M.bosses: the GUIDs behind the boss frames, "boss1" on.
+    M.bosses = {}
+    UnitGUID = function(unit)
+        local boss = tostring(unit):match("^boss(%d)$")
+        if boss then return M.bosses[tonumber(boss)] end
+        local u = Unit(unit)
+        return u and ("Player-4170-" .. u[1] .. u[2])
+    end
     local function GearOf(unit)
         if unit == "player" then return M.gear end
         local u = Unit(unit)
@@ -371,6 +379,12 @@ function M.load(files, addonName)
         RequestLoadItemDataByID = function(id) M.requested[#M.requested + 1] = id end,
         -- itemID, type, subtype, equip location (from M.equip), as the client answers for any
         -- item ID even when it isn't cached.
+        -- M.owned[itemID] = how many the player has, worn, in the bags or (asked for too) in the bank.
+        GetItemCount = function(id, bank)
+            local have = M.owned[id]
+            if type(have) == "table" then return have.bags + (bank and have.bank or 0) end
+            return have or 0
+        end,
         GetItemInfoInstant = function(item)
             local id = tonumber(tostring(item):match("item:(%d+)") or item)
             local e = id and M.equip[id]
@@ -387,6 +401,7 @@ function M.load(files, addonName)
             return copy
         end,
     }
+    M.owned = {}
     M.equip = {}     -- [itemID] = { type, subtype, equipLoc, class = classID, sub = subclassID }
     Enum.SendAddonMessageResult = { Success = 0, GeneralError = 9 }
 

@@ -176,7 +176,7 @@ test("best in slot: a raider and an officer can each switch it off in the settin
     for _, officer in ipairs({ false, true }) do
         local ns = start()
         wow.player.officer = officer
-        wow.type("/nlc options windows") -- a raider's few settings, or the Windows tab
+        wow.type("/nlc options loot") -- the same tab for both
         eq(ns.SeesAllSettings(), officer)
         -- Clicks each button of this name until the one that's best in slot's.
         local function press(label, want)

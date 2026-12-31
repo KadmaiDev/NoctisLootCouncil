@@ -14,8 +14,10 @@
 -- ends it. Closing its bar (or Escape) ends it too.
 --
 -- Three views, each a button on the bar:
---   raider   the pop-up for a roll item, then the one for a council item
---   master   the loot master's window with a night's drops and a roll running; its buttons work
+--   raider   the raid's loot window as two raiders open a boss's bodies, then the pop-up for a roll item
+--            and the one for a council item
+--   master   the loot master's window with a night's drops, one on a body only a raider has opened, and a
+--            roll running; its buttons work
 --            (roll, council with the loot master's controls, disenchant)
 --   council  a council member's window while another loot master runs a council item
 -- And with the raid tools on (an addon of their own):
@@ -153,6 +155,7 @@ end
 -- Everything running is forgotten and the sample night starts over.
 local function Fresh()
     run = run + 1
+    ns.DropRaidLoot()
     ns.PopupClose()
     ns.DropRoll()
     ns.DropCouncil()
@@ -179,6 +182,7 @@ local function End()
     if not ns.previewing or ending then return end
     ending = true
     run = run + 1
+    ns.DropRaidLoot()
     ns.PopupClose()
     ns.DropRoll()
     ns.DropCouncil()
@@ -376,21 +380,56 @@ local function WhenPopupCloses(fn)
     end)
 end
 
+-- In the raider's view the mace is the player's best in slot, whatever they are.
+function ns.PreviewBis(item)
+    return view == "raider" and (type(item) == "number" and item or ns.ItemID(item)) == MACE
+end
+
+-- A drop on one of a boss's bodies, as the message of whoever opened it. The Council of Thorns has two.
+local BOSS, FIRST, SECOND = 3347, "n250085", "n250083"
+local function Reports(name, id, body, n)
+    Sends(name, "D", BOSS, body, n or 1, 0, Link(id), "Council of Thorns")
+end
+
+-- The loot master's addon ends an item: its award, and the end of its roll or council.
+local function Wins(sid, id, who, class, how, roll)
+    local at = time()
+    ns.db.log[#ns.db.log + 1] = { id = id, link = Link(id), who = who, class = class, how = how, roll = roll, at = at }
+    Sends(LEADER, "E", sid, who, id, at)
+    ns.DropsChanged()
+end
+
+local RollItem
+
 local function Raider()
+    ns.tonight = {}
+    Told(L["a raider's view. The loot master opens one of the boss's bodies, and a moment later a raider the other: the loot window shows what's on both. The mace is in gold, as your best in slot is when you don't have it."])
+    ns.db.items[BREAST].seen, ns.db.items[SHAWL].seen = 1, 1
+    Reports(LEADER, BREAST, FIRST)
+    Reports(LEADER, BELT, FIRST, 2)
+    After(3, function() Reports("Bran Holloway", MACE, SECOND) end)
+    After(7, RollItem)
+end
+
+function RollItem()
     local lm = ns.PreviewMember(ns.NameKey(LEADER))
-    Told(L["a raider's view. The loot master starts a roll item: Main spec rolls 1-100 for you, Off spec 1-99, and the roll in chat is what counts."])
+    Told(L["the loot master starts a roll item: Main spec rolls 1-100 for you, Off spec 1-99, and the roll in chat is what counts."])
     ns.Announce(L["Roll for %s: /roll for main spec, /roll 99 for off spec. %s."]:format(Link(MACE), ns.Span(30)), true)
-    ns.Receive(lm, "S", ns.NewSession(), Link(MACE), "roll", 30, ns.SecondMainRule() and "2" or "")
+    local sid = ns.NewSession()
+    ns.Receive(lm, "S", sid, Link(MACE), "roll", 30, ns.SecondMainRule() and "2" or "")
     WhenPopupCloses(function()
         After(2, function()
+            Wins(sid, MACE, "Corvin Dusk", "ROGUE", "ms", 91)
             Told(L["now a council item: tick what fits, add a note if you like, then Main spec or Off spec. Only the loot master and the council see it."])
             ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %s."]:format(Link(BREAST), ns.Span(30)), true)
-            ns.Receive(lm, "S", ns.NewSession(), BREAST, "council", 30, LEADER, "Seren Vale,Doran Pike", Link(BREAST), "", "", Shown())
+            sid = ns.NewSession()
+            ns.Receive(lm, "S", sid, BREAST, "council", 30, LEADER, "Seren Vale,Doran Pike", Link(BREAST), "", "", Shown())
             WhenPopupCloses(function()
                 After(2, function()
                     ns.Announce(L["%s wins %s (council: %s)."]:format("Bran Holloway", Link(BREAST),
                         L["council vote, %d of %d"]:format(2, 2) .. ": " .. ns.VOTE_REASONS[2].text))
-                    Told(L["that's all a raider sees: the pop-up, and the result in raid chat."])
+                    Wins(sid, BREAST, "Bran Holloway", "PALADIN", "council")
+                    Told(L["that's all a raider sees: the loot window, the pop-up, and the result in raid chat."])
                 end)
             end)
         end)
@@ -398,8 +437,9 @@ local function Raider()
 end
 
 local function Master()
-    Told(L["the loot master's view. A night's drops on the left; a roll for the mace starts by itself. Every button works: try Council on the breastplate (you're on its council), or Disenchant."])
+    Told(L["the loot master's view. A night's drops on the left, the last on a body Bran Holloway opened and you haven't; a roll for the mace starts by itself. Every button works: try Council on the breastplate (you're on its council), or Disenchant."])
     ns.ShowLootWindow("drops")
+    Reports("Bran Holloway", GLOOM, SECOND)
     After(1, function() ns.StartItem(MACE, Link(MACE), "roll") end)
 end
 
@@ -475,7 +515,7 @@ local function Show(which)
         frame.text:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -ns.HEADER - 12)
         frame.text:SetWidth(528)
         frame.text:SetText(L["A sample raid on sample data. Nothing is sent to anyone or saved. Closing this ends it."])
-        local buttons = { { "raider", L["Raider's pop-up"], 130 }, { "master", L["Loot master"], 120 },
+        local buttons = { { "raider", L["Raider"], 130 }, { "master", L["Loot master"], 120 },
             { "council", L["Council member"], 130 } }
         if ns.PreviewRaidCheck then buttons[4] = { "raidcheck", L["Raid check"], 110 } end
         local x = 14

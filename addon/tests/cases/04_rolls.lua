@@ -679,7 +679,7 @@ test("raid warnings: the settings' Rolls tab switches it, and the preview only s
     eq(ns.db.raidWarning, true)
     clearPrinted()
     wow.type("/nlc preview raider")
-    wow.wait(5)
+    wow.wait(8)
     assert(printed():find("Raid warning (preview): Roll for", 1, true), printed())
     eq(#wow.sent, 0)
 end)
