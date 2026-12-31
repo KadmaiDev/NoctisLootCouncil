@@ -1035,14 +1035,21 @@ test("drops: each winner is shown once and each copy counted once, whatever come
         -- When each was first told of, and taken back; whose place each has; and the body that's been said of it.
         local nr, toldAt, goneAt, placeOf, exactly = 0, {}, {}, {}, {}
         local function Next() nr = nr + 1 return nr end
+        -- Whose place was given away before we were told it's free; what time each award has; and who has theirs by a
+        -- change, which keeps the time (Winner.lua).
+        local lately, atOf, changes = {}, {}, {}
         -- Whether q, whose own copy nobody has been told of, may be shown for i, who isn't: q was told of after
         -- somebody lost the very copy that i has now (by the log of an older addon, it may have been), and nothing
-        -- that's been said of that one's body shows that it's another. One whose body is on the list has to be there.
+        -- that's been said of that one's body shows that it's another. Or q was told of before that, but has that
+        -- award's time but for some seconds, as one in its place would, and i hasn't, or not as nearly. One whose body is
+        -- on the list has to be there.
         local function Instead(q, i)
             if exactly[i] and told[exactly[i]] and not blue then return false end
             local j = placeOf[i]
             while j do
-                if not quiet[j] and goneAt[j] and (old or goneAt[j] < toldAt[q])
+                local near = lately[j] and changes[q] and atOf[q] > atOf[j] and atOf[q] <= atOf[j] + 5
+                    and not (changes[i] and atOf[i] < atOf[q])
+                if not quiet[j] and goneAt[j] and (old or near or goneAt[j] < toldAt[q])
                     and not (exactly[j] and exactly[q] and exactly[j] ~= exactly[q]) then return true end
                 j = placeOf[j]
             end
@@ -1089,6 +1096,13 @@ test("drops: each winner is shown once and each copy counted once, whatever come
                     if not tried[q] and Instead(q, i) then
                         tried[q] = true
                         if not has[q] or Excused(has[q], tried) then has[q] = i return true end
+                    end
+                end
+                -- Or it's shown for one who is there, given that one's copy without a roll as well, whose own such a one has.
+                for x in pairs(placeOf) do
+                    if x ~= i and not quiet[x] and not gone[x] and not tried[x] and Instead(x, i) then
+                        tried[x] = true
+                        if Excused(x, tried) then return true end
                     end
                 end
                 return false
@@ -1143,7 +1157,7 @@ test("drops: each winner is shown once and each copy counted once, whatever come
         end
         function Wins(i, sid, d, depth, changed, was) -- was = who had it before; changed = the time it has then
             local at, name = changed or time() + skew + i, names[i]
-            placeOf[i] = was
+            placeOf[i], atOf[i], changes[i] = was, at, changed ~= nil
             -- Which drop's it was, if that's said: with its end, or only later. Before it is, perhaps when it
             -- was looted, or which boss's it is.
             local function Source(p)
@@ -1193,6 +1207,7 @@ test("drops: each winner is shown once and each copy counted once, whatever come
                     local other = Name()
                     local before = quiet[i]
                     quiet[other] = late or before
+                    lately[i] = late
                     if late then quiet[i] = true end -- two who have the same one, until that comes
                     if not late then
                         what = what .. (old and " LU" or " U") .. i
@@ -2582,6 +2597,18 @@ test("drops: a changed winner is found though somebody was given another copy ri
             wow.type("/nlc drops show")
             local text = winners()
             assert(text:find("Seren Vale", 1, true) and not text:find("Doran", 1, true), late .. " " .. tostring(ours) .. " " .. text)
+            -- Changed once more, and so is the other copy's, which was given out nearly as soon.
+            if not ours then
+                wow.wait(20)
+                wow.message("Seren Vale", "RAID", "U", 280004, "Doran Pike", at + 3)
+                wow.message("Seren Vale", "RAID", "E", 0, "Bran Holloway", 280004, at + 4)
+                wow.message("Seren Vale", "RAID", "U", 280004, "Seren Vale", at + 1)
+                wow.wait(5)
+                wow.message("Seren Vale", "RAID", "E", 0, "Odo Fenwick", 280004, at + 2)
+                wow.type("/nlc drops show")
+                text = winners()
+                assert(text:find("Odo Fenwick", 1, true) and not text:find("Bran", 1, true), late .. " " .. text)
+            end
             wow.player.assist = nil
         end
     end

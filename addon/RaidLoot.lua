@@ -260,8 +260,9 @@ local function Lines()
     -- very next one, as when a winner is changed; 2 = it was told of after that was; 3 = it may have been, if we've
     -- heard of that late; nil = no, it stood before. (Of one we only have from its loot master's log we've just its
     -- own time.) And when that was taken back.
-    -- An award in another's place has the time of that one, by its loot master's clock, however much later it's told:
-    -- one given out on its own a few seconds after the roll has nearly the same, but was told of then.
+    -- An award in another's place has the time of that one, by its loot master's clock, however much later it's told,
+    -- and so has one in the place of that: one given out on its own a few seconds after the roll has nearly the same,
+    -- but was told of then.
     local function After(e, res)
         local gone, first, queued = ns.TakenBackAt(res.key)
         local made, told = ns.MadeAt(e), e.heard or e.at
@@ -272,7 +273,7 @@ local function Lines()
         if e.by and not e.heard then return following and 1 or made >= (first or res.at - CLOCKS) and 3 or nil, gone end
         if ours and ns.InsteadOf(e, res.key) then return 1, gone end
         if not gone then return told >= res.at - 5 and (moved and 1 or 3) or nil end
-        if queued and moved and told < gone or following and told >= gone and told <= gone + AT_ONCE then return 1, gone end
+        if moved and (queued or told >= gone) or following and told >= gone and told <= gone + AT_ONCE then return 1, gone end
         return told >= gone and 2 or queued and told >= gone - QUEUED and 3 or nil, gone
     end
     local function Taker(t) if t.from[1] then table.insert(takers[t.id], t) end end
