@@ -357,3 +357,25 @@ test("raid loot: more than fit are counted, and where it's dragged is kept", fun
     window():Show()
     eq(window().points[1][4], 300)
 end)
+
+test("spec: with dual specs it's the active one's talents, and follows a switch", function()
+    local ns = raid("HUNTER", { 7, 39, 5 })
+    wow.player.secondary = { 41, 10, 0 }
+    eq(ns.TalentTab(), 2, "Marksmanship is active, whichever the game lists first")
+    wow.type("/nlc spec")
+    assert(printed():find("your talents' spec: Marksmanship", 1, true), printed())
+    wow.player.group = 2
+    eq(ns.TalentTab(), 1)
+    -- The windows follow, without a click.
+    ns = raid("WARLOCK", { 0, 11, 40 })
+    wow.player.secondary, wow.player.group = { 40, 11, 0 }, 1
+    report("Seren Vale", SHAWL)
+    assert(not rows()[1].tag:IsShown())
+    wow.player.group = 2
+    wow.fire("ACTIVE_TALENT_GROUP_CHANGED", 2, 1)
+    wow.wait(1)
+    assert(rows()[1].tag:IsShown())
+    -- A game that can't say which is active: the first it lists, as before.
+    C_SpecializationInfo = nil
+    eq(ns.TalentTab(), 1)
+end)

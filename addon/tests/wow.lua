@@ -10,6 +10,7 @@ local KNOWN_EVENTS = {
     LOOT_READY = true, LOOT_OPENED = true, CHAT_MSG_LOOT = true, START_LOOT_ROLL = true,
     ENCOUNTER_LOOT_RECEIVED = true, CHAT_MSG_SYSTEM = true, GET_ITEM_INFO_RECEIVED = true,
     CHAT_MSG_ADDON = true, PLAYER_ENTERING_WORLD = true, TRAIT_CONFIG_UPDATED = true,
+    ACTIVE_TALENT_GROUP_CHANGED = true, PLAYER_TALENT_UPDATE = true,
     GUILD_ROSTER_UPDATE = true, PLAYER_GUILD_UPDATE = true, GROUP_ROSTER_UPDATE = true, PARTY_LEADER_CHANGED = true, ENCOUNTER_START = true, LOOT_CLOSED = true,
     PARTY_LOOT_METHOD_CHANGED = true, PLAYER_REGEN_ENABLED = true, READY_CHECK = true, CHAT_MSG_WHISPER = true,
     ADDON_ACTION_BLOCKED = true, INSPECT_READY = true, CHAT_MSG_ADDON_LOGGED = true,
@@ -269,20 +270,29 @@ function M.load(files, addonName)
     end
     -- Talents: points in each tab, { 31, 20, 0 }, on the player's or a member's table. One node a
     -- tab, its column saying which, as on Forever.
+    -- With a second spec (player.secondary), the game lists that one first; player.group is the active one.
     local function TalentsOf(config)
         if config == 7 then return M.player.talents end
+        if config == 8 then return M.player.secondary end
         for _, u in ipairs(M.group) do
             if config == -1 and M.inspected == "Player-4170-" .. u[1] .. u[2] then return u.talents end
         end
     end
     C_Traits = {
-        GetConfigsByType = function(kind) return kind == 4 and M.player.talents and { 7 } or {} end,
+        GetConfigsByType = function(kind) return kind == 4 and M.player.talents and (M.player.secondary and { 8, 7 } or { 7 }) or {} end,
         GetConfigInfo = function(config) return TalentsOf(config) and { treeIDs = { 1100 } } or nil end,
         GetTreeNodes = function() return { 1, 2, 3 } end,
         GetNodeInfo = function(config, node)
             return { ID = node, posX = 600 + (node - 1) * 2800, currentRank = TalentsOf(config)[node], ranksPurchased = 0 }
         end,
         HasValidInspectData = function() return M.inspected ~= nil and TalentsOf(-1) ~= nil end,
+    }
+    C_SpecializationInfo = {
+        GetActiveSpecGroup = function() return M.player.group or 1 end,
+        GetCombatConfigIDForSpecGroup = function(group)
+            if group == 1 then return M.player.talents and 7 end
+            return M.player.secondary and 8 or nil
+        end,
     }
     RANDOM_ROLL_RESULT = "%s rolls %d (%d-%d)"
     SlashCmdList = {}

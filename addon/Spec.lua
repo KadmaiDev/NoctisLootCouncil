@@ -65,6 +65,24 @@ local function Read(T, config)
     if #nodes > 0 then return Most(TabPoints(nodes)) end
 end
 
+-- Our talents in use. With dual specs there's a config for each, and the first of GetConfigsByType's list
+-- may be the other one: a hunter with Marksmanship active read as their secondary Beast Mastery (seen in
+-- game 2026-12-31). So the active group's is asked for, as the game's own talent window does; the first of
+-- the list only if the game can't say.
+local function Active(T)
+    local S = C_SpecializationInfo
+    if S and S.GetActiveSpecGroup and S.GetCombatConfigIDForSpecGroup then
+        local ok, group = pcall(S.GetActiveSpecGroup)
+        if ok and Plain(group) and type(group) == "number" then
+            local found, config = pcall(S.GetCombatConfigIDForSpecGroup, group)
+            if found and Plain(config) and type(config) == "number" then return config end
+        end
+    end
+    local kind = Enum and Enum.TraitConfigType and Enum.TraitConfigType.CamelotCombat or CLASS_CONFIG
+    local list = T.GetConfigsByType and T.GetConfigsByType(kind)
+    return type(list) == "table" and list[1]
+end
+
 -- This character's talent tab (1 to 3), or with inspected = true that of whoever the game last had
 -- inspected; nil if it can't be told.
 function ns.TalentTab(inspected)
@@ -77,11 +95,22 @@ function ns.TalentTab(inspected)
             local consts = Constants and Constants.TraitConsts
             config = consts and consts.INSPECT_TRAIT_CONFIG_ID or -1
         else
-            local kind = Enum and Enum.TraitConfigType and Enum.TraitConfigType.CamelotCombat or CLASS_CONFIG
-            local list = T.GetConfigsByType and T.GetConfigsByType(kind)
-            config = type(list) == "table" and list[1]
+            config = Active(T)
         end
         return config and Read(T, config)
     end)
     return ok and tab or nil
 end
+
+-- Talents changed, or the other spec made active: whatever is in gold may be another item now. The game
+-- fires several of these at once.
+local due
+local function Changed()
+    if due or not ns.db or not (C_Timer and C_Timer.After) then return end
+    due = true
+    C_Timer.After(0.5, function()
+        due = nil
+        for _, changed in ipairs({ ns.OptionsChanged, ns.DropsChanged, ns.CouncilChanged }) do changed() end
+    end)
+end
+for _, event in ipairs({ "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED" }) do ns.On(event, Changed) end
