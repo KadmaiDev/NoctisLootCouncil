@@ -11,7 +11,7 @@ local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
 
-local ipairs, pairs, next, type, tonumber, time, floor, max, min = ipairs, pairs, next, type, tonumber, time, math.floor, math.max, math.min
+local ipairs, pairs, type, tonumber, time, floor, max = ipairs, pairs, type, tonumber, time, math.floor, math.max
 local sort, concat = table.sort, table.concat
 
 local WIDTH, PAD = 360, 12
@@ -31,24 +31,20 @@ local tick, closing = 0, 0
 local known = {}          -- [drop] = true once the window has opened for it: closed by hand, it stays closed.
                           -- Not one that's been handed out: taken back and started again, it's news
 local later, fighting = false, false -- to open once the fight is over; a boss is being fought
-local extras = {}         -- items the loot master started that aren't among tonight's drops: { extra = true, id, link, n, at,
-                          -- had = the copies of that item on the list that aren't this line's, src = the drop its
-                          -- awards said they're of (nil: not known; one line never stands for both kinds, or for
-                          -- two drops) }
-local won = {}            -- [drop or extra] = true: started, and somebody has won it (it may be taken back again)
-local results = {}        -- [ns.AwardKey] = the item's link: the awards of the rolls and councils we've seen the end of
-local unplaced = {}       -- [ns.AwardKey] = the extra without a src that has a copy for it
-local guessed = {}        -- [ns.AwardKey] = true: it has a drop's row, but nobody has said it's of that drop
+local results = {}        -- the awards of the rolls and councils we've seen the end of, in that order: { key = ns.AwardKey, id,
+                          -- link, at, lines = those of its roll by body (Lines), again = the ones taken back that its
+                          -- roll may have been a new one for }. And as of the last look: src = where it's from, if that
+                          -- says which body; row = the drop it's on, or was till it was taken back; back = true if it
+                          -- was; place = the drop or line where the copy of one taken back is to be had
+local decided = {}        -- [drop] = true: it has one of those
 
 ---------------------------------------------------------------------------
 -- What's running
 ---------------------------------------------------------------------------
 -- By its loot master's messages: [name key] = { sid, id, link, phase = "roll"|"tie"|"bids"|"vote"|
 -- "rolloff"|"on", open, copies, total, ends|nil, untilAt, over = true once it has ended, from = who says
--- so, mine = true if that's us,
--- row = its drop or extra, lines = the extras it has given to, given = { [extra] = true }; and if it
--- started with an extra, first = that one, before = how many winners that had, free = its copies without one,
--- more = the copies added to it for this, until somebody has won }.
+-- so, mine = true if that's us, since = when it began, lines = its results' (Lines), line = the one it's shown
+-- on itself if there's no other, again = the results taken back it may be a new roll for }.
 local running = {}
 
 local function Clock(r, seconds)
@@ -73,7 +69,9 @@ end
 ---------------------------------------------------------------------------
 -- Epics, and anything else once the loot master starts it, until its winner has been seen.
 local function Listed(drop)
-    return (ns.ItemQuality(drop.link) or 0) >= EPIC or won[drop] or RunFor(drop.id) ~= nil
+    if (ns.ItemQuality(drop.link) or 0) >= EPIC or decided[drop] then return true end
+    local run = RunFor(drop.id)
+    return run ~= nil and not run.over
 end
 
 -- Who has what, where no award says so: a loot master without the addon hands things out without a word,
@@ -127,150 +125,139 @@ local function Received(drops, handed, spare)
     return out
 end
 
--- How many copies of an item are among this raid's drops.
-local function Dropped(id)
-    local n = 0
+-- Where an award is from, if that says which body: the boss alone, or the time, may be true of two.
+local function Placed(src) return src and src.body and src or nil end
+
+-- What the loot master's rolls and councils tell of that's on no drop's row: a line each. They're worked out anew
+-- every time, from the results and from the awards and drops as they stand, so nothing depends on what came first:
+--  * An award is on a drop's row (ns.HandedOut), or if it fits none, on a line. Those of one roll share one, by
+--    body, and those of which the body isn't known.
+--  * The copy of one taken back is to be had again. It's on the row of its body, or if we don't know that, on any
+--    with a copy nobody has, as that may be it; and if there's none, on a line. Not if it has been rolled for
+--    again, or given to somebody without a roll, or if all that was on its body is known to be somebody's.
+--  * What's running is on a row with a copy left, or on a line with one, or else on a line of its own.
+-- Returns { { extra = true, id, link, body, at, n, got = { award, ... } }, ... } and what ns.HandedOut does.
+local function Lines()
+    local handed, spare = ns.HandedOut(results[1] and results[1].at)
+    local raid, out, listed = ns.ThisRaid(), {}, {}
+    local function List(x)
+        if not listed[x] then listed[x], out[#out + 1], x.n, x.got = true, x, 0, {} end
+        return x
+    end
+    local function Line(res)
+        local body = res.src and res.src.body or ""
+        local x = res.lines[body] or { extra = true, id = res.id, link = res.link, body = body, at = time() }
+        res.lines[body] = x
+        List(x).n = x.n + 1
+        return x
+    end
+
+    -- Of each row: free = copies nobody has, room = those nobody is known to have (an award may only be taken to be
+    -- of this one), others = awards on it that were made without a roll.
+    local awards, rowOf, free, room, others, announced = {}, {}, {}, {}, {}, {}
+    for _, res in ipairs(results) do announced[res.key] = true end
+    for _, e in ipairs(spare) do awards[ns.AwardKey(e)] = e end
     for _, drop in ipairs(ns.tonight) do
-        if drop.id == id and ns.ThisRaids(drop) then n = n + drop.n end
+        local got = handed[drop] or {}
+        if ns.ThisRaids(drop) then free[drop], room[drop] = drop.n - #got, drop.n end
+        for _, e in ipairs(got) do
+            local key = ns.AwardKey(e)
+            awards[key], rowOf[key] = e, drop
+            if room[drop] and Placed(e.src) then room[drop] = room[drop] - 1 end
+            if not announced[key] then others[drop] = (others[drop] or 0) + 1 end
+        end
     end
-    return n
-end
 
--- This raid's newest row of an item, or of the drop an award was said to be of.
-local function RowOf(id, src)
-    local e = { id = id, src = src, raid = ns.ThisRaid() }
-    for i = #ns.tonight, 1, -1 do
-        local drop = ns.tonight[i]
-        if drop.id == id and ns.ThisRaids(drop) and (not src or ns.IsFrom(e, drop)) then return drop end
+    -- The awards.
+    wipe(decided)
+    for _, res in ipairs(results) do
+        local e = awards[res.key]
+        res.place, res.back = nil, e == nil
+        if e then
+            res.src, res.row = Placed(e.src), rowOf[res.key]
+            if res.row then
+                decided[res.row] = true
+            elseif ns.MayBeOf(e, raid) then
+                local got = Line(res).got
+                got[#got + 1] = e
+            end
+        end
     end
-end
 
--- The awards of the items that weren't among the drops, from those that fit no drop: extra -> { award, ... },
--- and those that fit none of these either.
--- They go by the awards as they stand, so one changed or taken back is here as well.
-local function IsExtras(e, x)
-    if x.id ~= e.id or not ns.MayBeOf(e, ns.ThisRaid()) then return false end
-    if e.src then return x.src ~= nil and ns.IsFrom(e, x.src) end -- else of some other drop, perhaps from before we came
-    return not x.src and (e.heard or e.at) >= x.at - 5
-end
-local function Winners(spare)
-    local out = {}
-    for _, x in ipairs(extras) do out[x] = {} end
-    local rest = {}
-    local function Place(e)
-        local line
-        for _, x in ipairs(extras) do
-            if #out[x] < x.n and IsExtras(e, x) then
-                line = x
+    -- Which of those taken back have been rolled for again: one for each winner of a new roll. It's of the same
+    -- body, or if there's none, of one we don't know the body of; and the winners we know the body of choose first.
+    local again = {}
+    local function Claim(res, same)
+        for _, old in ipairs(res.again) do
+            local fits = not old.src or not res.src
+            if same then fits = not fits and old.src.body == res.src.body end
+            if fits and old.back and not again[old] then again[old] = true return true end
+        end
+    end
+    for pass = 1, 2 do
+        for _, res in ipairs(results) do
+            if (res.src ~= nil) == (pass == 1) and not (pass == 1 and Claim(res, true)) then Claim(res) end
+        end
+    end
+
+    -- Those taken back: first the ones whose body is known.
+    local function Back(res)
+        local own, any, given, known, taken -- own: the row of its body, or the one it had
+        for _, drop in ipairs(ns.tonight) do
+            if drop.id == res.id and free[drop] then
+                local is = drop == res.row
+                if res.src then is = ns.IsFrom({ id = res.id, src = res.src, raid = raid }, drop) end
+                if is and (others[drop] or 0) > 0 then given = drop end
+                if is and res.src then known, taken = true, room[drop] > 0 and drop or taken end
+                if free[drop] > 0 then
+                    any = any or drop
+                    if is then own = drop end
+                end
+            end
+        end
+        if given then
+            others[given], decided[given] = others[given] - 1, true
+            return
+        end
+        if known and not taken then return end
+        if taken then room[taken] = room[taken] - 1 end
+        -- Somebody may have its row who is only taken to be of it: their own is another one, then.
+        local on = own or (known or not res.src) and any
+        if on then
+            free[on], decided[on], res.place = free[on] - 1, true, on
+        else
+            res.place = Line(res)
+        end
+    end
+    for pass = 1, 2 do
+        for _, res in ipairs(results) do
+            if res.back and not again[res] and (res.src ~= nil) == (pass == 1) then Back(res) end
+        end
+    end
+    -- One given out without a roll may be what's to be had on a line.
+    for _, e in ipairs(spare) do
+        local body = Placed(e.src) and e.src.body or ""
+        for _, x in ipairs(announced[ns.AwardKey(e)] and {} or out) do
+            if x.id == e.id and x.body == body and #x.got < x.n and ns.MayBeOf(e, raid) and (e.heard or e.at) >= x.at - 5 then
+                x.got[#x.got + 1] = e
                 break
             end
         end
-        local to = line and out[line] or rest
-        to[#to + 1] = e
     end
-    -- First those we've seen the end of: another that has come before its own mustn't have their place.
-    for _, e in ipairs(spare) do if results[ns.AwardKey(e)] then Place(e) end end
-    for _, e in ipairs(spare) do if not results[ns.AwardKey(e)] then Place(e) end end
-    return out, rest
-end
 
--- An extra goes when its drop has been reported after all, and what's known of the one goes for the other; or
--- when it was called off. One whose awards said which drop they're of waits for that very one: the same item
--- may be on another body too. One of which that isn't known gives up a copy for each that's new on the list. An
--- award no row has room for keeps its line in any case. Returns their awards, as Winners does.
-local function Reconcile(handed, spare)
-    local function Line(e, link)
-        local src = e.src and { id = e.id, enc = e.src.enc, body = e.src.body, at = e.src.at, killed = e.src.killed }
-        local x = { id = e.id, link = link, n = 0, at = e.heard or e.at, had = Dropped(e.id), src = src, extra = true }
-        extras[#extras + 1], won[x] = x, true
-        return x
-    end
-    -- First, an award that didn't say which drop it was of may have been told since: its copy goes with it.
-    local function Told(e)
-        local x = e.src and unplaced[ns.AwardKey(e)]
-        if not x or x.gone then return end
-        x.n = max(0, x.n - 1)
-        local line
-        for _, y in ipairs(extras) do if y.src and y.id == e.id and ns.IsFrom(e, y.src) then line = y break end end
-        line = line or Line(e, x.link)
-        line.n = line.n + 1
-    end
-    -- And an award with a row that was told to be of another drop needs a line, but there's no copy more for that:
-    -- the one on its row now is what somebody else had a line for, whether they've gone there (and left their copy
-    -- behind) or it was taken back from them. left = how many such there may be of each item's.
-    local left = {}
-    local function Left(e) left[e.id] = (left[e.id] or 0) + 1 end
-    if next(unplaced) or next(guessed) then
-        for _, drop in ipairs(ns.tonight) do
-            for _, e in ipairs(handed[drop] or {}) do
-                Told(e)
-                if not e.src and unplaced[ns.AwardKey(e)] then Left(e) end
+    -- What's running.
+    for key, r in pairs(running) do
+        if Still(r, key) and not r.over then
+            local on
+            for _, drop in ipairs(ns.tonight) do
+                if drop.id == r.id and free[drop] and #handed[drop] < drop.n then on = drop break end
             end
-        end
-        for _, e in ipairs(spare) do
-            Told(e)
-            if e.src and guessed[ns.AwardKey(e)] then Left(e) end
-        end
-    end
-    local wins, rest = Winners(spare)
-    local function Gone(i, drop)
-        local x = table.remove(extras, i)
-        x.gone = true
-        if not drop then return end
-        won[drop] = won[drop] or won[x]
-        for _, r in pairs(running) do if r.row == x then r.row = drop end end
-    end
-    for i = #extras, 1, -1 do
-        local x = extras[i]
-        local drop = x.src and RowOf(x.id, x.src)
-        if drop then
-            local more = #wins[x]
-            for _, other in ipairs(extras) do -- that drop is no other line's
-                if other.id == x.id and not other.src then other.had = other.had + min(x.n - more, drop.n) end
-            end
-            x.n = more
-            if more == 0 then Gone(i, drop) end
+            for _, x in ipairs(on and {} or out) do if x.id == r.id and #x.got < x.n then on = x break end end
+            if not on then on = List(r.line) end
+            if on.extra then on.n = max(on.n, #on.got + (r.copies or 1)) end
         end
     end
-    for i = #extras, 1, -1 do
-        local x = extras[i]
-        local new = x.src and 0 or Dropped(x.id) - x.had
-        if new > 0 then
-            x.n, x.had = won[x] and max(#wins[x], x.n - new) or 0, x.had + new
-            if x.n == 0 then Gone(i, RowOf(x.id)) end
-        elseif x.n == 0 or not won[x] and not RunFor(x.id) then
-            Gone(i)
-        end
-    end
-    -- One we've seen the end of has a line, though it had a drop's row until another award turned out to be of
-    -- that drop, or more were given out than anybody has reported.
-    for _, e in ipairs(rest) do
-        local link = results[ns.AwardKey(e)]
-        if link and ns.MayBeOf(e, ns.ThisRaid()) then
-            for i = #extras, 1, -1 do
-                local x = extras[i]
-                if x.id == e.id and not x.src and (left[e.id] or 0) > 0 and x.n > #wins[x] then
-                    x.n, left[e.id] = x.n - 1, left[e.id] - 1
-                    if x.n == 0 then Gone(i) end
-                    break
-                end
-            end
-            local x = Line(e, link)
-            x.n, wins[x] = 1, { e }
-        end
-    end
-    wipe(unplaced)
-    wipe(guessed)
-    for _, drop in ipairs(ns.tonight) do
-        for _, e in ipairs(handed[drop] or {}) do if not e.src then guessed[ns.AwardKey(e)] = true end end
-    end
-    for _, x in ipairs(extras) do
-        for _, e in ipairs(x.src and {} or wins[x]) do
-            local key = ns.AwardKey(e)
-            if results[key] then unplaced[key] = x end -- (one whose end is still to come gets its copy then: Give)
-        end
-    end
-    return wins
+    return out, handed, spare
 end
 
 local function WinnerText(e)
@@ -282,7 +269,7 @@ end
 -- The lines, in the order they're shown: { drop, run, got = awards, done = when it was, bis, names }.
 local function List()
     local out, now = {}, time()
-    local handed, spare = ns.HandedOut(extras[1] and extras[1].at)
+    local lines, handed, spare = Lines()
     local shown = {}
     local function Add(drop, got)
         local run = #got < drop.n and RunFor(drop.id) or nil
@@ -303,7 +290,6 @@ local function List()
         local bis, names = ns.BisWanted(drop.id)
         out[#out + 1] = { drop = drop, run = run, got = got, done = done, bis = bis, names = names, place = #out }
     end
-    local wins = Reconcile(handed, spare)
     local drops = {}
     for _, drop in ipairs(ns.tonight) do
         if ns.ThisRaids(drop) and Listed(drop) then drops[#drops + 1] = drop end
@@ -315,7 +301,7 @@ local function List()
         for _, g in ipairs(received[drop]) do got[#got + 1] = g end
         Add(drop, got)
     end
-    for i = #extras, 1, -1 do Add(extras[i], wins[extras[i]]) end
+    for i = #lines, 1, -1 do Add(lines[i], lines[i].got) end
     local function Rank(r)
         if r.done then return 4 end
         return r.bis == "bis" and 1 or r.run and 2 or 3
@@ -493,8 +479,7 @@ end
 
 function Refresh()
     if not frame or not frame:IsShown() then
-        -- Its own lines are kept up all the same: they go by what comes one thing after another.
-        if extras[1] or next(results) then Reconcile(ns.HandedOut(extras[1] and extras[1].at)) end
+        if results[1] then Lines() end -- where each of them is, as of now: it may be taken back next
         return
     end
     local list = List()
@@ -576,70 +561,34 @@ ns.On("LOOT_OPENED", Want)
 ---------------------------------------------------------------------------
 -- The loot master's messages
 ---------------------------------------------------------------------------
-local function Extra(r, n)
-    local x = { id = r.id, link = r.link, n = n, at = time(), had = Dropped(r.id), extra = true }
-    extras[#extras + 1] = x
-    return x
-end
-
--- What it's shown as: its drop, or for one that hasn't been reported, a line of its own (the same one if
--- it's started again after its winner was taken back).
-local function RowFor(r)
-    r.lines, r.given = {}, {}
-    r.row = ns.OpenDrop(r.id)
-    if r.row then return end
-    local _, spare = ns.HandedOut(extras[1] and extras[1].at)
-    local wins = Winners(spare)
-    for _, x in ipairs(extras) do
-        if x.id == r.id and #wins[x] < x.n then
-            r.row, r.first, r.before, r.free = x, x, #wins[x], x.n - #wins[x]
-            r.more = max(0, (r.copies or 1) - r.free)
-            x.n = x.n + r.more
-            return
-        end
-    end
-    r.row = Extra(r, r.copies or 1)
-    r.first, r.before, r.free, r.more = r.row, 0, 0, r.row.n
-end
-
--- The line an award of this roll or council goes on. Only its end says which body it was on, if it does, and that
--- needn't be the one we took it for; nor need two winners of one roll have theirs from the same.
-local function LineOf(r, src, key)
-    for drop, got in pairs((ns.HandedOut())) do
-        for _, e in ipairs(got) do if ns.AwardKey(e) == key then return drop end end
-    end
-    local e = { id = r.id, src = src, raid = ns.ThisRaid() }
-    local function Suits(line)
-        if line.gone then return false end
-        if line.src then return src ~= nil and ns.IsFrom(e, line.src) end
-        return not src or line == r.first and r.before == 0 and not r.given[line]
-    end
-    if r.row.extra and Suits(r.row) then return r.row end
-    for _, line in ipairs(r.lines) do if Suits(line) then return line end end
-    return Extra(r, 0)
-end
-
--- Someone has won one.
-local function Give(r, who, id, at, src)
-    id, at = tonumber(id), tonumber(at)
-    local key = id and at and ns.AwardKey({ id = id, who = who, at = at }) or ns.NamedWinner(r.id, who, r.since)
-    results[key] = r.link
-    if r.more then r.first.n, r.more = max(0, r.first.n - r.more), nil end -- it gets a copy a winner instead
-    local x = LineOf(r, src, key)
-    won[x], r.row = true, x
-    if not x.extra then return end -- a drop's row
-    if not r.given[x] then r.lines[#r.lines + 1], r.given[x] = x, true end
-    -- Not one of those it has given already, though that may have been taken back or turned up on the list since.
-    if x == r.first and r.free > 0 then r.free = r.free - 1 else x.n = x.n + 1 end
-    if src and not x.src then src.id, x.src = x.id, src end
-    if not x.src then unplaced[key] = x end
-end
-
 local function Start(m, r)
     r.from, r.mine, r.since = m.name, m.unit == "player" or nil, time()
-    RowFor(r)
+    -- It may be a new roll for one that was taken back: first those where this is shown, and last those that
+    -- another roll is taken to have been for, as that may turn out to be off another body.
+    local lines, on, rest, spoken = Lines(), ns.OpenDrop(r.id), {}, {}
+    for _, x in ipairs(on and {} or lines) do if x.id == r.id and #x.got < x.n then on = x break end end
+    r.again = {}
+    for _, res in ipairs(results) do
+        if res.id == r.id and res.back then
+            local to = not res.place and spoken or res.place == on and r.again or rest
+            to[#to + 1] = res
+        end
+    end
+    r.lines = on and on.extra and r.again[1] and r.again[1].lines or {}
+    for _, res in ipairs(rest) do r.again[#r.again + 1] = res end
+    for _, res in ipairs(spoken) do r.again[#r.again + 1] = res end
+    r.line = r.lines[""] or { extra = true, id = r.id, link = r.link, body = "", at = time() }
+    r.lines[""] = r.line
     running[m.key] = r
     Want()
+end
+
+-- Someone has won one. An older addon doesn't say which award that is.
+local function Won(r, who, id, at)
+    id, at = tonumber(id), tonumber(at)
+    local key = id and at and ns.AwardKey({ id = id, who = who, at = at }) or ns.NamedWinner(r.id, who, r.since)
+    for _, res in ipairs(results) do if res.key == key then return end end
+    results[#results + 1] = { key = key, id = r.id, link = r.link, at = time(), lines = r.lines, again = r.again }
 end
 
 local function Number(text, default)
@@ -688,12 +637,12 @@ ns.OnMessage("H", function(m, sid, id, left)
     Start(m, r)
 end)
 
-ns.OnMessage("E", function(m, sid, winner, id, at, enc, body, age, since)
+ns.OnMessage("E", function(m, sid, winner, id, at)
     local r = running[m.key]
     if not r or r.sid ~= tonumber(sid) then return end
     if not ns.MayRunLoot(m.unit) then winner = nil end -- not any more: it's over, and nobody has won
     if winner and winner ~= "" then
-        Give(r, winner, id, at, ns.SourceOf(enc, body, age, since))
+        Won(r, winner, id, at)
     end
     -- A roll for several says each of its winners: over once the last of them has.
     r.untilAt, r.over = time() + 1, true
@@ -738,11 +687,8 @@ ns.On("PLAYER_ENTERING_WORLD", function() fighting = false end)
 ns.On("GROUP_ROSTER_UPDATE", function()
     if InGroup() then return end
     wipe(running)
-    wipe(extras)
-    wipe(won)
     wipe(results)
-    wipe(unplaced)
-    wipe(guessed)
+    wipe(decided)
     later = false
     if frame then frame:Hide() end
 end)
@@ -750,11 +696,8 @@ end)
 -- Forgets what it knows of (the preview starting, ending or going to another view).
 function ns.DropRaidLoot()
     wipe(running)
-    wipe(extras)
-    wipe(won)
     wipe(results)
-    wipe(unplaced)
-    wipe(guessed)
+    wipe(decided)
     later = false
     if frame then frame:Hide() end
 end

@@ -151,6 +151,15 @@ function ns.IsFrom(e, drop)
     return Same(drop, { id = drop.id, raid = drop.raid, enc = src.enc, body = src.body, at = src.at, killed = src.killed })
 end
 
+-- What two messages say of where one award is from, together: the later one adds what the earlier couldn't tell
+-- (the game may say which body it is only in between), but doesn't change the body or the boss it named.
+function ns.BetterSource(old, new)
+    if not old or not new then return old or new end
+    if old.enc and new.enc and old.enc ~= new.enc or old.body and new.body and old.body ~= new.body then return old end
+    if (old.enc or not new.enc) and (old.body or not new.body) and (old.killed or not new.killed) then return old end
+    return { enc = old.enc or new.enc, body = old.body or new.body, at = new.at, killed = old.killed or new.killed }
+end
+
 -- Where an award's drop is from: its row for one of our own, else what we were told. nil if it isn't known.
 function ns.AwardSource(e)
     for _, drop in ipairs(e.drop and ns.tonight or {}) do

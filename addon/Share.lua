@@ -227,9 +227,13 @@ ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note,
     heard["LA" .. key] = time()
     local p, raid = Settled(key, id, who, at, here == "0"), ns.ThisRaid()
     if m.unit ~= "player" then ns.DropLater("LA" .. key) end
-    local log = ns.db.log
-    if Find(log, key) or Find(ns.db.undone, key) then
-        if p then Refresh() end
+    local log, src = ns.db.log, ns.SourceOf(enc, body, age, since)
+    local i = Find(log, key)
+    if i or Find(ns.db.undone, key) then
+        local e = i and log[i]
+        local better = e and e.by and ns.BetterSource(e.src, src)
+        if better and better ~= e.src then e.src = better elseif not p then return end
+        Refresh()
         return
     end
     p = p or {}
@@ -240,7 +244,7 @@ ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note,
     table.insert(log, n + 1, { id = id, link = Text(link), who = who, class = Text(class), at = at, how = how,
         roll = tonumber(roll), note = Text(note), inst = Text(inst), boss = Text(boss), nms = tonumber(nms),
         nos = tonumber(nos), tags = Text(tags), by = by, heard = by and p.at, raid = p.raid or here == "1" and raid or here == "0" and -raid or nil,
-        src = p.src or ns.SourceOf(enc, body, age, since) })
+        src = ns.BetterSource(p.src, src) })
     Refresh()
 end)
 
@@ -279,7 +283,7 @@ end)
 -- We've been told of an award that's here already: when, that it's of this raid, and perhaps which drop's.
 local function Heard(e, src)
     if not e.heard then e.heard, e.raid = time(), e.raid and e.raid > 0 and e.raid or ns.ThisRaid() end
-    e.src = e.src or src
+    e.src = ns.BetterSource(e.src, src)
     Refresh()
 end
 
@@ -292,7 +296,7 @@ ns.OnMessage("E", function(m, sid, winner, id, at, enc, body, age, since)
     local i, src = Find(ns.db.log, key), ns.SourceOf(enc, body, age, since)
     if i then -- the award was here first
         local e = ns.db.log[i]
-        if e.by and (not e.heard or src and not e.src) then Heard(e, src) end
+        if e.by and (not e.heard or ns.BetterSource(e.src, src) ~= e.src) then Heard(e, src) end
         return
     end
     if Find(ns.db.undone, key) then return end
@@ -301,8 +305,9 @@ ns.OnMessage("E", function(m, sid, winner, id, at, enc, body, age, since)
     -- Said again without its roll or council (0), it may be one we only had the winner's name of.
     p = p or tonumber(sid) == 0 and Promise(key, id, winner, at)
     if p then
-        if p.src or not src then return end
-        p.src = src
+        local better = ns.BetterSource(p.src, src)
+        if better == p.src then return end
+        p.src = better
     else
         promised[#promised + 1] = { id = id, who = winner, at = time(), key = key, raid = ns.ThisRaid(), src = src }
     end

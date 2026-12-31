@@ -92,13 +92,18 @@ local function Handed(since)
         if x ~= y then return x < y end
         return order[a] < order[b]
     end)
-    -- Where we've been told which drop it's of, it's of that one or of none here.
-    for _, e in ipairs(loose) do
-        local got = e.src and spare
-        for _, drop in ipairs(e.src and list or {}) do
-            if #out[drop] < drop.n and ns.IsFrom(e, drop) then got = out[drop] break end
+    -- Where we've been told which drop it's of, it's of that one or of none here: those whose body is known
+    -- first, as one of which we only know the boss, or when it dropped, may be of either of two.
+    for pass = 1, 2 do
+        for _, e in ipairs(loose) do
+            if e.src and (e.src.body ~= nil) == (pass == 1) then
+                local got = spare
+                for _, drop in ipairs(list) do
+                    if #out[drop] < drop.n and ns.IsFrom(e, drop) then got = out[drop] break end
+                end
+                got[#got + 1] = e
+            end
         end
-        if got then got[#got + 1] = e end
     end
     local function Fits(e, ours)
         local best
