@@ -79,7 +79,7 @@ local function Handed(since)
                 end
             end
         end
-        if not placed then loose[#loose + 1] = e end
+        if not placed and e.id then loose[#loose + 1] = e end -- (an early version noted no ID: it's of nothing here)
     end
     -- And what another loot master has just given out, its award still on the way.
     for _, e in ipairs(ns.PromisedAwards()) do loose[#loose + 1] = e end

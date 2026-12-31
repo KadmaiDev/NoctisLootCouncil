@@ -388,7 +388,7 @@ test("Disenchant is refused while another loot master runs the item, or once the
     -- Another item of ours isn't held up.
     ns.Disenchant(17109, CHOKER, dropRow(CHOKER).drop)
     eq(#ns.db.log, 1)
-    wow.message("Seren Vale", "RAID", "E", 4242, "Vespera Ashward")
+    wow.message("Seren Vale", "RAID", "E", 4242, "") -- called off
     eq(ns.CopiesLeft(drop), 1)
     ns.LogAward({ id = 16805, link = GLOVES, who = "Vespera Ashward", how = "ms", drop = drop })
     eq(ns.CopiesLeft(drop), 0)
@@ -399,8 +399,9 @@ test("Disenchant is refused while another loot master runs the item, or once the
     assert(printed():find("already been handed out", 1, true), printed())
 end)
 
--- Seren, another loot master, ends a roll for the gloves; the award itself comes later.
-local function serenAwards(n)
+-- Seren, another loot master, ends a roll for the gloves; the award itself comes later. named: with an addon
+-- from before 1.1.0, whose end says the winner's name and not which award it is.
+local function serenAwards(n, named)
     local SEREN = { "Seren", "Vale", rank = "Officer", class = "PRIEST", assist = true }
     local ns = lootBoss()
     wow.raid({ VESPERA, ODO, BRAN, SEREN })
@@ -410,7 +411,8 @@ local function serenAwards(n)
     wow.message("Seren Vale", "RAID", "S", 4242, GLOVES, "roll", 30)
     wow.wait(30)
     local at = time()
-    wow.message("Seren Vale", "RAID", "E", 4242, "Vespera Ashward", 16805, at)
+    if named then wow.message("Seren Vale", "RAID", "E", 4242, "Vespera Ashward")
+    else wow.message("Seren Vale", "RAID", "E", 4242, "Vespera Ashward", 16805, at) end
     clearPrinted()
     local function award()
         wow.message("Seren Vale", "RAID", "LA", "Noctis", 16805, GLOVES, "Vespera Ashward", "WARLOCK", at, "ms", 90)
@@ -419,16 +421,18 @@ local function serenAwards(n)
 end
 
 test("between another loot master's roll ending and their award arriving, the copy is taken", function()
-    local ns, drop, award = serenAwards(1)
-    eq(ns.CopiesLeft(drop), 0)
-    ns.Disenchant(16805, GLOVES, drop) -- the picker was open
-    eq(#ns.db.log, 0)
-    assert(printed():find("already been handed out", 1, true), printed())
-    eq(dropRow(GLOVES).state:GetText(), "Lucifron · Done · Vespera Ashward")
-    award()
-    eq(#ns.db.log, 1)
-    eq(ns.CopiesLeft(drop), 0)
-    eq(#ns.PromisedAwards(), 0)
+    for _, named in ipairs({ false, true }) do
+        local ns, drop, award = serenAwards(1, named)
+        eq(ns.CopiesLeft(drop), 0)
+        ns.Disenchant(16805, GLOVES, drop) -- the picker was open
+        eq(#ns.db.log, 0)
+        assert(printed():find("already been handed out", 1, true), printed())
+        eq(dropRow(GLOVES).state:GetText(), "Lucifron · Done · Vespera Ashward")
+        award()
+        eq(#ns.db.log, 1)
+        eq(ns.CopiesLeft(drop), 0)
+        eq(#ns.PromisedAwards(), 0)
+    end
 end)
 
 test("of two copies, the one another loot master didn't give out can still be disenchanted", function()

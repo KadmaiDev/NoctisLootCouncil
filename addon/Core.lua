@@ -100,7 +100,7 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   breakTimer = true|false|nil,        -- /nlc break on|off: whether breaks show on our screen (nil: if no other addon does it) (raidtools/Break.lua)
 --   breakNow = { ends, seconds, by, ... }|nil, -- the break running, kept over a /reload
 --   tonight = { [character's name key] = { { id, link, boss, n, at, ... } } }|nil, -- the loot windows' drops, kept over a /reload (Discovery.lua, Seen.lua)
---   promised = { [character's name key] = { { id, who, at, key, raid, src, gone } } }|nil, -- awards another loot master has told of, not come yet (Share.lua)
+--   promised = { [character's name key] = { { id, who, at, key, named, raid, src, gone } } }|nil, -- awards another loot master has told of, not come yet (Share.lua)
 --   raidCount, raids = { [character's name key] = { id, kills, who, past } }|nil, -- the raid each character is in, and the last few before it (Discovery.lua)
 --   raidLootOff = true|nil,             -- /nlc drops off: the raider's loot window doesn't open by itself (RaidLoot.lua)
 --   raidLootAt = { x, y }|nil,          -- where that window was dragged to: its top left corner, on the screen
@@ -150,7 +150,8 @@ local TONIGHT_FIELDS = { id = "number", link = "string", boss = "string", n = "n
     guild = "string", guid = "string", enc = "number", body = "string", own = "number", by = "string",
     raid = "number", killed = "number", told = "number" }
 local SRC_FIELDS = { enc = "number", body = "string", at = "number", killed = "number" }
-local PROMISED_FIELDS = { id = "number", who = "string", at = "number", key = "string", raid = "number", gone = "number", src = "table" }
+local PROMISED_FIELDS = { id = "number", who = "string", at = "number", key = "string", named = "boolean", raid = "number", gone = "number",
+    src = "table" }
 local KILL_FIELDS = { id = "number", at = "number" }
 local UNDONE_FIELDS = { id = "number", who = "string", at = "number", raid = "number", since = "number", gone = "number" }
 local MS_FIELDS = { on = "boolean", tell = "boolean", sound = "boolean", levels = "table", guilds = "table" }
