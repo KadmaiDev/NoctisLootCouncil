@@ -135,7 +135,7 @@ function ns.ChangeAward(e, name, kind)
     end
     if not ns.TakeBackAward(e) then return end -- gone since the window showed it
     local new = { id = e.id, link = e.link, who = p.name, class = p.class, inst = e.inst, boss = e.boss,
-        drop = e.drop, heard = e.heard, guild = e.guild, raid = e.raid }
+        drop = e.drop, heard = e.heard, guild = e.guild, raid = e.raid, src = e.src }
     if p.unit and UnitClass then
         local _, class = UnitClass(p.unit)
         if Plain(class) and type(class) == "string" then new.class = class end
@@ -157,7 +157,7 @@ function ns.ChangeAward(e, name, kind)
     table.insert(log, n + 1, new)
     -- At once, as for any award (Rolls.lua): the two above are queued, and until they've gone another
     -- loot master's window would have the item free to hand out.
-    if new.id and new.at >= ns.NightStart() then ns.Broadcast("E", 0, new.who, new.id, new.at) end
+    if new.id and new.at >= ns.NightStart() then ns.SayAward(0, new) end
     ns.ShareAward(new)
     Tell(new, same and L["%s's %s counts as %s."]:format(new.who, new.link or "?", ns.HowText(new.how))
         or L["%s goes to %s (%s), not %s."]:format(new.link or "?", new.who, ns.HowText(new.how), e.who))

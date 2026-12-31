@@ -74,8 +74,10 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --         nms, nos = how many wanted it main spec / off spec|nil,
 --         by = "First Last"|nil: whose addon awarded it, if not ours (Share.lua),
 --         heard = time()|nil: when we heard of one that isn't ours, by our own clock (at is by theirs),
---         guild = "Noctis"|nil: whose raid it was, for our own awards (ns.RaidGuild; also in drops and got) }
---   undone = { { id = itemID, who, at } }, -- awards taken back with /nlc undo, so the bot removes them too
+--         guild = "Noctis"|nil: whose raid it was, for our own awards (ns.RaidGuild; also in drops and got),
+--         src = { enc, body, at, killed }|nil: the drop another addon gave it from (ns.IsFrom, Seen.lua) }
+--   undone = { { id = itemID, who, at, raid, since, gone } }, -- awards taken back with /nlc undo, so the bot removes them too
+--         (raid, and since and until when it stood, by our clock: 1.9 on, for RaidLoot.lua)
 --   drops = { { id = itemID, at = time(), src|nil, inst|nil, n = copies } }, -- each sighting that added to an item's count, for the bot to merge officers' uploads
 --   got = { { id = itemID, who = "First Last", class|nil, at = time(), inst = instanceID } }, -- who loot chat said received a raid drop, oldest first
 --   night = time()|nil,                 -- /nlc newnight: wins before this don't count as tonight's
@@ -97,7 +99,8 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   breakTimer = true|false|nil,        -- /nlc break on|off: whether breaks show on our screen (nil: if no other addon does it) (raidtools/Break.lua)
 --   breakNow = { ends, seconds, by, ... }|nil, -- the break running, kept over a /reload
 --   tonight = { [character's name key] = { { id, link, boss, n, at, ... } } }|nil, -- the loot windows' drops, kept over a /reload (Discovery.lua, Seen.lua)
---   promised = { [character's name key] = { { id, who, at, key } } }|nil, -- awards another loot master has told of, not come yet (Share.lua)
+--   promised = { [character's name key] = { { id, who, at, key, raid, src, gone } } }|nil, -- awards another loot master has told of, not come yet (Share.lua)
+--   raidCount, raids = { [character's name key] = { id, kills, who, past } }|nil, -- the raid each character is in, and the last few before it (Discovery.lua)
 --   raidLootOff = true|nil,             -- /nlc drops off: the raider's loot window doesn't open by itself (RaidLoot.lua)
 --   raidLootAt = { x, y }|nil,          -- where that window was dragged to: its top left corner, on the screen
 --   bisSpecs = { [character's name key] = { "holy", ... } }|nil, -- /nlc spec: the specs best in slot is for (nil = by the talents) (BestInSlot.lua)
@@ -136,7 +139,7 @@ ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "numb
 local ENCOUNTER_FIELDS = { name = "string", inst = "number", src = "string" }
 local LOG_FIELDS = { id = "number", link = "string", who = "string", class = "string", at = "number",
     how = "string", roll = "number", note = "string", inst = "string", boss = "string", nms = "number", nos = "number",
-    tags = "string", by = "string", drop = "number", heard = "number", guild = "string", raid = "number" }
+    tags = "string", by = "string", drop = "number", heard = "number", guild = "string", raid = "number", src = "table" }
 ns.LOG_FIELDS = LOG_FIELDS
 local DROP_FIELDS = { id = "number", at = "number", src = "string", inst = "number", n = "number", guild = "string" }
 local GOT_FIELDS = { id = "number", who = "string", class = "string", at = "number", inst = "number", guild = "string" }
@@ -144,10 +147,11 @@ local BREAK_FIELDS = { ends = "number", seconds = "number", by = "string", me = 
     dbm = "boolean", fojji = "boolean" }
 local TONIGHT_FIELDS = { id = "number", link = "string", boss = "string", n = "number", at = "number", new = "boolean",
     guild = "string", guid = "string", enc = "number", body = "string", own = "number", by = "string",
-    raid = "number", killed = "number" }
-local PROMISED_FIELDS = { id = "number", who = "string", at = "number", key = "string", raid = "number", gone = "boolean" }
+    raid = "number", killed = "number", told = "number" }
+local SRC_FIELDS = { enc = "number", body = "string", at = "number", killed = "number" }
+local PROMISED_FIELDS = { id = "number", who = "string", at = "number", key = "string", raid = "number", gone = "number", src = "table" }
 local KILL_FIELDS = { id = "number", at = "number" }
-local UNDONE_FIELDS = { id = "number", who = "string", at = "number" }
+local UNDONE_FIELDS = { id = "number", who = "string", at = "number", raid = "number", since = "number", gone = "number" }
 local MS_FIELDS = { on = "boolean", tell = "boolean", sound = "boolean", levels = "table", guilds = "table" }
 local MS_GUILD_FIELDS = { name = "string", realm = "string", scanned = "number", members = "table", levels = "table" }
 local MS_MEMBER_FIELDS = { name = "string", class = "string", level = "number", rank = "string", seen = "number" }
@@ -181,6 +185,26 @@ local function Compact(list, keep)
         end
     end
     return out
+end
+
+-- Where an award's drop was, or nil if that can't be read.
+local function RepairSource(e)
+    if not e.src then return end
+    KeepTyped(e.src, SRC_FIELDS)
+    if not e.src.at then e.src = nil end
+end
+
+-- One raid of db.raids: its number, the bosses it killed and who was in it. Returns whether it has a number.
+local function RepairRaid(r)
+    if type(r) ~= "table" or type(r.id) ~= "number" then return false end
+    r.kills = Compact(type(r.kills) == "table" and r.kills or {}, function(k)
+        if type(k) ~= "table" then return false end
+        KeepTyped(k, KILL_FIELDS)
+        return k.id ~= nil and k.at ~= nil
+    end)
+    if type(r.who) ~= "table" then r.who = {} end
+    KeepMap(r.who, "string", "boolean")
+    return true
 end
 
 local function RepairMilestones(ms)
@@ -236,6 +260,7 @@ function ns.Repair(db)
     db.log = Compact(db.log or {}, function(e)
         if type(e) ~= "table" then return false end
         KeepTyped(e, LOG_FIELDS)
+        RepairSource(e)
         return e.who ~= nil and e.at ~= nil and e.how ~= nil
     end)
     db.drops = Compact(db.drops or {}, function(d)
@@ -285,19 +310,16 @@ function ns.Repair(db)
             db.promised[key] = Compact(list, function(p)
                 if type(p) ~= "table" then return false end
                 KeepTyped(p, PROMISED_FIELDS)
-                return p.id ~= nil and p.who ~= nil and p.at ~= nil and p.key ~= nil
+                RepairSource(p)
+                return p.id ~= nil and p.who ~= nil and p.at ~= nil and p.key ~= nil and p.key:find("^%d+|.*|%d+$") ~= nil
             end)
         end
     end
     for key, r in pairs(db.raids or {}) do
-        if type(key) ~= "string" or type(r) ~= "table" or type(r.id) ~= "number" then
+        if type(key) ~= "string" or not RepairRaid(r) then
             db.raids[key] = nil
         else
-            r.kills = Compact(type(r.kills) == "table" and r.kills or {}, function(k)
-                if type(k) ~= "table" then return false end
-                KeepTyped(k, KILL_FIELDS)
-                return k.id ~= nil and k.at ~= nil
-            end)
+            r.past = Compact(type(r.past) == "table" and r.past or {}, RepairRaid)
         end
     end
     if db.raidLootAt and not (type(db.raidLootAt.x) == "number" and type(db.raidLootAt.y) == "number") then db.raidLootAt = nil end

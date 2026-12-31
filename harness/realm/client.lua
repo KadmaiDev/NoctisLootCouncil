@@ -211,6 +211,7 @@ end
 
 -- raid <First,Last,CLASS,rank,guild,leader> ...  (the others in the raid; guild "" = outside the
 -- guild; leader "1" = leads the raid, so their addon's session messages count)
+local entered = false
 function commands.raid(...)
     local members = {}
     for _, m in ipairs({ ... }) do
@@ -219,6 +220,10 @@ function commands.raid(...)
             leader = leader == "1" }
     end
     wow.raid(members)
+    if not entered then -- the loading screen after logging in, which the group is there for
+        entered = true
+        wow.fire("PLAYER_ENTERING_WORLD", true, false)
+    end
     wow.fire("GROUP_ROSTER_UPDATE")
 end
 

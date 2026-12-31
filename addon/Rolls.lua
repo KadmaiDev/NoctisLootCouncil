@@ -214,7 +214,7 @@ local function Done(r, awards)
     -- each award if there are any: they follow by themselves (Share.lua), and until one has come that
     -- copy is taken.
     if r.sid then
-        for _, award in ipairs(awards or {}) do ns.Broadcast("E", r.sid, award.who, award.id, award.at) end
+        for _, award in ipairs(awards or {}) do ns.SayAward(r.sid, award) end
         if not awards or #awards == 0 then ns.Broadcast("E", r.sid, "") end
     end
     Changed()
@@ -788,7 +788,7 @@ function ns.TakeBackAward(e)
             -- The bot may have the award from an earlier upload: the next one tells it to take it back.
             if e.id then
                 local undone = ns.db.undone
-                undone[#undone + 1] = { id = e.id, who = e.who, at = e.at }
+                undone[#undone + 1] = ns.Undone(e)
                 ns.ShareUndo(e)
             end
             return true
@@ -857,8 +857,7 @@ function ns.Disenchant(id, link, drop)
         return
     end
     local award = ns.LogAward({ id = id, link = link, who = m.name, how = "de" }, m.unit, drop)
-    -- At once, as a roll's end does: the award itself may be queued. (No session: 0.)
-    ns.Broadcast("E", 0, award.who, award.id, award.at)
+    ns.SayAward(0, award)
     ns.Announce(L["%s goes to %s to disenchant."]:format(link, m.name))
     if ns.RollChanged then ns.RollChanged() end
     return true

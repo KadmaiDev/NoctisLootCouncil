@@ -522,7 +522,7 @@ end
 local function End(s, award)
     s.winner = award and award.who
     Phase(s, "done")
-    if award then ns.Broadcast("E", s.sid, award.who, award.id, award.at) else ns.Broadcast("E", s.sid, "") end
+    if award then ns.SayAward(s.sid, award) else ns.Broadcast("E", s.sid, "") end
 end
 
 local function Wanted(s)

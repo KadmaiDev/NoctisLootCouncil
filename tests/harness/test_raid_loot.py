@@ -85,7 +85,7 @@ async def test_a_reload_in_the_middle(realm):
     # A raider and the loot master both reload: the drops, who saw them and who won are all still there.
     r.logout(r.vespera, r.lm)
     r.login()
-    r.wait(12)
+    r.wait(20)
     assert [d[:2] for d in drops(r.lm)] == [(16866, 2), (18000, 1)]
     assert r.lm.query("ns.CopiesLeft(ns.tonight[1])") == 1
     assert [d[:2] for d in drops(r.vespera)] == [(16866, 2), (18000, 1)]
@@ -103,7 +103,7 @@ async def test_someone_who_comes_in_late(realm):
     r.loot(r.lm, [(HELM, 4)], npc=FIRST)
     r.wait(60)
     r.login()
-    r.wait(12)
+    r.wait(20)
     assert [d[:2] for d in drops(late)] == [(16866, 1)]
     assert window(late)
 
@@ -160,6 +160,49 @@ async def test_a_guest_who_comes_in_between_two_copies(realm):
     guest.type("/nlc drops show")
     assert guest.sees("1 of 2 handed out · Ilsa Marrow"), guest.screen()  # taken back while they were gone
     assert guest.query("#ns.db.log") == 0 and guest.query("#ns.db.undone") == 0
+
+
+async def test_a_guest_who_comes_in_after_one_was_given_out(realm):
+    """The same item off a second body: the winner of the first has nothing to do with it."""
+    r = realm
+    r.clock = int(time.time())
+    guest = r.add_player("Odo", "Fenwick", "DRUID", guild="Strangers")
+    r.login()
+    r.logout(guest, r.seren)
+    r.kill(THORNS, "Council of Thorns")
+    r.loot(r.lm, [(HELM, 4)], npc=FIRST)
+    r.wait(3)
+    r.loot(r.lm, [(HELM, 4)], npc=SECOND)
+    r.wait(3)
+    r.set_rolls(r.ilsa, 77)
+    r.lm.click("Roll", near="Helm of Might")
+    r.ilsa.click("Main spec")
+    r.wait(33)
+    won = r.lm.query("ns.db.log[1].drop")
+    body = next(d["body"] for d in r.lm.query("ns.tonight") if d["at"] != won)
+    r.login()
+    r.wait(25)
+    for p in (guest, r.seren):  # one of the guild's who was gone goes by the award itself
+        assert p.sees("Waiting for the loot master"), (p.name, p.screen())
+        assert not p.sees("handed out") and not p.sees("Ilsa Marrow"), (p.name, p.screen())
+        assert [d["body"] for d in p.query("ns.tonight")] == [body], p.name
+
+
+async def test_a_report_the_game_never_took_goes_after_a_reload(realm):
+    r = realm
+    r.clock = int(time.time())
+    r.login()
+    r.wait(30)
+    r.kill(THORNS, "Council of Thorns")
+    r.ilsa.call("refuse", 3)
+    r.loot(r.ilsa, [(HELM, 4)], npc=FIRST)
+    r.wait(4)
+    assert drops(r.lm) == []
+    r.logout(r.ilsa)
+    r.login()
+    r.wait(20)
+    assert [d[:2] for d in drops(r.lm)] == [(16866, 1)]
+    assert window(r.vespera)
 
 
 async def test_drops_of_a_raid_we_left_stay_there(realm):

@@ -87,9 +87,9 @@ async def test_only_another_officer_runs_the_companion(guild, running, realm):
     assert len(own) == 2 and all("by" not in a for a in own)
     for p in (r.seren, r.doran, r.ilsa):
         # Which drop of the loot master's window it was for, and whose raid, stay with the loot master, and when
-        # it was heard of with whoever heard it.
-        shared = [{**{k: v for k, v in a.items() if k not in ("drop", "guild")}, "by": "Kadmai Moonwhisper"} for a in own]
-        assert [{k: v for k, v in a.items() if k != "heard"} for a in p.query("ns.db.log")] == shared, p.name
+        # it was heard of with whoever heard it. What each knows of its drop is by their own clock.
+        shared = [{**{k: v for k, v in a.items() if k not in ("drop", "guild", "raid")}, "by": "Kadmai Moonwhisper"} for a in own]
+        assert [{k: v for k, v in a.items() if k not in ("heard", "raid", "src")} for a in p.query("ns.db.log")] == shared, p.name
     r.logout()
 
     # Only Seren's companion uploads, and the whole night is in Discord, with how each was won.

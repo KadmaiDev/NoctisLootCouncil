@@ -10,10 +10,14 @@ local BLUE = wow.link(280004, "Thorny Stick", 3)
 local SEREN = { "Seren", "Vale", rank = "Officer", class = "PRIEST" }
 local ILSA = { "Ilsa", "Marrow", rank = "Raider", class = "WARLOCK" }
 
-local function join(master)
+local DORAN = { "Doran", "Pike", class = "WARRIOR" }
+local BRAN = { "Bran", "Holloway", class = "PALADIN" }
+local ODO = { "Odo", "Fenwick", class = "DRUID" }
+
+local function join(master, members)
     SEREN.leader = not master or nil
     wow.leader = master or false
-    wow.raid({ SEREN, ILSA })
+    wow.raid(members or { SEREN, ILSA })
     wow.fire("GROUP_ROSTER_UPDATE")
 end
 local function leave()
@@ -150,6 +154,44 @@ test("drops: out of the group and back in, it's still the drop it was", function
     join(true)
     report("Ilsa Marrow", DAGGER, FIRST, 1, 30, 56) -- of that kill, a second out
     eq(drops(ns), "280001 x1")
+    -- Told first by somebody who has only come in since.
+    leave()
+    wow.wait(30)
+    join(true, { SEREN, ILSA, DORAN })
+    report("Doran Pike", DAGGER, FIRST, 1, 60, 86)
+    report("Ilsa Marrow", DAGGER, FIRST, 1, 60, 86)
+    eq(drops(ns), "280001 x1")
+    ns = reload(true)
+    report("Ilsa Marrow", DAGGER, FIRST, 1, 60, 86)
+    eq(drops(ns), "280001 x1")
+end)
+
+test("drops: another group's kill of the same boss at the same moment doesn't make it the raid we left", function()
+    -- Nobody we know, and one who came along with us.
+    for _, party in ipairs({ { DORAN, BRAN }, { ILSA, DORAN, BRAN, ODO } }) do
+        local ns = raid()
+        wow.kill(THORNS, "Council of Thorns")
+        report("Seren Vale", GLOVES, SECOND, 1, 0, 0) -- seen by others only
+        wow.addonResult = 3
+        wow.open({ { DAGGER, 4, wow.npc(FIRST) } })
+        wow.close()
+        wow.wait(4)
+        local was = ns.ThisRaid()
+        leave()
+        wow.wait(56)
+        DORAN.leader = true
+        join(false, party)
+        wow.addonResult = nil
+        report("Doran Pike", BOOTS, SECOND, 1, 58, 60)
+        if party[1] == ILSA then report("Ilsa Marrow", BOOTS, SECOND, 1, 58, 60) end
+        wow.message("Doran Pike", "RAID", "E", 0, "Bran Holloway", 280003, time())
+        DORAN.leader = nil
+        assert(ns.ThisRaid() ~= was)
+        eq(lines(), "Footpads of the Sisterhood: Bran Holloway")
+        eq(ns.tonight[#ns.tonight].raid, ns.ThisRaid())
+        wow.wait(400)
+        eq(#wow.messages("D"), 0, "what's on the first group's bodies")
+    end
 end)
 
 test("drops: the same boss killed twice in an hour is two kills, after another boss and a /reload too", function()
@@ -243,6 +285,7 @@ test("drops: a body opened again after a /reload counts once in what goes to the
     eq(ns.db.items[280003].seen, 4)
     -- Trash as well; a second one of its kind is another drop.
     wow.close()
+    wow.wait(5)
     wow.open({ { GLOVES, 4, wow.npc(12345) } })
     wow.close()
     ns = reload(true)
@@ -331,9 +374,232 @@ test("drops: one whose body the game never names is told in the end, and is the 
     end
 end)
 
+test("drops: a boss's body opened by someone who came in after the kill is the boss's all the same", function()
+    local BOSS = 250099 -- one nobody's addon knows yet
+    -- The loot master's list, and what a raider who came in too late is told.
+    local ns = raid(true)
+    wow.kill(OTHER, "Lucifron")
+    wow.wait(20)
+    wow.open({ { BOOTS, 4, wow.npc(BOSS) } })
+    wow.wait(60)
+    report("Ilsa Marrow", BOOTS, BOSS, 1, 0, "", "")
+    eq(drops(ns), "280003 x1")
+    eq(ns.tonight[1].enc, OTHER)
+    -- That raider's.
+    ns = raid()
+    wow.open({ { BOOTS, 4, wow.npc(BOSS) } })
+    eq(ns.tonight[1].enc, nil)
+    report("Seren Vale", BOOTS, BOSS, 1, 60, 80, OTHER)
+    eq(drops(ns), "280003 x1")
+    eq(ns.tonight[1].enc, OTHER)
+    eq(ns.tonight[1].boss, "Council of Thorns", "as the report says")
+    wow.message("Seren Vale", "RAID", "E", 0, "Ilsa Marrow", 280003, time(), OTHER, "n" .. BOSS, 60, 80)
+    eq(ns.CopiesLeft(ns.tonight[1]), 0)
+    -- Reported first, by one who can't tell.
+    ns = raid(true)
+    wow.kill(OTHER, "Lucifron")
+    report("Ilsa Marrow", BOOTS, BOSS, 1, 0, "", "")
+    wow.open({ { BOOTS, 4, wow.npc(BOSS) } })
+    eq(drops(ns), "280003 x1")
+    eq(ns.tonight[1].enc, OTHER)
+    eq(ns.tonight[1].boss, "Lucifron")
+end)
+
+test("drops: two of an item told of before its body was named are still two once it is", function()
+    local ns = raid()
+    wow.kill(THORNS, "Council of Thorns")
+    report("Seren Vale", BOOTS, nil, 2, 12, "", "")
+    wow.loot = { { BOOTS, 4, wow.SECRET } }
+    wow.fire("LOOT_READY", false)
+    eq(drops(ns), "280003 x2")
+    wow.loot[1][3] = wow.npc(FIRST)
+    wow.fire("LOOT_OPENED", false, false)
+    eq(drops(ns), "280003 x2")
+    eq(ns.tonight[1].own, 1)
+    eq(ns.tonight[1].boss, "Council of Thorns")
+    eq(ns.db.items[280003].seen, 1)
+    eq(dropped(ns, 280003), 1)
+end)
+
+test("drops: what we saw and couldn't tell the raid of is told after a /reload", function()
+    local ns = raid()
+    wow.kill(THORNS, "Council of Thorns")
+    wow.addonResult = 3
+    local corpse = wow.npc(FIRST)
+    wow.open({ { DAGGER, 4, corpse }, { BOOTS, 4, corpse } })
+    wow.close()
+    report("Ilsa Marrow", BOOTS, FIRST) -- this one somebody else got through
+    wow.wait(4)
+    ns = reload()
+    wow.fire("PLAYER_ENTERING_WORLD", false, true)
+    wow.wait(4)
+    wow.addonResult = nil
+    wow.wait(15)
+    eq(#wow.messages("D"), 1)
+    eq(wow.messages("D")[1][3], "n250085")
+    eq(wow.messages("D")[1][6]:match("item:(%d+)"), "280001")
+    -- Told once is told, and the body opened again has nothing new.
+    ns = reload()
+    wow.fire("PLAYER_ENTERING_WORLD", false, true)
+    corpse = wow.npc(FIRST)
+    wow.open({ { DAGGER, 4, corpse }, { BOOTS, 4, corpse } })
+    wow.wait(20)
+    eq(#wow.messages("D"), 0)
+    eq(#ns.tonight, 2)
+    eq(ns.tonight[1].n + ns.tonight[2].n, 2)
+    -- Nor is it told to another raid.
+    ns = raid()
+    wow.kill(THORNS, "Council of Thorns")
+    wow.addonResult = 3
+    wow.open({ { DAGGER, 4, wow.npc(FIRST) } })
+    wow.wait(4)
+    leave()
+    join()
+    wow.addonResult = nil
+    ns = reload()
+    wow.fire("PLAYER_ENTERING_WORLD", false, true)
+    wow.wait(20)
+    eq(#wow.messages("D"), 0)
+end)
+
 ---------------------------------------------------------------------------
 -- Who has it
 ---------------------------------------------------------------------------
+test("drops: an award made before we came is of its own drop, not of the same item that dropped since", function()
+    -- What the loot master's addon says to a guest, with one given out and the same one down again.
+    local ns = raid(true)
+    wow.kill(THORNS, "Council of Thorns")
+    wow.open({ { BOOTS, 4, wow.npc(FIRST) } })
+    wow.close()
+    local first = ns.LogAward({ id = 280003, link = BOOTS, who = "Ilsa Marrow", how = "ms" }, nil, ns.tonight[1])
+    wow.wait(60)
+    wow.open({ { BOOTS, 4, wow.npc(SECOND) } })
+    wow.close()
+    wow.wait(5)
+    local told = #wow.messages("D")
+    hello("Ilsa Marrow", "")
+    wow.wait(12)
+    eq(#wow.messages("D"), told + 1)
+    eq(wow.messages("D")[told + 1][3], "n250083")
+    local e = said("E")[#said("E")]
+    eq(e[3] .. e[4] .. e[5], "Ilsa Marrow280003" .. first.at)
+    eq(e[6] .. e[7], "3347n250085")
+    local sent = #said("LA")
+    -- And to one of ours who was gone, in the award itself.
+    hello("Ilsa Marrow")
+    wow.wait(12)
+    eq(#said("LA"), sent + 1)
+    local la = said("LA")[sent + 1]
+    eq(la[17] .. la[18], "3347n250085")
+    eq(la[21], "1")
+
+    for _, guest in ipairs({ true, false }) do
+        ns = raid(false, nil, guest and "Strangers" or nil)
+        local at = time() - 30 -- after the second one dropped
+        report("Seren Vale", BOOTS, SECOND, 1, 60, 125)
+        if guest then
+            wow.message("Seren Vale", "RAID", "E", 0, "Ilsa Marrow", 280003, at, THORNS, "n" .. FIRST, 120, 125)
+        else
+            wow.message("Seren Vale", "RAID", "LA", "Noctis", 280003, BOOTS, "Ilsa Marrow", "WARLOCK", at, "ms", 88, "", "",
+                "Council of Thorns", "", "", "", "Seren Vale", THORNS, "n" .. FIRST, 120, 125, 1)
+        end
+        eq(lines(), "Footpads of the Sisterhood: Waiting for the loot master")
+        eq(ns.CopiesLeft(ns.tonight[1]), 1)
+        -- Nor is it hers when she's handed the first one.
+        wow.wait(5)
+        wow.receives("Ilsa Marrow", BOOTS)
+        eq(lines(), "Footpads of the Sisterhood: Waiting for the loot master")
+        -- The first one after all: it has its award already.
+        report("Seren Vale", BOOTS, FIRST, 1, 125, 130)
+        eq(#ns.tonight, 2)
+        eq(ns.tonight[1].body, "n" .. FIRST)
+        eq(ns.CopiesLeft(ns.tonight[1]), 0)
+        eq(ns.CopiesLeft(ns.tonight[2]), 1)
+        ns = reload(false, guest and "Strangers" or nil)
+        eq(ns.CopiesLeft(ns.tonight[1]), 0)
+        eq(ns.CopiesLeft(ns.tonight[2]), 1)
+        -- An item only its roll told of isn't that one either.
+        wow.message("Seren Vale", "RAID", "E", 0, "Ilsa Marrow", 280001, at, THORNS, "n" .. FIRST, 125, 130)
+        wow.message("Seren Vale", "RAID", "S", 7, DAGGER, "roll", 30, "2")
+        assert(lines():find("Astralthorn Dagger: Rolling now", 1, true), lines())
+        wow.message("Seren Vale", "RAID", "E", 0, "Seren Vale", 280001, at + 1, THORNS, "n" .. FIRST, 125, 130)
+        assert(lines():find("Astralthorn Dagger: Rolling now", 1, true), lines())
+        wow.message("Seren Vale", "RAID", "E", 7, "Kadmai Moonwhisper", 280001, at + 40, THORNS, "n" .. SECOND, 60, 130)
+        assert(lines():find("Astralthorn Dagger: You won it", 1, true), lines())
+    end
+end)
+
+test("drops: the same item on two bodies, seen in the same second, is awarded from each", function()
+    local ns = raid(true)
+    report("Seren Vale", BOOTS, FIRST)
+    report("Ilsa Marrow", BOOTS, SECOND)
+    for i, d in ipairs({ ns.tonight[1], ns.tonight[2] }) do
+        wow.wait(5)
+        ns.SayAward(0, ns.LogAward({ id = 280003, link = BOOTS, who = "Ilsa Marrow", how = "ms" }, nil, d))
+        eq(said("E")[i][7], d.body)
+        eq(ns.CopiesLeft(d), 0)
+    end
+    assert(said("E")[1][7] ~= said("E")[2][7])
+end)
+
+test("drops: what's still to be said to a raider in one raid isn't said in the next", function()
+    for _, when in ipairs({ "asked", "refused" }) do
+        local ns = raid(true)
+        wow.kill(THORNS, "Council of Thorns")
+        local corpse = wow.npc(FIRST)
+        wow.open({ { BOOTS, 4, corpse }, { DAGGER, 4, corpse } })
+        wow.close()
+        ns.LogAward({ id = 280003, link = BOOTS, who = "Ilsa Marrow", how = "ms" }, nil, ns.tonight[1])
+        local gone = ns.LogAward({ id = 280001, link = DAGGER, who = "Ilsa Marrow", how = "ms" }, nil, ns.tonight[2])
+        ns.TakeBackAward(gone)
+        wow.wait(40)
+        local ends, undone = #said("E"), #said("U")
+        if when == "refused" then wow.addonResult = 3 end
+        hello("Ilsa Marrow", "", "", "280001:" .. gone.at)
+        if when == "refused" then wow.wait(9) end
+        leave()
+        join(true)
+        wow.addonResult = nil
+        wow.wait(30)
+        eq(#said("E"), ends, when)
+        eq(#said("U"), undone, when)
+        -- An award of that raid's taken back or changed now is the guild's business, not this raid's.
+        local again = ns.ChangeAward(ns.db.log[1], "Seren Vale")
+        ns.TakeBackAward(again)
+        wow.wait(30)
+        eq(#said("E"), ends, when)
+        eq(#said("U"), undone, when)
+        eq(#said("LU") >= 2, true)
+    end
+end)
+
+test("drops: an award taken back says nothing about what the same raider gets later, or in another raid", function()
+    for _, how in ipairs({ "another raid", "the same raid", "never received" }) do
+        raid()
+        report("Seren Vale", BOOTS, FIRST)
+        local at = time()
+        wow.message("Seren Vale", "RAID", "E", 0, "Ilsa Marrow", 280003, at, THORNS, "n" .. FIRST, 0, "")
+        award("Seren Vale", BOOTS, "Ilsa Marrow", at)
+        wow.wait(5)
+        if how ~= "never received" then wow.receives("Ilsa Marrow", BOOTS) end
+        wow.wait(5)
+        wow.message("Seren Vale", "RAID", "U", 280003, "Ilsa Marrow", at)
+        wow.message("Seren Vale", "RAID", "LU", "Noctis", 280003, "Ilsa Marrow", at)
+        eq(lines(), "Footpads of the Sisterhood: Waiting for the loot master")
+        wow.wait(60)
+        if how == "another raid" then
+            leave()
+            join()
+        end
+        report("Seren Vale", BOOTS, SECOND)
+        wow.wait(5)
+        wow.receives("Ilsa Marrow", BOOTS)
+        local text = lines()
+        assert(text:find("Sisterhood: Ilsa Marrow", 1, true), how .. "\n" .. text)
+        eq(#rows(), how == "another raid" and 1 or 2)
+    end
+end)
+
 test("drops: loot chat about an awarded copy isn't a second copy handed out", function()
     for _, chatFirst in ipairs({ false, true }) do
         raid()
@@ -427,7 +693,7 @@ test("drops: raiders from another guild hear of awards made before they came, an
     hello("Ilsa Marrow", "")
     wow.wait(8)
     eq(#said("E"), ended + 1)
-    eq(table.concat(said("E")[ended + 1], "|"), "E|0|Ilsa Marrow|280003|" .. first.at)
+    eq(table.concat(said("E")[ended + 1], "|", 1, 7), ("E|0|Ilsa Marrow|280003|%d|3347|n250085"):format(first.at))
     -- Changed: at once, and to everyone.
     local undone = #said("U")
     local second = ns.ChangeAward(first, "Seren Vale")
@@ -583,6 +849,29 @@ test("drops: a token is had by the piece of the spec it's best for, not another 
     -- The token itself in the bags will do for any of them.
     wow.owned = { [279025] = 1 }
     eq(ns.BisWanted(279025), "have")
+end)
+
+test("drops: the spec that goes with the bid is the one still without the token's piece", function()
+    local TOKEN = wow.link(279025, "Corrupted Chestguard of the Sentinel", 4)
+    local ns = raid()
+    wow.player.class = "PALADIN"
+    ns.SetBisSpecs({ "protection", "retribution" })
+    local function bid(sid)
+        wow.message("Seren Vale", "RAID", "S", sid, 279025, "council", 30, "Seren Vale", "Seren Vale", TOKEN, "k", "", "gc")
+        local bis = NoctisLootCouncilPopup.bis:GetText()
+        NoctisLootCouncilPopup.ms:Click()
+        local b = wow.messages("B")
+        return bis, b[#b][9]
+    end
+    local bis, tab = bid(7)
+    eq(bis, "Best in slot for your spec (Protection, Retribution)")
+    eq(tab, "2")
+    wow.owned[280941] = 1 -- Protection's piece of it
+    bis, tab = bid(8)
+    eq(bis, "Best in slot for your spec (Retribution)")
+    eq(tab, "3")
+    wow.owned[279025] = 1
+    eq(select(2, bid(9)), "2")
 end)
 
 test("drops: the pop-up follows a change of spec, and keeps what's been filled in", function()

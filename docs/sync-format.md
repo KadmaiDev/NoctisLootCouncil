@@ -44,7 +44,7 @@ Fields the companion uses (others may exist; ignore them):
 | `drops` | list of `{ id, at, src, inst, n, guild }` | each sighting that added to `seen`: item ID, unix time, source (as in `from`, may be missing), instance, copies, and whose raid it was (`guild`, see below; may be missing) |
 | `got` | list of `{ id, who, class, at, inst, guild }` | who the game's loot chat said received a raid drop: item ID, "First Last", class file name (may be missing), unix time, instance (missing in files from before addon 0.1.7) |
 | `log` | list of awards, oldest first | see below |
-| `undone` | list of `{ id, who, at }` | awards taken back with `/nlc undo`, or whose winner was changed (addon 1.8 on: the old award is taken back, and a new one, from a second or so later, is in `log`): the item ID, winner and time of the award as it was in `log` (missing in files from before 2026-10-29) |
+| `undone` | list of `{ id, who, at }` | awards taken back with `/nlc undo`, or whose winner was changed (addon 1.8 on: the old award is taken back, and a new one, from a second or so later, is in `log`): the item ID, winner and time of the award as it was in `log` (missing in files from before 2026-10-29). From 1.9 on each also has `raid`, `since` and `gone`, for the raiders' window; the companion doesn't send them |
 
 An award (`log` entry):
 
@@ -67,6 +67,7 @@ An award (`log` entry):
 | `guild` | string / nil | whose raid it was, by guild name: the guild more than half the group was in, else its leader's (addon 1.1.0 on; missing when the game didn't say, and on awards another addon made) |
 | `heard` | number / nil | when this addon heard of an award another one made, by its own clock (addon 1.0.1 on; the companion doesn't send it) |
 | `raid` | number / nil | which raid it was made in, by a number only this saved file knows (addon 1.9.0 on; the companion doesn't send it) |
+| `src` | table / nil | for an award another addon made: the drop it was of, as that addon told it: `{ enc, body, at, killed }` (addon 1.9.0 on; the companion doesn't send it) |
 
 Since addon 0.1.8 the addons in a raid share their awards and `undone` entries (`addon/Share.lua`), so
 `log` holds the whole guild's awards of the night on every PC that was there, each with the winner, item

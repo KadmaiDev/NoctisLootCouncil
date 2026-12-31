@@ -23,7 +23,6 @@ local DONE_FOR = 300      -- and one handed out this long
 local CLOSE_AFTER = 60    -- the window closes this long after the last one is
 local QUIET = 180         -- a roll or council whose loot master has gone silent, after its time was up
 local NO_CLOCK = 600      -- or with no clock running
-local CLOCKS = 3600       -- how far another PC's clock may be off ours
 
 local frame
 local rows = {}
@@ -32,7 +31,8 @@ local known = {}          -- [drop] = true once the window has opened for it: cl
                           -- Not one that's been handed out: taken back and started again, it's news
 local later, fighting = false, false -- to open once the fight is over; a boss is being fought
 local extras = {}         -- items the loot master started that aren't among tonight's drops: { id, link, n, at,
-                          -- had = the copies of that item that were, plain = winners without an award to go by }
+                          -- had = the copies of that item that were, plain = winners without an award to go by,
+                          -- srcs = the drops its awards were said to be of }
 local won = {}            -- [drop or extra] = true: started, and somebody has won it (it may be taken back again)
 
 ---------------------------------------------------------------------------
@@ -69,9 +69,10 @@ end
 
 -- Who has what, where no award says so: a loot master without the addon hands things out without a word,
 -- but loot chat tells who received them (Discovery.lua). The loot master holding it isn't handing it out.
--- Each line of chat is one copy. One that an award accounts for, standing or taken back since, says
--- nothing more; the rest go to the oldest drops with a copy left. drop -> { { who, at }, ... }.
-local function Received(drops, handed)
+-- Each line of chat is one copy. One that an award accounts for says nothing more: one of these drops', one of
+-- a drop that isn't here (spare), or one taken back, by what was received while it stood. The rest go to the
+-- oldest drops with a copy left. drop -> { { who, at }, ... }.
+local function Received(drops, handed, spare)
     local out, pool, from = {}, {}, nil
     for _, drop in ipairs(drops) do
         out[drop], pool[drop.id] = {}, {}
@@ -90,16 +91,19 @@ local function Received(drops, handed)
             lines[#lines + 1] = { who = g.who, at = g.at, key = key }
         end
     end
-    local function Accounted(id, who, since)
+    local function Accounted(id, who, since, till)
         local lines, key = pool[id] or {}, ns.NameKey(who)
         for i, g in ipairs(lines) do
-            if g.key == key and g.at >= since - 5 then table.remove(lines, i) return end
+            if g.key == key and g.at >= since - 5 and (not till or g.at <= till) then table.remove(lines, i) return end
         end
     end
     for _, drop in ipairs(drops) do
         for _, e in ipairs(handed[drop] or {}) do Accounted(drop.id, e.who, drop.at) end
     end
-    for _, e in ipairs(ns.TakenBack(from - CLOCKS)) do Accounted(e.id, e.who, from) end
+    for _, e in ipairs(spare) do
+        if not e.raid or ns.InRaid(e.raid) then Accounted(e.id, e.who, e.src and e.src.at or e.heard or e.at) end
+    end
+    for _, e in ipairs(ns.TakenBack()) do Accounted(e.id, e.who, e.since, e.till) end
     for _, drop in ipairs(drops) do
         local lines, left, i = pool[drop.id], drop.n - #(handed[drop] or {}), 1
         while left > 0 and i <= #lines do
@@ -137,6 +141,12 @@ end
 
 -- The awards of the items that weren't among the drops, from those that fit no drop: extra -> { award, ... }.
 -- They go by the awards as they stand, so one changed or taken back is here as well.
+local function IsExtras(e, x)
+    if x.id ~= e.id or e.raid and not ns.InRaid(e.raid) then return false end
+    if not e.src then return (e.heard or e.at) >= x.at - 5 end
+    for _, src in ipairs(x.srcs) do if ns.IsFrom(e, src) then return true end end
+    return false -- of some other drop, perhaps from before we came
+end
 local function Winners(spare)
     local out = {}
     for _, x in ipairs(extras) do
@@ -145,7 +155,7 @@ local function Winners(spare)
     end
     for _, e in ipairs(spare) do
         for _, x in ipairs(extras) do
-            if x.id == e.id and (e.heard or e.at) >= x.at - 5 and #out[x] < x.n and (not e.raid or e.raid == ns.ThisRaid()) then
+            if #out[x] < x.n and IsExtras(e, x) then
                 out[x][#out[x] + 1] = e
                 break
             end
@@ -197,7 +207,7 @@ local function List()
     for _, drop in ipairs(ns.tonight) do
         if ns.ThisRaids(drop) and Listed(drop) then drops[#drops + 1] = drop end
     end
-    local received = Received(drops, handed)
+    local received = Received(drops, handed, spare)
     for _, drop in ipairs(drops) do
         local got = {}
         for _, e in ipairs(handed[drop] or {}) do got[#got + 1] = e end
@@ -475,7 +485,7 @@ local function RowFor(r)
             return x, #wins[x]
         end
     end
-    local x = { id = r.id, link = r.link, n = r.copies or 1, at = time(), had = Dropped(r.id), plain = {} }
+    local x = { id = r.id, link = r.link, n = r.copies or 1, at = time(), had = Dropped(r.id), plain = {}, srcs = {} }
     extras[#extras + 1] = x
     return x, 0
 end
@@ -533,7 +543,7 @@ ns.OnMessage("H", function(m, sid, id, left)
     Start(m, r)
 end)
 
-ns.OnMessage("E", function(m, sid, winner, id, at)
+ns.OnMessage("E", function(m, sid, winner, id, at, enc, body, age, since)
     local r = running[m.key]
     if not r or r.sid ~= tonumber(sid) then return end
     if winner and winner ~= "" then
@@ -541,6 +551,8 @@ ns.OnMessage("E", function(m, sid, winner, id, at)
         won[x], r.winners = true, r.winners + 1
         if x.plain then -- not a drop's row
             x.n = r.winners -- of a roll for several, no more than rolled for it
+            local src = ns.SourceOf(enc, body, age, since)
+            if src then src.id, x.srcs[#x.srcs + 1] = x.id, src end
             -- An older addon's end names no award.
             if not tonumber(id) or not tonumber(at) then x.plain[#x.plain + 1] = { who = winner, id = r.id, at = time() } end
         end

@@ -58,7 +58,7 @@ test("an award goes to the whole raid, with everything the bot wants to know", f
     local sent = shared(ns, "LA")
     eq(#sent, 1)
     eq(table.concat(sent[1], "/"), table.concat({ "LA", "Noctis", "18000", SASH, "Vespera Ashward", "WARLOCK", tostring(e.at),
-        "ms", "40", "", "Molten Core", "Lucifron", "1", "0", "", "Kadmai Moonwhisper" }, "/"))
+        "ms", "40", "", "Molten Core", "Lucifron", "1", "0", "", "Kadmai Moonwhisper", "", "", "", "", "1" }, "/"))
     eq(#ns.db.log, 1, "our own message coming back adds nothing")
     eq(e.by, nil)
 end)

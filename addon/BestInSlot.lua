@@ -261,13 +261,13 @@ local function Have(id)
     return Plain(n) and type(n) == "number" and n or 0
 end
 
--- The names of our specs an item is that good for and that don't have it yet; nil if we have it. A tier
+-- The names of our specs an item is that good for and that don't have it yet, and the talent tab of the first; nil if we have it. A tier
 -- token is had by a spec that has one of the pieces it's traded for: one as good for that very spec,
 -- another spec's is no use to it.
 local function Lacking(item, how)
     local id = type(item) == "number" and item or ns.ItemID(item)
     if not id or Have(id) > 0 then return nil end
-    local pieces, names = ns.TOKEN_PIECES[id] or {}, {}
+    local pieces, names, tab = ns.TOKEN_PIECES[id] or {}, {}, nil
     for _, e in ipairs(Entries(id) or {}) do
         if e.how == how and (ns.BisSpecs() or {})[e.spec] then
             local has = false
@@ -276,10 +276,13 @@ local function Lacking(item, how)
                     has = has or p.spec == e.spec and RANK[p.how] <= RANK[how] and Have(piece) > 0
                 end
             end
-            if not has then names[#names + 1] = e.note and e.name .. " " .. e.note or e.name end
+            if not has then
+                names[#names + 1] = e.note and e.name .. " " .. e.note or e.name
+                tab = tab or e.tab
+            end
         end
     end
-    return #names > 0 and concat(names, ", ") or nil
+    if #names > 0 then return concat(names, ", "), tab end
 end
 
 -- What an item is to our own specs, for the gold: "bis" if it's their best and we don't have it, "some"
@@ -296,14 +299,18 @@ function ns.BisWanted(item)
     return not lacking and "have" or how == "b" and "bis" or "some", lacking or names
 end
 
--- The talent tab the council is told is ours: the spec this item is best for, of those we picked, else the
--- talents' if it's one of them, else the first we picked; the talents' if we haven't.
+-- The talent tab the council is told is ours: the spec this item is best for, of those we picked (one that
+-- hasn't got it yet, if any), else the talents' if it's one of them, else the first we picked; the talents'
+-- if we haven't.
 function ns.MyTab(item)
     local ours, picked = ns.BisSpecs()
     local tab = ns.TalentTab()
     if not picked then return tab end
-    local _, _, best = ForUs(item, true)
-    if best then return best end
+    local how, _, best = ForUs(item, true)
+    if best then
+        local _, lacking = Lacking(item, how)
+        return lacking or best
+    end
     local first
     for _, s in ipairs(ns.MySpecs()) do
         if ours[s.spec] then

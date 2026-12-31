@@ -204,12 +204,12 @@ end
 
 local function Work()
     local m = queue[1]
-    while m and (time() > m.at + GIVE_UP or not GroupChannel()) do
+    while m and (time() > m.at + GIVE_UP or not GroupChannel() or m.raid and not ns.InRaid(m.raid)) do
         table.remove(queue, 1)
         m = queue[1]
     end
     if not m then sending = false return end
-    m.parts = m.parts or Parts(m.text)
+    if m.next == 1 then m.parts = Parts(m.make and ns.Encode(m.kind, m.make()) or m.text) end
     local wait = AGAIN
     if Raw(m.parts[m.next], GroupChannel(), nil, LATER) then
         wait = EVERY
@@ -220,17 +220,24 @@ local function Work()
 end
 
 -- Sends this to the whole group when its turn comes. key names it: one still waiting under the
--- same key is replaced.
-function ns.SendLater(key, kind, ...)
+-- same key is replaced. Instead of the fields it may be given a function that returns them, which is
+-- asked when the message goes: for what's said in seconds ago.
+local function Queue(raid, key, kind, ...)
     if ns.previewing or not GroupChannel() or not (C_Timer and C_Timer.After) then return end
     ns.DropLater(key)
     if #queue >= QUEUE_MAX then return end
-    queue[#queue + 1] = { key = key, text = ns.Encode(kind, ...), at = time(), next = 1 }
+    local make = type((...)) == "function" and (...) or nil
+    queue[#queue + 1] = { key = key, kind = kind, make = make, text = not make and ns.Encode(kind, ...) or nil,
+        raid = raid, at = time(), next = 1 }
     if not sending then
         sending = true
         C_Timer.After(0, Work)
     end
 end
+function ns.SendLater(key, kind, ...) Queue(nil, key, kind, ...) end
+
+-- The same for what's this raid's business alone: forgotten if we're in another one by then.
+function ns.SendInRaid(key, kind, ...) Queue(ns.ThisRaid(), key, kind, ...) end
 
 -- Forgets a waiting message (someone else has said it), unless part of it has gone already.
 function ns.DropLater(key)

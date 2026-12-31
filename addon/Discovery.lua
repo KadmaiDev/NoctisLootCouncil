@@ -76,27 +76,51 @@ for boss, npcs in pairs({
 end
 
 -- The raid we're in, from joining a group to leaving it: { id = a number no other raid on this account
--- has, kills = { { id = encounter ID, at = time() }, ... } }. Tonight's rows and awards carry the number,
--- so nothing of one raid is taken for the next one's. Kept in the saved file (db.raids, by character),
--- since a /reload doesn't take us out of it.
-local this = { id = 0, kills = {} }
+-- has, kills = { { id = encounter ID, at = time() }, ... }, who = { [name key] = true } of everyone who has
+-- been in it, past = the last few raids before it that killed anything }. Tonight's rows and awards carry
+-- the number, so nothing of one raid is taken for the next one's. Kept in the saved file (db.raids, by
+-- character), since a /reload doesn't take us out of it.
+local this = { id = 0, kills = {}, who = {}, past = {} }
+local became = {}    -- [number] = the raid it turned out to be (ns.BackInRaid)
+local PAST = 3
 local function NewRaid()
     local db, me = ns.db, ns.NameKey(ns.PlayerName())
     if not db or not me then return end
+    local past = this.past
+    if #this.kills > 0 then
+        table.insert(past, 1, { id = this.id, kills = this.kills, who = this.who })
+        past[PAST + 1] = nil
+    end
     db.raidCount = (db.raidCount or 0) + 1
-    this = { id = db.raidCount, kills = {} }
+    this = { id = db.raidCount, kills = {}, who = {}, past = past }
     db.raids = db.raids or {}
     db.raids[me] = this
+end
+
+-- The others in the group, by name key.
+local function Others()
+    local out, me = {}, ns.NameKey(ns.PlayerName())
+    for _, m in ipairs(ns.GroupMembers()) do
+        if m.key and m.key ~= me then out[#out + 1] = m.key end
+    end
+    return out
+end
+local function NoteWho()
+    if ns.previewing or not ns.db then return end
+    for _, key in ipairs(Others()) do this.who[key] = true end
 end
 
 -- This raid's drops, to know whose raid a received one dropped in: { { drop = its entry in db.drops,
 -- got = copies received }, ... }. Session only, and forgotten on leaving the group, so another
 -- character's or another raid's drop is never taken for this one's. So is the last boss kill.
 local dropped = {}
-local before = {}    -- [row of ns.tonight] = the copies we'd seen ourselves, for those from before the login or /reload
+local before = {}    -- [row of ns.tonight] = the copies we'd seen ourselves before the login or /reload
 local alone = false
 local function Alone()
-    if not IsInGroup or IsInGroup() then alone = false return end
+    if not IsInGroup or IsInGroup() then
+        alone = false
+        return NoteWho()
+    end
     if alone then return end
     alone, dropped, kill = true, {}, nil
     NewRaid()
@@ -107,6 +131,9 @@ ns.On("PLAYER_ENTERING_WORLD", function(login, reload)
 end)
 
 function ns.ThisRaid() return this.id end
+
+-- Whether that's the number of the raid we're in, or was.
+function ns.InRaid(id) return (became[id] or id) == this.id end
 
 -- Whether a row of ns.tonight is from the raid we're in now.
 function ns.ThisRaids(drop) return drop.raid == nil or drop.raid == this.id end
@@ -132,14 +159,30 @@ function ns.NoteKill(id, at)
     return at
 end
 
--- We're back in a raid we'd left, not in another one: it's told of a kill that raid saw. What has been
--- noted since is that raid's too.
-function ns.BackInRaid(id)
-    local was = this.id
-    for _, list in ipairs({ ns.tonight, ns.db.log, ns.PromisedAwards() }) do
-        for _, e in ipairs(list) do if e.raid == was then e.raid = id end end
+-- Are we back in a raid we'd left, not in another one? Two groups can kill the same boss at the same
+-- moment, so it takes more than word of a kill that raid saw: it's from somebody who was in it with us, and
+-- so were more than half of those we're with now. What has been noted since is that raid's too then.
+function ns.BackInRaid(id, at, from)
+    if #this.past == 0 then return false end
+    local found, others = nil, Others()
+    for i, r in ipairs(this.past) do
+        local there, kill = 0, false
+        for _, key in ipairs(others) do if r.who[key] then there = there + 1 end end
+        for _, k in ipairs(r.kills) do kill = kill or k.id == id and k.at - at <= 5 and at - k.at <= 5 end
+        if kill and r.who[from] and there * 2 > #others then found = i break end
     end
-    this.id = id
+    if not found then return false end
+    local r, was = table.remove(this.past, found), this.id
+    became[was] = r.id
+    for old, new in pairs(became) do if new == was then became[old] = r.id end end
+    for _, list in ipairs({ ns.tonight, ns.db.log, ns.db.undone, ns.db.promised and ns.db.promised[ns.NameKey(ns.PlayerName())] or {} }) do
+        for _, e in ipairs(list) do if e.raid == was then e.raid = r.id end end
+    end
+    this.id = r.id
+    for key in pairs(r.who) do this.who[key] = true end
+    for _, k in ipairs(r.kills) do ns.NoteKill(k.id, k.at) end
+    ns.MergeDrops()
+    return true
 end
 
 function ns.MinQuality() return ns.db.minQuality or DEFAULT_QUALITY end
@@ -285,15 +328,13 @@ end
 -- { id, link, boss, n = copies, at = time(), new = true if first seen, guild = whose raid it was,
 -- guid = the corpse, enc = the boss's encounter ID, killed = when that boss died (nil if we can't tell),
 -- body = "n<npcID>"|"o<objectID>", own = the copies we've seen ourselves, by = who saw it if we haven't,
--- raid = which raid (ns.ThisRaid), loose = true if the game never said where it's from (Seen.lua) }.
+-- raid = which raid (ns.ThisRaid), told = the copies the raid has been told of, loose = true if the game
+-- never said where it's from (all three Seen.lua) }.
 -- From login on it's this character's list in the saved file (db.tonight), so a /reload in the
 -- middle of a raid doesn't empty the window.
 ns.tonight = {}
 
 local function RowKey(killKey, body, itemID) return killKey .. ":" .. (body or "") .. ":" .. itemID end
-
--- The copies of a row we'd seen ourselves before the login or /reload, which the raid has been told of.
-function ns.FromBefore(drop) return before[drop] or 0 end
 
 -- The encounter ID a source stands for, and the boss a body or (from 1.8.0's saves, which have no more) a
 -- boss's name does.
@@ -321,8 +362,12 @@ ns.On("PLAYER_LOGIN", function()
     db.tonight, ns.tonight = saved, saved[me]
     if db.raids and db.raids[me] then
         this = db.raids[me]
-        for i = #this.kills, 1, -1 do
-            if this.kills[i].at < since then table.remove(this.kills, i) end
+        for i = #this.past, 0, -1 do
+            local r = this.past[i] or this
+            for j = #r.kills, 1, -1 do
+                if r.kills[j].at < since then table.remove(r.kills, j) end
+            end
+            if i > 0 and #r.kills == 0 then table.remove(this.past, i) end
         end
     else
         NewRaid()

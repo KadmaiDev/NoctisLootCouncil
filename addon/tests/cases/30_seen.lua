@@ -268,7 +268,9 @@ end)
 
 test("seen: a damaged save is repaired", function()
     local ns = start({ tonight = { ["kadmai moonwhisper"] = { { id = 280001, link = DAGGER, n = 1, at = 1789999990, enc = "x", body = 5, own = "1", by = {} } } },
-        promised = { ["kadmai moonwhisper"] = { { id = 1 }, 5, { id = 280001, who = "Ilsa Marrow", at = 1789999995, key = "k", x = 1 } }, [5] = 5 },
+        promised = { ["kadmai moonwhisper"] = { { id = 1 }, 5, { id = 280001, who = "Ilsa Marrow", at = 1789999995, key = "k", x = 1 },
+            { id = 280001, who = "Ilsa Marrow", at = 1789999995, key = "280001|ilsa marrow|1789999990", raid = "x", gone = true, src = 5 } }, [5] = 5 },
+        raids = { ["kadmai moonwhisper"] = { id = 3, kills = 5, who = { 5, x = true }, past = { 5, { id = 2 }, { id = 1, kills = { { id = THORNS, at = 5 } }, who = "x" } } }, x = 5 },
         bisSpecs = { ["kadmai moonwhisper"] = { "survival", 5 }, x = 5 }, raidLootAt = { x = 5 }, raidLootOff = "yes" })
     eq(#ns.tonight, 1)
     eq(ns.tonight[1].by, nil)
@@ -278,6 +280,16 @@ test("seen: a damaged save is repaired", function()
     eq(ns.db.bisSpecs.x, nil)
     eq(ns.db.raidLootAt, nil)
     eq(ns.db.raidLootOff, nil)
+    eq(ns.PromisedAwards()[1].src, nil)
+    -- And what's left does for a hello, and for coming and going.
+    wow.raid({ SEREN, ILSA })
+    wow.fire("GROUP_ROSTER_UPDATE")
+    wow.wait(15)
+    assert(#wow.messages("LH") > 0 or #wow.addon > 0)
+    wow.group, wow.inRaid = {}, false
+    wow.fire("GROUP_ROSTER_UPDATE")
+    wow.raid({ SEREN, ILSA })
+    wow.fire("GROUP_ROSTER_UPDATE")
 end)
 
 test("seen: what dropped before a login into another raid isn't told to that one", function()

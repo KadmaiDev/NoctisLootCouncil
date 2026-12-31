@@ -6,7 +6,9 @@
 -- council award, as it does in Discord's #loot-log; nobody else's bid does.)
 --
 -- All of it is raid-wide (ns.SendLater, Comms.lua) and nothing that decides loot waits for it:
---   LA  guild, id, link, who, class, at, how, roll, note, inst, boss, nms, nos, tags, by: an award
+--   LA  guild, id, link, who, class, at, how, roll, note, inst, boss, nms, nos, tags, by, and from 1.9 on
+--       the drop it's of (enc, body, seconds since it was seen, seconds since the boss died: ns.SourceFields,
+--       Seen.lua) and "1" if it's of the raid it's sent in: an award
 --   LU  guild, id, who, at: one taken back
 --   LH  guild, wants, has, "id:at,id:at...", version, "id:at,id:at...": hello: the decisions we've
 --       applied (empty if we've no use for any), the ones our companion app fetched, tonight's awards we
@@ -16,7 +18,8 @@
 --   LD  guild, at, "18000cWarlock priority", "16866r", "17109n"...: decisions
 --
 -- Raiders from other guilds have no part in the log, but their windows show who has what (RaidLoot.lua):
--- they go by the E at the end of each roll or council, which names the award, and by
+-- they go by the E at the end of each roll or council, which names the award and (1.9 on) the drop it's
+-- of (sid, who, id, at, and the drop's four fields as in LA; sid 0 for one without a roll), and by
 --   U   id, who, at: that award was taken back (1.9 on). At once, and to everyone.
 -- After a hello from one of them, the E of each award they lack is said again.
 --
@@ -80,8 +83,19 @@ end
 -- Awards
 ---------------------------------------------------------------------------
 local function SendAward(guild, e)
-    ns.SendLater("LA" .. Key(e.id, e.who, e.at), "LA", guild, e.id, e.link, e.who, e.class, e.at, e.how, e.roll,
-        e.note, e.inst, e.boss, e.nms, e.nos, e.tags, e.by or ns.PlayerName())
+    ns.SendLater("LA" .. Key(e.id, e.who, e.at), "LA", function()
+        local enc, body, age, since = ns.SourceFields(ns.AwardSource(e))
+        return guild, e.id, e.link, e.who, e.class, e.at, e.how, e.roll, e.note, e.inst, e.boss, e.nms, e.nos, e.tags,
+            e.by or ns.PlayerName(), enc, body, age, since, e.raid and ns.InRaid(e.raid) and 1 or ""
+    end)
+end
+
+-- That this is awarded, at once and to everyone, at the end of its roll or council (sid) or without one (0):
+-- the award itself is queued, and until it has come that copy is taken. One of an earlier raid's isn't this
+-- raid's business, but a roll or council has to end.
+function ns.SayAward(sid, e)
+    if sid == 0 and e.raid and not ns.InRaid(e.raid) then return end
+    ns.Broadcast("E", sid, e.who, e.id, e.at, ns.SourceFields(ns.AwardSource(e)))
 end
 
 local function SendUndo(guild, e)
@@ -95,13 +109,20 @@ end
 
 -- That an award was taken back, for those who only have its E.
 local function SendTakenBack(e)
-    ns.SendLater("U" .. Key(e.id, e.who, e.at), "U", e.id, e.who, e.at)
+    ns.SendInRaid("U" .. Key(e.id, e.who, e.at), "U", e.id, e.who, e.at)
+end
+
+-- The entry of db.undone for an award: what the bot takes it back by, and for the raiders' window (RaidLoot.lua)
+-- its raid, and since and until when, by our clock, the winner may have received it.
+function ns.Undone(e)
+    local src = ns.AwardSource(e)
+    return { id = e.id, who = e.who, at = e.at, raid = e.raid, since = src and src.at or e.heard or e.at, gone = time() }
 end
 
 function ns.ShareUndo(e)
     local key = Key(e.id, e.who, e.at)
     ns.DropLater("E" .. key) -- nobody needs to hear of it any more
-    if not ns.Broadcast("U", e.id, e.who, e.at) then SendTakenBack(e) end
+    if (not e.raid or ns.InRaid(e.raid)) and not ns.Broadcast("U", e.id, e.who, e.at) then SendTakenBack(e) end
     local guild = MyGuild()
     if not guild then return end
     ns.DropLater("LA" .. key)
@@ -109,10 +130,10 @@ function ns.ShareUndo(e)
 end
 
 -- What another loot master's addon has said it awarded (in its E, Rolls.lua and Council.lua) and the
--- award itself hasn't come for yet: { id, who, at = when we heard, key, raid, gone }. The award is queued
+-- award itself hasn't come for yet: { id, who, at = when we heard, key, raid, src, gone }. The award is queued
 -- behind other messages and may take minutes, and that copy isn't anyone else's to hand out meanwhile. It
 -- goes when the award comes. In another guild's raid that never does, so they're kept over a /reload, for
--- the night. One taken back is kept as well (gone = true), or an E that was late would bring it back.
+-- the night. One taken back is kept as well (gone = when), or an E that was late would bring it back.
 local promised = {}
 ns.On("PLAYER_LOGIN", function()
     local me = ns.NameKey(ns.PlayerName())
@@ -132,15 +153,17 @@ function ns.PromisedAwards()
     return out
 end
 
--- The awards taken back since then, by everything we've been told: { id, who }.
-function ns.TakenBack(since)
-    local out = {}
-    for _, p in ipairs(ns.previewing and {} or promised) do
-        if p.gone and p.at >= since then out[#out + 1] = p end
+-- This raid's awards that were taken back, by everything we've been told, each once: { id, who, since, till },
+-- the times it stood by our clock.
+function ns.TakenBack()
+    local out, seen = {}, {}
+    local function Add(u, key, since)
+        if not (u.raid and ns.InRaid(u.raid) and u.gone and since) or seen[key] then return end
+        seen[key] = true
+        out[#out + 1] = { id = u.id, who = u.who, since = since, till = u.gone }
     end
-    for _, u in ipairs(ns.db.undone) do
-        if u.at >= since then out[#out + 1] = u end
-    end
+    for _, p in ipairs(ns.previewing and {} or promised) do Add(p, p.key, p.src and p.src.at or p.at) end
+    for _, u in ipairs(ns.db.undone) do Add(u, Key(u.id, u.who, u.at), u.since) end
     return out
 end
 
@@ -154,26 +177,26 @@ function ns.AwardPromised(id, who, at)
     return false
 end
 
--- Returns when we first heard of it and in which raid, if we had.
+-- Returns what we'd heard of it, if we had: no longer waited for.
 local function Settled(key)
     for i = #promised, 1, -1 do
         if promised[i].key == key and not promised[i].gone then
             local p = table.remove(promised, i)
             Refresh()
-            return p.at, p.raid
+            return p
         end
     end
 end
 
 local function Text(s) return s ~= nil and s ~= "" and #s <= TEXT_MAX and s or nil end
 
-ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note, inst, boss, nms, nos, tags, by)
+ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note, inst, boss, nms, nos, tags, by, enc, body, age, since, here)
     if not Ours(guild, m) or not ns.MayRunLoot(m.unit) then return end
     id, at, who = tonumber(id), tonumber(at), Text(who)
     if not id or not who or not HOW[how] or not InTime(at, OLDEST) then return end
     local key = Key(id, who, at)
     heard["LA" .. key] = time()
-    local since, raid = Settled(key)
+    local p = Settled(key) or {}
     if m.unit ~= "player" then ns.DropLater("LA" .. key) end
     local log = ns.db.log
     if Find(log, key) or Find(ns.db.undone, key) then return end
@@ -183,7 +206,8 @@ ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note,
     while n > 0 and log[n].at > at do n = n - 1 end -- the log is in time order
     table.insert(log, n + 1, { id = id, link = Text(link), who = who, class = Text(class), at = at, how = how,
         roll = tonumber(roll), note = Text(note), inst = Text(inst), boss = Text(boss), nms = tonumber(nms),
-        nos = tonumber(nos), tags = Text(tags), by = by, heard = by and since, raid = raid })
+        nos = tonumber(nos), tags = Text(tags), by = by, heard = by and p.at, raid = p.raid or here == "1" and ns.ThisRaid() or nil,
+        src = p.src or ns.SourceOf(enc, body, age, since) })
     Refresh()
 end)
 
@@ -193,12 +217,12 @@ ns.OnMessage("LU", function(m, guild, id, who, at)
     if not id or not who or not InTime(at, OLDEST) then return end
     local key = Key(id, who, at)
     heard["LU" .. key] = time()
-    Settled(key)
+    local p = Settled(key)
     if m.unit ~= "player" then ns.DropLater("LU" .. key) end
     ns.DropLater("LA" .. key)
     local undone, i = ns.db.undone, Find(ns.db.log, key)
-    if i then table.remove(ns.db.log, i) end
-    if not Find(undone, key) then undone[#undone + 1] = { id = id, who = who, at = at } end
+    local e = i and table.remove(ns.db.log, i) or { id = id, who = who, at = at, raid = p and p.raid, heard = p and p.at, src = p and p.src }
+    if not Find(undone, key) then undone[#undone + 1] = ns.Undone(e) end
     if i then Refresh() end
 end)
 
@@ -212,28 +236,31 @@ ns.OnMessage("U", function(m, id, who, at)
     ns.DropLater("E" .. key)
     for _, p in ipairs(promised) do
         if p.key == key then
-            if not p.gone then p.gone = true Refresh() end
+            if not p.gone then p.gone = time() Refresh() end
             return
         end
     end
-    promised[#promised + 1] = { id = id, who = who, at = time(), key = key, gone = true }
+    promised[#promised + 1] = { id = id, who = who, at = time(), key = key, gone = time() }
 end)
 
-ns.OnMessage("E", function(m, _, winner, id, at)
+ns.OnMessage("E", function(m, _, winner, id, at, enc, body, age, since)
     winner, id, at = Text(winner), tonumber(id), tonumber(at)
     if ns.previewing or not ns.db or not winner or not id or not at or not ns.MayRunLoot(m.unit) then return end -- called off, or an older addon
     local key = Key(id, winner, at)
     heard["E" .. key] = time()
     if m.unit == "player" or m.key == ns.NameKey(ns.PlayerName()) then return end
-    local i = Find(ns.db.log, key)
+    local i, src = Find(ns.db.log, key), ns.SourceOf(enc, body, age, since)
     if i then -- the award was here first
         local e = ns.db.log[i]
-        if e.by and not e.heard then e.heard, e.raid = time(), e.raid or ns.ThisRaid() Refresh() end
+        if e.by and not e.heard then
+            e.heard, e.raid, e.src = time(), e.raid or ns.ThisRaid(), e.src or src
+            Refresh()
+        end
         return
     end
     if Find(ns.db.undone, key) then return end
     for _, p in ipairs(promised) do if p.key == key then return end end
-    promised[#promised + 1] = { id = id, who = winner, at = time(), key = key, raid = ns.ThisRaid() }
+    promised[#promised + 1] = { id = id, who = winner, at = time(), key = key, raid = ns.ThisRaid(), src = src }
     Refresh()
 end)
 
@@ -378,11 +405,11 @@ local function HelloSoon(least, most)
     C_Timer.After(wait, Hello)
 end
 
--- Sends what's asked for after a moment, unless it has gone over the raid since.
+-- Sends what's asked for after a moment, unless it has gone over the raid since, or we've left that raid.
 local function Answer(what, send)
-    local asked = time()
+    local asked, raid = time(), ns.ThisRaid()
     C_Timer.After(1 + random() * 4, function()
-        if ns.previewing or (heard[what] or 0) > asked then return end
+        if ns.previewing or (heard[what] or 0) > asked or not ns.InRaid(raid) then return end
         send()
     end)
 end
@@ -409,7 +436,8 @@ local function AnswerWaiting(waiting, guest)
             if e.how and not waiting[e.id .. ":" .. e.at] then -- not one we've only been told of ourselves
                 local key = Key(e.id, e.who, e.at)
                 Answer("E" .. key, function()
-                    if Find(ns.db.log, key) then ns.SendLater("E" .. key, "E", 0, e.who, e.id, e.at) end
+                    if not Find(ns.db.log, key) then return end
+                    ns.SendInRaid("E" .. key, "E", function() return 0, e.who, e.id, e.at, ns.SourceFields(drop) end)
                 end)
             end
         end

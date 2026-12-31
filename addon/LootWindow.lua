@@ -92,6 +92,14 @@ local function Handed(since)
         if x ~= y then return x < y end
         return order[a] < order[b]
     end)
+    -- Where we've been told which drop it's of, it's of that one or of none here.
+    for _, e in ipairs(loose) do
+        local got = e.src and spare
+        for _, drop in ipairs(e.src and list or {}) do
+            if #out[drop] < drop.n and ns.IsFrom(e, drop) then got = out[drop] break end
+        end
+        if got then got[#got + 1] = e end
+    end
     local function Fits(e, ours)
         local best
         for _, drop in ipairs(list) do
@@ -104,9 +112,11 @@ local function Handed(since)
         return best
     end
     for _, e in ipairs(loose) do
-        local best = Fits(e, true) or Fits(e)
-        local got = best and out[best] or spare
-        got[#got + 1] = e
+        if not e.src then
+            local best = Fits(e, true) or Fits(e)
+            local got = best and out[best] or spare
+            got[#got + 1] = e
+        end
     end
     return out, spare
 end
