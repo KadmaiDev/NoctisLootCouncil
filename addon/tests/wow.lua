@@ -517,6 +517,7 @@ function M.load(files, addonName)
     function frameMethods:SetColorTexture(r, g, b, a) self.colour = { r, g, b, a or 1 } end
     function frameMethods:SetVertexColor(r, g, b, a) self.vertex = { r, g, b, a or 1 } end
     function frameMethods:SetTextColor(r, g, b, a) self.textColour = { r, g, b, a or 1 } end
+    function frameMethods:SetShadowColor(r, g, b, a) self.shadow = { r, g, b, a or 1 } end
     function frameMethods:SetTexture(t) self.texture = t end
     function frameMethods:SetJustifyH(j) self.justify = j end
     function frameMethods:SetWordWrap(on) self.wrap = on end

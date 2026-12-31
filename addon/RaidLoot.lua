@@ -209,6 +209,7 @@ local function CreateRow(i)
     row.tag.label = ns.Label(row.tag, "GameFontHighlightSmall", ns.C.ink)
     row.tag.label:SetPoint("CENTER", row.tag, "CENTER", 0, 0)
     row.tag.label:SetText(L["YOUR BiS"])
+    ns.FlatText(row.tag.label)
     row.gold = ns.GoldFrame(row)
     row.bar = ns.Bar(row, INNER - 2)
     row.bar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 1, 1)
@@ -265,6 +266,10 @@ local function Fill(list)
             row.gold:SetShown(gold)
             local left = r.run and r.run.ends and r.run.ends - time()
             row.bar:SetShown(left ~= nil and left > 0)
+            -- Inside the gold frame the time is a white line, clear of the frame's own.
+            row.bar:SetLook(gold and INNER - 16 or INNER - 2, gold and ns.C.white or ns.C.gold)
+            row.bar:ClearAllPoints()
+            row.bar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", gold and 8 or 1, gold and 5 or 1)
             if left and left > 0 then row.bar:Set(left / r.run.total) end
             row:Show()
             y = y - h - GAP

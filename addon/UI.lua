@@ -34,6 +34,13 @@ function ns.SkinText(fs)
     else
         pcall(ElvFont, fs)
     end
+    if fs.flat and fs.SetShadowColor then fs:SetShadowColor(0, 0, 0, 0) end
+end
+
+-- Dark lettering on a light ground: the font's own dark shadow would only smudge it.
+function ns.FlatText(fs)
+    fs.flat = true
+    ns.SkinText(fs)
 end
 
 if EllesmereUI and EllesmereUI.RegisterSkin then
@@ -532,6 +539,11 @@ function ns.Bar(parent, width)
     f.full = Tex(f, "ARTWORK", nil, C.gold)
     f.full:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
     f.full:SetHeight(3)
+    function f:SetLook(w, colour)
+        width = w
+        self:SetWidth(w)
+        self.full:SetColorTexture(colour[1], colour[2], colour[3], 1)
+    end
     function f:Set(part)
         part = max(0, min(1, part))
         self.full:SetShown(part > 0)

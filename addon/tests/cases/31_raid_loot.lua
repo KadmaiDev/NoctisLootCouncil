@@ -233,11 +233,14 @@ test("raid loot: best in slot for our spec, and not had, is in gold on top, in t
     local top = rows()[1]
     eq(top.drop.id, 279484)
     assert(top.tag:IsShown() and top.gold:IsShown())
+    eq(top.tag.label.shadow[4], 0, "dark letters without a dark shadow")
     eq(top.best:GetText(), "Best in slot for Affliction")
     eq(top.fill.colour[1], 0.17)
     assert(not rows()[2].tag:IsShown())
     eq(rows()[2].best:GetText(), "")
     wow.message("Seren Vale", "RAID", "S", 7, SHAWL, "roll", 30, "")
+    eq(rows()[1].bar.full.colour[3], 1, "its time in white, apart from the gold frame")
+    eq(rows()[2].bar.full.colour[3], 0)
     assert(NoctisLootCouncilPopup.gold:IsShown())
     eq(NoctisLootCouncilPopup.bis:GetText(), "Best in slot for your spec (Affliction)")
     -- Once we have it, worn, in our bags or in the bank, there's nothing to shout about.
