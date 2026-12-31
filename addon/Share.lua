@@ -8,7 +8,8 @@
 -- All of it is raid-wide (ns.SendLater, Comms.lua) and nothing that decides loot waits for it:
 --   LA  guild, id, link, who, class, at, how, roll, note, inst, boss, nms, nos, tags, by, and from 1.9 on
 --       the drop it's of (enc, body, seconds since it was seen, seconds since the boss died: ns.SourceFields,
---       Seen.lua) and "1" if it's of the raid it's sent in: an award
+--       Seen.lua) and whether it's of the raid it's sent in (1), of another one (0: it's for the log, and says
+--       nothing about this raid's drops) or the sender can't say (""): an award
 --   LU  guild, id, who, at: one taken back
 --   LH  guild, wants, has, "id:at,id:at...", version, "id:at,id:at...": hello: the decisions we've
 --       applied (empty if we've no use for any), the ones our companion app fetched, tonight's awards we
@@ -86,7 +87,7 @@ local function SendAward(guild, e)
     ns.SendLater("LA" .. Key(e.id, e.who, e.at), "LA", function()
         local enc, body, age, since = ns.SourceFields(ns.AwardSource(e))
         return guild, e.id, e.link, e.who, e.class, e.at, e.how, e.roll, e.note, e.inst, e.boss, e.nms, e.nos, e.tags,
-            e.by or ns.PlayerName(), enc, body, age, since, e.raid and ns.InRaid(e.raid) and 1 or ""
+            e.by or ns.PlayerName(), enc, body, age, since, ns.RaidMark(e)
     end)
 end
 
@@ -94,7 +95,7 @@ end
 -- the award itself is queued, and until it has come that copy is taken. One of an earlier raid's isn't this
 -- raid's business, but a roll or council has to end.
 function ns.SayAward(sid, e)
-    if sid == 0 and e.raid and not ns.InRaid(e.raid) then return end
+    if sid == 0 and not ns.MayBeOf(e, ns.ThisRaid()) then return end
     ns.Broadcast("E", sid, e.who, e.id, e.at, ns.SourceFields(ns.AwardSource(e)))
 end
 
@@ -122,7 +123,7 @@ end
 function ns.ShareUndo(e)
     local key = Key(e.id, e.who, e.at)
     ns.DropLater("E" .. key) -- nobody needs to hear of it any more
-    if (not e.raid or ns.InRaid(e.raid)) and not ns.Broadcast("U", e.id, e.who, e.at) then SendTakenBack(e) end
+    if ns.MayBeOf(e, ns.ThisRaid()) and not ns.Broadcast("U", e.id, e.who, e.at) then SendTakenBack(e) end
     local guild = MyGuild()
     if not guild then return end
     ns.DropLater("LA" .. key)
@@ -196,7 +197,7 @@ ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note,
     if not id or not who or not HOW[how] or not InTime(at, OLDEST) then return end
     local key = Key(id, who, at)
     heard["LA" .. key] = time()
-    local p = Settled(key) or {}
+    local p, raid = Settled(key) or {}, ns.ThisRaid()
     if m.unit ~= "player" then ns.DropLater("LA" .. key) end
     local log = ns.db.log
     if Find(log, key) or Find(ns.db.undone, key) then return end
@@ -206,7 +207,7 @@ ns.OnMessage("LA", function(m, guild, id, link, who, class, at, how, roll, note,
     while n > 0 and log[n].at > at do n = n - 1 end -- the log is in time order
     table.insert(log, n + 1, { id = id, link = Text(link), who = who, class = Text(class), at = at, how = how,
         roll = tonumber(roll), note = Text(note), inst = Text(inst), boss = Text(boss), nms = tonumber(nms),
-        nos = tonumber(nos), tags = Text(tags), by = by, heard = by and p.at, raid = p.raid or here == "1" and ns.ThisRaid() or nil,
+        nos = tonumber(nos), tags = Text(tags), by = by, heard = by and p.at, raid = p.raid or here == "1" and raid or here == "0" and -raid or nil,
         src = p.src or ns.SourceOf(enc, body, age, since) })
     Refresh()
 end)
@@ -223,7 +224,7 @@ ns.OnMessage("LU", function(m, guild, id, who, at)
     local undone, i = ns.db.undone, Find(ns.db.log, key)
     local e = i and table.remove(ns.db.log, i) or { id = id, who = who, at = at, raid = p and p.raid, heard = p and p.at, src = p and p.src }
     if not Find(undone, key) then undone[#undone + 1] = ns.Undone(e) end
-    if i then Refresh() end
+    if i or p then Refresh() end -- now that it's known to be undone, loot chat about it doesn't count either
 end)
 
 ns.OnMessage("U", function(m, id, who, at)
@@ -253,7 +254,7 @@ ns.OnMessage("E", function(m, _, winner, id, at, enc, body, age, since)
     if i then -- the award was here first
         local e = ns.db.log[i]
         if e.by and not e.heard then
-            e.heard, e.raid, e.src = time(), e.raid or ns.ThisRaid(), e.src or src
+            e.heard, e.raid, e.src = time(), e.raid and e.raid > 0 and e.raid or ns.ThisRaid(), e.src or src
             Refresh()
         end
         return

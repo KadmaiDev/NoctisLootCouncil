@@ -11,7 +11,8 @@ local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
 
-local ipairs, pairs, type, tonumber, time, floor, max, sort, concat = ipairs, pairs, type, tonumber, time, math.floor, math.max, table.sort, table.concat
+local ipairs, pairs, type, tonumber, time, floor, max, min = ipairs, pairs, type, tonumber, time, math.floor, math.max, math.min
+local sort, concat = table.sort, table.concat
 
 local WIDTH, PAD = 360, 12
 local INNER = WIDTH - 2 * PAD
@@ -32,7 +33,7 @@ local known = {}          -- [drop] = true once the window has opened for it: cl
 local later, fighting = false, false -- to open once the fight is over; a boss is being fought
 local extras = {}         -- items the loot master started that aren't among tonight's drops: { id, link, n, at,
                           -- had = the copies of that item that were, plain = winners without an award to go by,
-                          -- srcs = the drops its awards were said to be of }
+                          -- srcs = the drops its awards were said to be of, one an award }
 local won = {}            -- [drop or extra] = true: started, and somebody has won it (it may be taken back again)
 
 ---------------------------------------------------------------------------
@@ -101,7 +102,7 @@ local function Received(drops, handed, spare)
         for _, e in ipairs(handed[drop] or {}) do Accounted(drop.id, e.who, drop.at) end
     end
     for _, e in ipairs(spare) do
-        if not e.raid or ns.InRaid(e.raid) then Accounted(e.id, e.who, e.src and e.src.at or e.heard or e.at) end
+        if e.raid and ns.InRaid(e.raid) then Accounted(e.id, e.who, e.src and e.src.at or e.heard or e.at) end
     end
     for _, e in ipairs(ns.TakenBack()) do Accounted(e.id, e.who, e.since, e.till) end
     for _, drop in ipairs(drops) do
@@ -127,22 +128,41 @@ local function Dropped(id)
     return n
 end
 
--- An extra's drop has been reported: what's known of the one goes for the other.
-local function Reported(x)
+-- This raid's newest row of an item, or of the drop an award was said to be of.
+local function RowOf(id, src)
+    local e = { id = id, src = src, raid = ns.ThisRaid() }
     for i = #ns.tonight, 1, -1 do
         local drop = ns.tonight[i]
-        if drop.id == x.id and ns.ThisRaids(drop) then
-            won[drop] = won[drop] or won[x]
-            for _, r in pairs(running) do if r.row == x then r.row = drop end end
-            return
-        end
+        if drop.id == id and ns.ThisRaids(drop) and (not src or ns.IsFrom(e, drop)) then return drop end
     end
+end
+
+-- Whether an extra's drop has been reported after all: what's known of the one goes for the other. If its
+-- awards said which drop they were of it's that one and no other: the same item may be on another body.
+local function Reported(x)
+    local function Is(drop)
+        won[drop] = won[drop] or won[x]
+        for _, r in pairs(running) do if r.row == x then r.row = drop end end
+    end
+    if #x.srcs == 0 then
+        if Dropped(x.id) <= x.had then return false end
+        Is(RowOf(x.id))
+        return true
+    end
+    local left = {}
+    for _, src in ipairs(x.srcs) do
+        local drop = RowOf(x.id, src)
+        if drop then Is(drop) else left[#left + 1] = src end
+    end
+    if #left == 0 then return true end
+    x.srcs, x.n = left, min(x.n, #left)
+    return false
 end
 
 -- The awards of the items that weren't among the drops, from those that fit no drop: extra -> { award, ... }.
 -- They go by the awards as they stand, so one changed or taken back is here as well.
 local function IsExtras(e, x)
-    if x.id ~= e.id or e.raid and not ns.InRaid(e.raid) then return false end
+    if x.id ~= e.id or not ns.MayBeOf(e, ns.ThisRaid()) then return false end
     if not e.src then return (e.heard or e.at) >= x.at - 5 end
     for _, src in ipairs(x.srcs) do if ns.IsFrom(e, src) then return true end end
     return false -- of some other drop, perhaps from before we came
@@ -196,10 +216,7 @@ local function List()
     -- A line of its own goes when its drop has been reported after all, or when it was called off.
     for i = #extras, 1, -1 do
         local x = extras[i]
-        if Dropped(x.id) > x.had then
-            Reported(x)
-            table.remove(extras, i)
-        elseif not won[x] and not RunFor(x.id) then
+        if Reported(x) or not won[x] and not RunFor(x.id) then
             table.remove(extras, i)
         end
     end
@@ -472,6 +489,12 @@ ns.On("LOOT_OPENED", Want)
 ---------------------------------------------------------------------------
 -- The loot master's messages
 ---------------------------------------------------------------------------
+local function Extra(r)
+    local x = { id = r.id, link = r.link, n = r.copies or 1, at = time(), had = Dropped(r.id), plain = {}, srcs = {} }
+    extras[#extras + 1] = x
+    return x
+end
+
 -- What it's shown as: its drop, or for one that hasn't been reported, a line of its own (the same one if
 -- it's started again after its winner was taken back). And how many have won that already.
 local function RowFor(r)
@@ -485,9 +508,7 @@ local function RowFor(r)
             return x, #wins[x]
         end
     end
-    local x = { id = r.id, link = r.link, n = r.copies or 1, at = time(), had = Dropped(r.id), plain = {}, srcs = {} }
-    extras[#extras + 1] = x
-    return x, 0
+    return Extra(r), 0
 end
 
 local function Start(m, r)
@@ -547,11 +568,15 @@ ns.OnMessage("E", function(m, sid, winner, id, at, enc, body, age, since)
     local r = running[m.key]
     if not r or r.sid ~= tonumber(sid) then return end
     if winner and winner ~= "" then
-        local x = r.row
+        local x, src = r.row, ns.SourceOf(enc, body, age, since)
+        -- Which body it was on is only said now, and it may not be the one we took it for.
+        if src and not x.plain and not ns.IsFrom({ id = r.id, src = src, raid = ns.ThisRaid() }, x) then
+            x = RowOf(r.id, src) or Extra(r)
+            r.row = x
+        end
         won[x], r.winners = true, r.winners + 1
         if x.plain then -- not a drop's row
             x.n = r.winners -- of a roll for several, no more than rolled for it
-            local src = ns.SourceOf(enc, body, age, since)
             if src then src.id, x.srcs[#x.srcs + 1] = x.id, src end
             -- An older addon's end names no award.
             if not tonumber(id) or not tonumber(at) then x.plain[#x.plain + 1] = { who = winner, id = r.id, at = time() } end

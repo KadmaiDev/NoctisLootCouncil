@@ -75,6 +75,7 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --         by = "First Last"|nil: whose addon awarded it, if not ours (Share.lua),
 --         heard = time()|nil: when we heard of one that isn't ours, by our own clock (at is by theirs),
 --         guild = "Noctis"|nil: whose raid it was, for our own awards (ns.RaidGuild; also in drops and got),
+--         raid = its number|nil, or one it isn't of, with a minus (Discovery.lua),
 --         src = { enc, body, at, killed }|nil: the drop another addon gave it from (ns.IsFrom, Seen.lua) }
 --   undone = { { id = itemID, who, at, raid, since, gone } }, -- awards taken back with /nlc undo, so the bot removes them too
 --         (raid, and since and until when it stood, by our clock: 1.9 on, for RaidLoot.lua)
@@ -202,6 +203,7 @@ local function RepairRaid(r)
         KeepTyped(k, KILL_FIELDS)
         return k.id ~= nil and k.at ~= nil
     end)
+    if type(r.left) ~= "number" then r.left = nil end
     if type(r.who) ~= "table" then r.who = {} end
     KeepMap(r.who, "string", "boolean")
     return true

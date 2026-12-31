@@ -66,7 +66,7 @@ An award (`log` entry):
 | `drop` | number / nil | the time of the drop in the loot master's window it was given from (addon 1.0 on; the companion doesn't send it) |
 | `guild` | string / nil | whose raid it was, by guild name: the guild more than half the group was in, else its leader's (addon 1.1.0 on; missing when the game didn't say, and on awards another addon made) |
 | `heard` | number / nil | when this addon heard of an award another one made, by its own clock (addon 1.0.1 on; the companion doesn't send it) |
-| `raid` | number / nil | which raid it was made in, by a number only this saved file knows (addon 1.9.0 on; the companion doesn't send it) |
+| `raid` | number / nil | which raid it was made in, by a number only this saved file knows; with a minus, one it was not made in, which is all that's known of it (addon 1.9.0 on; the companion doesn't send it) |
 | `src` | table / nil | for an award another addon made: the drop it was of, as that addon told it: `{ enc, body, at, killed }` (addon 1.9.0 on; the companion doesn't send it) |
 
 Since addon 0.1.8 the addons in a raid share their awards and `undone` entries (`addon/Share.lua`), so

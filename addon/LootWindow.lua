@@ -104,7 +104,7 @@ local function Handed(since)
         local best
         for _, drop in ipairs(list) do
             if drop.id == e.id and drop.at <= (e.heard or e.at) and #out[drop] < drop.n
-                and (not e.raid or not drop.raid or e.raid == drop.raid) and (not ours or ns.ThisRaids(drop)) then
+                and ns.MayBeOf(e, drop.raid) and (not ours or ns.ThisRaids(drop)) then
                 if e.boss and drop.boss == e.boss then return drop end
                 best = best or drop
             end

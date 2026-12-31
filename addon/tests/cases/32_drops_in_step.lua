@@ -542,6 +542,70 @@ test("drops: the same item on two bodies, seen in the same second, is awarded fr
     assert(said("E")[1][7] ~= said("E")[2][7])
 end)
 
+test("drops: the guild's awards from another raid are in the log, and close nothing in this one", function()
+    local function la(at, age, here, body, who)
+        wow.message("Seren Vale", "RAID", "LA", "Noctis", 280002, GLOVES, who or "Ilsa Marrow", "WARLOCK", at, "ms", 88, "", "", "", "", "", "",
+            "Seren Vale", "", "n" .. (body or 12345), age, "", here)
+    end
+    -- We were only in this raid: the same item, off the same kind of trash, minutes apart.
+    for _, reported in ipairs({ true, false }) do
+        local ns = raid()
+        if reported then report("Seren Vale", GLOVES, 12345, 1, 60, "", "") else wow.open({ { GLOVES, 4, wow.npc(12345) } }) end
+        la(time() - 20, 400, 0) -- by its loot master's clock, after ours dropped
+        eq(#ns.db.log, 1)
+        eq(lines(), "Gloves of Flourishing Grace: Waiting for the loot master")
+        eq(ns.CopiesLeft(ns.tonight[1]), 1)
+        -- What she's given here is this one.
+        wow.wait(5)
+        wow.receives("Ilsa Marrow", GLOVES)
+        eq(lines(), "Gloves of Flourishing Grace: Ilsa Marrow")
+        ns = reload()
+        eq(ns.db.log[1].who, "Ilsa Marrow")
+        eq(ns.CopiesLeft(ns.tonight[1]), 1)
+        -- One of this raid's does close it, and one nobody can place if it was made after it dropped.
+        wow.message("Seren Vale", "RAID", "LU", "Noctis", 280002, "Ilsa Marrow", ns.db.log[1].at)
+        la(time() - 900, 65, "", nil, "Seren Vale")
+        eq(ns.CopiesLeft(ns.tonight[1]), 1, "made before it dropped")
+        la(time(), 65, "", nil, "Seren Vale")
+        eq(ns.CopiesLeft(ns.tonight[1]), 0)
+        ns = raid()
+        report("Seren Vale", GLOVES, 12345, 1, 60, "", "")
+        la(time() - 900, 60, 1) -- a clock that's behind
+        eq(ns.CopiesLeft(ns.tonight[1]), 0)
+    end
+    -- We were in both, and hear of the first one's award in the second.
+    local ns = raid()
+    report("Seren Vale", GLOVES, 12345, 1, 60, "", "")
+    leave()
+    wow.wait(60)
+    join()
+    report("Seren Vale", GLOVES, 12345, 1, 5, "", "")
+    la(time() - 40, 120, 0)
+    eq(ns.CopiesLeft(ns.tonight[1]), 0)
+    eq(ns.CopiesLeft(ns.tonight[2]), 1)
+
+    -- What an officer says of the awards of a raid they've left: with nobody from it, or one of many, it was
+    -- another; with most of them, it may be that one still.
+    for _, case in ipairs({ { { DORAN, BRAN }, "0" }, { { ILSA, DORAN, BRAN, ODO }, "0" }, { { SEREN, ILSA, DORAN }, "" } }) do
+        ns = raid(true)
+        wow.open({ { GLOVES, 4, wow.npc(12345) } }) -- trash: nothing was killed that a raid is known by
+        ns.LogAward({ id = 280002, link = GLOVES, who = "Seren Vale", how = "ms" }, nil, ns.tonight[1])
+        wow.wait(20)
+        local sent = said("LA")
+        eq(sent[#sent][21], "1")
+        leave()
+        wow.wait(10)
+        join(true, case[1])
+        ns = reload(true)
+        join(true, case[1])
+        hello(case[1][1][1] .. " " .. case[1][1][2])
+        wow.wait(12)
+        sent = said("LA")
+        eq(#sent, 1)
+        eq(sent[1][18] .. sent[1][21], "n12345" .. case[2])
+    end
+end)
+
 test("drops: what's still to be said to a raider in one raid isn't said in the next", function()
     for _, when in ipairs({ "asked", "refused" }) do
         local ns = raid(true)
@@ -784,6 +848,64 @@ test("drops: an item only its roll told of follows its winner being changed or t
     eq(lines(), "Footpads of the Sisterhood x2: Rolling now · 0:30 left")
     wow.message("Seren Vale", "RAID", "E", 8, "Kadmai Moonwhisper", 280003, at + 40)
     eq(lines(), "Footpads of the Sisterhood x2: Seren Vale; You won it")
+end)
+
+test("drops: a roll's result stays when the same item turns up on another body", function()
+    local A, B = { THORNS, "n" .. FIRST }, { THORNS, "n" .. SECOND }
+    local function ends(sid, who, at, from, age) wow.message("Seren Vale", "RAID", "E", sid, who, 280003, at, from[1], from[2], age, age + 5) end
+    -- Reported once the roll is over, and in the middle of it.
+    for _, during in ipairs({ false, true }) do
+        local ns = raid()
+        local at = time()
+        wow.message("Seren Vale", "RAID", "S", 7, BOOTS, "roll", 30, "2")
+        if during then report("Ilsa Marrow", BOOTS, SECOND, 1, 0, 25) end
+        wow.wait(20)
+        ends(7, "Ilsa Marrow", at + 20, A, 40)
+        wow.wait(3)
+        if not during then
+            eq(lines(), "Footpads of the Sisterhood: Ilsa Marrow")
+            report("Ilsa Marrow", BOOTS, SECOND, 1, 0, 45)
+        end
+        eq(lines(), "Footpads of the Sisterhood: Waiting for the loot master\nFootpads of the Sisterhood: Ilsa Marrow")
+        -- The body it was on, after all: that line becomes this drop's, and the other is still to be had.
+        report("Seren Vale", BOOTS, FIRST, 1, 45, 50)
+        eq(#ns.tonight, 2)
+        eq(lines(), "Footpads of the Sisterhood: Waiting for the loot master\nFootpads of the Sisterhood: Ilsa Marrow")
+        for _, f in ipairs(rows()) do
+            eq(f.drop.body, f.state:GetText() == "Ilsa Marrow" and "n" .. FIRST or "n" .. SECOND)
+        end
+        -- And the other is rolled for as ever.
+        wow.message("Seren Vale", "RAID", "S", 8, BOOTS, "roll", 30, "2")
+        ends(8, "Seren Vale", at + 90, B, 5)
+        eq(#rows(), 2)
+        local text = lines()
+        assert(text:find("Sisterhood: Ilsa Marrow", 1, true) and text:find("Sisterhood: Seren Vale", 1, true), text)
+    end
+    -- Two won in one roll, off a body nobody has reported.
+    raid()
+    local at = time()
+    wow.message("Seren Vale", "RAID", "S", 7, BOOTS, "roll", 30, "2", 2)
+    report("Ilsa Marrow", BOOTS, SECOND, 1, 0, 25)
+    ends(7, "Ilsa Marrow", at, A, 40)
+    ends(7, "Seren Vale", at + 1, A, 40)
+    wow.wait(3)
+    eq(lines(), "Footpads of the Sisterhood: Waiting for the loot master\nFootpads of the Sisterhood x2: Ilsa Marrow; Seren Vale")
+    report("Seren Vale", BOOTS, FIRST, 2, 45, 50)
+    eq(lines(), "Footpads of the Sisterhood: Waiting for the loot master\nFootpads of the Sisterhood x2: Ilsa Marrow; Seren Vale")
+end)
+
+test("drops: an award taken back before it came, after the winner was handed the item, is off the window at once", function()
+    raid()
+    report("Seren Vale", BOOTS, FIRST)
+    wow.message("Seren Vale", "RAID", "S", 7, BOOTS, "roll", 30, "2")
+    local at = time()
+    wow.message("Seren Vale", "RAID", "E", 7, "Ilsa Marrow", 280003, at) -- as 1.8.0 says it
+    wow.wait(5)
+    wow.receives("Ilsa Marrow", BOOTS)
+    eq(lines(), "Footpads of the Sisterhood: Ilsa Marrow")
+    wow.wait(5)
+    wow.message("Seren Vale", "RAID", "LU", "Noctis", 280003, "Ilsa Marrow", at) -- no LA before it, and no U
+    eq(lines(), "Footpads of the Sisterhood: Waiting for the loot master")
 end)
 
 test("drops: a blue item the loot master rolls stays until its winner has been seen, and the window closes after it", function()

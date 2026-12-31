@@ -141,10 +141,12 @@ function ns.SettleDrops(drop)
 end
 
 -- Whether an award is of this drop, by where its loot master's addon said it's from (award.src: the drop's
--- enc, body, at and killed, by our clock). By the time alone if either body isn't known.
+-- enc, body, at and killed, by our clock). By the time alone if either body isn't known. If it isn't certain
+-- which raid it was in, it's of no drop that came after it.
 function ns.IsFrom(e, drop)
     local src = e.src
-    if e.id ~= drop.id or e.raid and drop.raid and e.raid ~= drop.raid then return false end
+    if e.id ~= drop.id or not ns.MayBeOf(e, drop.raid) then return false end
+    if not (e.raid and e.raid > 0) and drop.at > (e.heard or e.at) then return false end
     if Unplaced(src) or Unplaced(drop) then return Near(src.at, drop.at, SAME_TRASH) end
     return Same(drop, { id = drop.id, raid = drop.raid, enc = src.enc, body = src.body, at = src.at, killed = src.killed })
 end

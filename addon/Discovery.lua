@@ -77,18 +77,25 @@ end
 
 -- The raid we're in, from joining a group to leaving it: { id = a number no other raid on this account
 -- has, kills = { { id = encounter ID, at = time() }, ... }, who = { [name key] = true } of everyone who has
--- been in it, past = the last few raids before it that killed anything }. Tonight's rows and awards carry
--- the number, so nothing of one raid is taken for the next one's. Kept in the saved file (db.raids, by
--- character), since a /reload doesn't take us out of it.
+-- been in it, past = the last few raids before it that killed anything or had loot, each with the time we
+-- left it }. Tonight's rows and awards carry the number, so nothing of one raid is taken for the next one's.
+-- Kept in the saved file (db.raids, by character), since a /reload doesn't take us out of it.
 local this = { id = 0, kills = {}, who = {}, past = {} }
 local became = {}    -- [number] = the raid it turned out to be (ns.BackInRaid)
 local PAST = 3
+local function Mattered()
+    if #this.kills > 0 then return true end
+    for _, list in ipairs({ ns.tonight, ns.db.log }) do
+        for _, e in ipairs(list) do if e.raid == this.id then return true end end
+    end
+    return false
+end
 local function NewRaid()
     local db, me = ns.db, ns.NameKey(ns.PlayerName())
     if not db or not me then return end
     local past = this.past
-    if #this.kills > 0 then
-        table.insert(past, 1, { id = this.id, kills = this.kills, who = this.who })
+    if Mattered() then
+        table.insert(past, 1, { id = this.id, kills = this.kills, who = this.who, left = time() })
         past[PAST + 1] = nil
     end
     db.raidCount = (db.raidCount or 0) + 1
@@ -135,6 +142,34 @@ function ns.ThisRaid() return this.id end
 -- Whether that's the number of the raid we're in, or was.
 function ns.InRaid(id) return (became[id] or id) == this.id end
 
+-- Was more than half of the group we're in now in that raid as well?
+local function MostlyThere(r)
+    local others, there = Others(), 0
+    for _, key in ipairs(others) do if r.who[key] then there = there + 1 end end
+    return there * 2 > #others
+end
+
+-- An award's raid may be one we know, or only one it isn't: another addon has said it's of some other raid
+-- than the one we were in then, kept as that one's number with a minus. Whether it may be of this raid
+-- (nil: we don't know, so it may).
+function ns.MayBeOf(e, raid)
+    if not e.raid or not raid then return true end
+    if e.raid < 0 then return (became[-e.raid] or -e.raid) ~= (became[raid] or raid) end
+    return (became[e.raid] or e.raid) == (became[raid] or raid)
+end
+
+-- What we tell others about it: 1 = of the raid we're in, 0 = of another one, "" = we can't say. That's so for
+-- a raid we've left if most of it is here: it may be that one, which we've come back to.
+function ns.RaidMark(e)
+    if not e.raid then return "" end
+    if e.raid < 0 then return ns.InRaid(-e.raid) and 0 or "" end
+    if ns.InRaid(e.raid) then return 1 end
+    for _, r in ipairs(this.past) do
+        if r.id == (became[e.raid] or e.raid) and MostlyThere(r) then return "" end
+    end
+    return 0
+end
+
 -- Whether a row of ns.tonight is from the raid we're in now.
 function ns.ThisRaids(drop) return drop.raid == nil or drop.raid == this.id end
 
@@ -163,20 +198,20 @@ end
 -- moment, so it takes more than word of a kill that raid saw: it's from somebody who was in it with us, and
 -- so were more than half of those we're with now. What has been noted since is that raid's too then.
 function ns.BackInRaid(id, at, from)
-    if #this.past == 0 then return false end
-    local found, others = nil, Others()
+    local found
     for i, r in ipairs(this.past) do
-        local there, kill = 0, false
-        for _, key in ipairs(others) do if r.who[key] then there = there + 1 end end
+        local kill = false
         for _, k in ipairs(r.kills) do kill = kill or k.id == id and k.at - at <= 5 and at - k.at <= 5 end
-        if kill and r.who[from] and there * 2 > #others then found = i break end
+        if kill and r.who[from] and MostlyThere(r) then found = i break end
     end
     if not found then return false end
     local r, was = table.remove(this.past, found), this.id
     became[was] = r.id
     for old, new in pairs(became) do if new == was then became[old] = r.id end end
     for _, list in ipairs({ ns.tonight, ns.db.log, ns.db.undone, ns.db.promised and ns.db.promised[ns.NameKey(ns.PlayerName())] or {} }) do
-        for _, e in ipairs(list) do if e.raid == was then e.raid = r.id end end
+        for _, e in ipairs(list) do
+            if e.raid == was then e.raid = r.id elseif e.raid == -was then e.raid = -r.id end
+        end
     end
     this.id = r.id
     for key in pairs(r.who) do this.who[key] = true end
@@ -367,7 +402,7 @@ ns.On("PLAYER_LOGIN", function()
             for j = #r.kills, 1, -1 do
                 if r.kills[j].at < since then table.remove(r.kills, j) end
             end
-            if i > 0 and #r.kills == 0 then table.remove(this.past, i) end
+            if i > 0 and #r.kills == 0 and (r.left or 0) < since then table.remove(this.past, i) end
         end
     else
         NewRaid()
