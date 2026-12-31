@@ -380,9 +380,11 @@ local function WhenPopupCloses(fn)
     end)
 end
 
--- In the raider's view the mace is the player's best in slot, whatever they are.
+-- In the raider's view the mace and the ring are the player's best in slot, whatever they are: one's
+-- rolled and one goes to the council.
 function ns.PreviewBis(item)
-    return view == "raider" and (type(item) == "number" and item or ns.ItemID(item)) == MACE
+    local id = type(item) == "number" and item or ns.ItemID(item)
+    return view == "raider" and (id == MACE or id == GLOOM)
 end
 
 -- A drop on one of a boss's bodies, as the message of whoever opened it. The Council of Thorns has two.
@@ -399,37 +401,53 @@ local function Wins(sid, id, who, class, how, roll)
     ns.DropsChanged()
 end
 
-local RollItem
-
-local function Raider()
-    ns.tonight = {}
-    Told(L["a raider's view. The loot master opens one of the boss's bodies, and a moment later a raider the other: the loot window shows what's on both. The mace is in gold, as your best in slot is when you don't have it."])
-    ns.db.items[BREAST].seen, ns.db.items[SHAWL].seen = 1, 1
-    Reports(LEADER, BREAST, FIRST)
-    Reports(LEADER, BELT, FIRST, 2)
-    After(3, function() Reports("Bran Holloway", MACE, SECOND) end)
-    After(7, RollItem)
+-- One council item as a raider sees it, then fn.
+local function CouncilItem(id, who, class, fn)
+    local lm, sid = ns.PreviewMember(ns.NameKey(LEADER)), ns.NewSession()
+    ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %s."]:format(Link(id), ns.Span(30)), true)
+    ns.Receive(lm, "S", sid, id, "council", 30, LEADER, "Seren Vale,Doran Pike", Link(id), "", "", Shown())
+    WhenPopupCloses(function()
+        After(2, function()
+            ns.Announce(L["%s wins %s (council: %s)."]:format(who, Link(id),
+                L["council vote, %d of %d"]:format(2, 2) .. ": " .. ns.VOTE_REASONS[2].text))
+            Wins(sid, id, who, class, "council")
+            fn()
+        end)
+    end)
 end
 
-function RollItem()
-    local lm = ns.PreviewMember(ns.NameKey(LEADER))
+local function RollItem(fn)
+    local lm, sid = ns.PreviewMember(ns.NameKey(LEADER)), ns.NewSession()
     Told(L["the loot master starts a roll item: Main spec rolls 1-100 for you, Off spec 1-99, and the roll in chat is what counts."])
     ns.Announce(L["Roll for %s: /roll for main spec, /roll 99 for off spec. %s."]:format(Link(MACE), ns.Span(30)), true)
-    local sid = ns.NewSession()
     ns.Receive(lm, "S", sid, Link(MACE), "roll", 30, ns.SecondMainRule() and "2" or "")
     WhenPopupCloses(function()
         After(2, function()
             Wins(sid, MACE, "Corvin Dusk", "ROGUE", "ms", 91)
-            Told(L["now a council item: tick what fits, add a note if you like, then Main spec or Off spec. Only the loot master and the council see it."])
-            ns.Announce(L["Council item: %s. Use the pop-up, or /roll for main spec, /roll 99 for off spec. %s."]:format(Link(BREAST), ns.Span(30)), true)
-            sid = ns.NewSession()
-            ns.Receive(lm, "S", sid, BREAST, "council", 30, LEADER, "Seren Vale,Doran Pike", Link(BREAST), "", "", Shown())
-            WhenPopupCloses(function()
+            fn()
+        end)
+    end)
+end
+
+local function Raider()
+    ns.tonight = {}
+    Told(L["a raider's view. The loot master opens one of the boss's bodies, and a moment later a raider the other: the loot window shows what's on both. The mace and the ring are in gold, as your best in slot is when you don't have it."])
+    ns.db.items[BREAST].seen, ns.db.items[SHAWL].seen = 1, 1
+    Reports(LEADER, BREAST, FIRST)
+    Reports(LEADER, BELT, FIRST, 2)
+    After(3, function()
+        Reports("Bran Holloway", MACE, SECOND)
+        Reports("Bran Holloway", GLOOM, SECOND)
+    end)
+    After(7, function()
+        RollItem(function()
+            Told(L["now a council item, and your best in slot again: tick what fits, add a note if you like, then Main spec or Off spec. Only the loot master and the council see it."])
+            CouncilItem(GLOOM, "Corvin Dusk", "ROGUE", function()
                 After(2, function()
-                    ns.Announce(L["%s wins %s (council: %s)."]:format("Bran Holloway", Link(BREAST),
-                        L["council vote, %d of %d"]:format(2, 2) .. ": " .. ns.VOTE_REASONS[2].text))
-                    Wins(sid, BREAST, "Bran Holloway", "PALADIN", "council")
-                    Told(L["that's all a raider sees: the loot window, the pop-up, and the result in raid chat."])
+                    Told(L["and a council item that isn't your best in slot: no gold."])
+                    CouncilItem(BREAST, "Bran Holloway", "PALADIN", function()
+                        Told(L["that's all a raider sees: the loot window, the pop-up, and the result in raid chat."])
+                    end)
                 end)
             end)
         end)
