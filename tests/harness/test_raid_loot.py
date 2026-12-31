@@ -106,3 +106,82 @@ async def test_someone_who_comes_in_late(realm):
     r.wait(12)
     assert [d[:2] for d in drops(late)] == [(16866, 1)]
     assert window(late)
+
+
+async def test_a_body_the_game_names_a_moment_late(realm):
+    """Said once, with its body: another's sighting of it is the same drop on everyone's list."""
+    r = realm
+    r.clock = int(time.time())
+    r.login()
+    r.wait(30)
+    r.kill(THORNS, "Council of Thorns")
+    r.loot(r.lm, [(HELM, 4)], npc=FIRST, named_after=1)
+    r.wait(1)
+    r.loot(r.ilsa, [(HELM, 4)], npc=FIRST)
+    r.wait(15)
+    for p in r.clients:
+        assert [d[:2] for d in drops(p)] == [(16866, 1)], p.name
+    assert {tuple(m[3].split("\t")[1:3]) for m in r.addon_messages("D")} == {(str(THORNS), f"n{FIRST}")}
+
+
+async def test_a_guest_who_comes_in_between_two_copies(realm):
+    """A raider from another guild gets nothing of the loot log, but their window has to say who has what."""
+    r = realm
+    r.clock = int(time.time())
+    guest = r.add_player("Odo", "Fenwick", "DRUID", guild="Strangers")
+    r.login()
+    r.logout(guest)
+    r.kill(THORNS, "Council of Thorns")
+    r.loot(r.lm, [(HELM, 4), (HELM, 4)], npc=FIRST)
+    r.wait(3)
+
+    def roll_out(who, number):
+        r.set_rolls(who, number)
+        r.lm.click("Roll", near="Helm of Might")
+        who.click("Main spec")
+        r.wait(33)
+
+    roll_out(r.ilsa, 77)
+    r.login()
+    r.wait(20)
+    assert [d[:2] for d in drops(guest)] == [(16866, 2)]
+    assert guest.sees("1 of 2 handed out · Ilsa Marrow"), guest.screen()
+    roll_out(r.vespera, 88)
+    assert guest.sees("Ilsa Marrow; Vespera Ashward"), guest.screen()
+    # The second goes to someone else, and then the first to nobody.
+    r.lm.type("/nlc winner Doran Pike")
+    r.wait(3)
+    assert guest.sees("Ilsa Marrow; Doran Pike"), guest.screen()
+    r.logout(guest)
+    r.lm.type("/nlc undo")
+    r.wait(60)
+    r.login()
+    r.wait(20)
+    guest.type("/nlc drops show")
+    assert guest.sees("1 of 2 handed out · Ilsa Marrow"), guest.screen()  # taken back while they were gone
+    assert guest.query("#ns.db.log") == 0 and guest.query("#ns.db.undone") == 0
+
+
+async def test_drops_of_a_raid_we_left_stay_there(realm):
+    """Out of the raid with a report still to be made, and into another that has killed the same boss."""
+    r = realm
+    r.clock = int(time.time())
+    r.login()
+    r.wait(30)
+    r.kill(THORNS, "Council of Thorns")
+    r.ilsa.call("refuse", 3)
+    r.loot(r.ilsa, [(HELM, 4)], npc=FIRST)
+    r.wait(4)
+    r.ilsa.call("leave")
+    r.wait(120)
+    r.ilsa.call("refuse", 0)
+    r.wait(1)
+    r.login()  # forms the raid again: for Ilsa, another one
+    r.wait(30)
+    assert r.addon_messages("D") == []
+    r.kill(THORNS, "Council of Thorns")
+    r.loot(r.seren, [(HELM, 4)], npc=FIRST)
+    r.wait(5)
+    assert [d[:2] for d in drops(r.ilsa)] == [(16866, 1), (16866, 1)], "that raid's, and this one's"
+    assert window(r.ilsa)
+    assert [d[:2] for d in drops(r.lm)] == [(16866, 1)]

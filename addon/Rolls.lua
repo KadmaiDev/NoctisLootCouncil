@@ -252,6 +252,7 @@ function ns.LogAward(award, unit, drop)
     if Plain(name) and Plain(instanceType) and instanceType ~= "none" and type(name) == "string" then award.inst = name end
     -- The drop's guild, since the raid may have changed since; not one left over from an earlier raid.
     award.guild = drop and (named or ns.ThisRaids(drop)) and drop.guild or ns.RaidGuild()
+    award.raid = drop and drop.raid or ns.ThisRaid()
     if drop then
         award.boss, award.drop = drop.boss, drop.at
     else

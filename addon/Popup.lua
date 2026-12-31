@@ -266,6 +266,27 @@ local function CreateWindow()
     f:HookScript("OnShow", function() if open then Countdown() end end)
 end
 
+-- Best in slot, if a guide says so for our class: gold for our own spec, with a gold frame round the
+-- window if we don't have it. Everything below moves for the line, so the window's height goes with it.
+local function ShowBest(o)
+    local f = frame
+    local bis, ours = ns.BisForMe(o.id or o.link)
+    local want = ns.BisWanted(o.id or o.link)
+    if want == "have" then bis, ours = L["%s: you have it"]:format(bis), false end
+    local c = ours and ns.C.gold or ns.C.dim
+    f.gold:SetShown(want == "bis")
+    f.bis:SetText(bis or "")
+    f.bis:SetTextColor(c[1], c[2], c[3])
+    Place(f, bis and BIS_H or 0)
+    f:SetHeight((o.kind == "council" and f.councilHeight or HEIGHT + (f.won:IsShown() and WON_HEIGHT + 12 or 0)) + f.down)
+    ShowWorn(o.link)
+end
+
+-- The specs best in slot is for have changed (BestInSlot.lua). What's been filled in stays.
+function ns.PopupChanged()
+    if open and frame then ShowBest(open) end
+end
+
 local function Show(o)
     if not frame then CreateWindow() end
     open = o
@@ -279,17 +300,7 @@ local function Show(o)
         f.won.text:SetText(L["You've won %s tonight. You can still roll main spec: those who haven't won one yet come first."]:format(ns.ItemText(won.link or "")))
     end
     f.won:SetShown(won and true or false)
-    -- Best in slot, if a guide says so for our class: gold for our own spec, with a gold frame round the
-    -- window if we don't have it.
-    local bis, ours = ns.BisForMe(o.id or o.link)
-    local want = ns.BisWanted(o.id or o.link)
-    if want == "have" then bis, ours = L["%s: you have it"]:format(bis), false end
-    local c = ours and ns.C.gold or ns.C.dim
-    f.gold:SetShown(want == "bis")
-    f.bis:SetText(bis or "")
-    f.bis:SetTextColor(c[1], c[2], c[3])
-    Place(f, bis and BIS_H or 0)
-    f:SetHeight((council and f.councilHeight or HEIGHT + (won and WON_HEIGHT + 12 or 0)) + f.down)
+    ShowBest(o)
     local what = council and L["Council item"] or o.open and L["Open roll"] or L["Roll"]
     f.what:SetText(o.copies and L["%s · top %d win"]:format(what, o.copies) or what)
     f.ms:SetText(o.open and L["Roll"] or L["Main spec"])
@@ -300,7 +311,6 @@ local function Show(o)
     f.item:SetText(ns.ItemText(o.link) .. (o.copies and " ×" .. o.copies or ""))
     f.icon:SetItem(o.link:find("|Hitem:") and o.link or o.id)
     f.sub:SetText(ns.ItemLine(o.link:find("|Hitem:") and o.link or o.id, council and L["Council item"] or o.open and L["Open roll"] or L["Roll item"]))
-    ShowWorn(o.link)
     local known = ns.db.items[o.id or ns.ItemID(o.link) or 0]
     f.banner.text:SetText(L["Council item"] .. (council and known and known.note and " · " .. known.note or ""))
     local sees = { L["what you wear"] }

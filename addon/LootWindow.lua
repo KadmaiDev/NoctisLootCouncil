@@ -57,12 +57,15 @@ end
 -- shared) to the oldest drop of that item, looted before it, with a copy left, from the boss
 -- it names if one has. So a drop of two copies stays open after the first is handed out.
 -- Before it by our clock: a shared award's own time is by its loot master's, which may be behind.
--- drop -> { award, ... }
-local function Handed()
-    local out, list, log = {}, ns.tonight, ns.db.log
+-- And in the raid it was made in (award.raid); where that isn't known, this raid's drops come first.
+-- drop -> { award, ... }, and a list of those that fit none: since is how far back to look for them,
+-- when there may be no drops at all.
+local function Handed(since)
+    local out, list, log, spare = {}, ns.tonight, ns.db.log, {}
     for _, drop in ipairs(list) do out[drop] = {} end
-    if #list == 0 then return out end
-    local first, start = list[1].at, #log + 1
+    if #list == 0 and not since then return out, spare end
+    local first, start = list[1] and list[1].at or since, #log + 1
+    if since and since < first then first = since end
     while start > 1 and log[start - 1].at >= first - CLOCKS do start = start - 1 end
     local loose = {}
     for i = start, #log do
@@ -89,20 +92,23 @@ local function Handed()
         if x ~= y then return x < y end
         return order[a] < order[b]
     end)
-    for _, e in ipairs(loose) do
+    local function Fits(e, ours)
         local best
         for _, drop in ipairs(list) do
-            if drop.id == e.id and drop.at <= (e.heard or e.at) and #out[drop] < drop.n then
-                if e.boss and drop.boss == e.boss then best = drop break end
+            if drop.id == e.id and drop.at <= (e.heard or e.at) and #out[drop] < drop.n
+                and (not e.raid or not drop.raid or e.raid == drop.raid) and (not ours or ns.ThisRaids(drop)) then
+                if e.boss and drop.boss == e.boss then return drop end
                 best = best or drop
             end
         end
-        if best then
-            local got = out[best]
-            got[#got + 1] = e
-        end
+        return best
     end
-    return out
+    for _, e in ipairs(loose) do
+        local best = Fits(e, true) or Fits(e)
+        local got = best and out[best] or spare
+        got[#got + 1] = e
+    end
+    return out, spare
 end
 
 ns.HandedOut = Handed
@@ -114,12 +120,12 @@ function ns.CopiesLeft(drop)
 end
 
 -- The oldest of tonight's drops of this item with a copy left: what an award from a command
--- (not a drop's row) is taken to be for.
+-- (not a drop's row) is taken to be for. In a group, of this raid's.
 function ns.OpenDrop(id)
     if not id then return nil end
-    local handed = Handed()
+    local handed, any = Handed(), not (IsInGroup and IsInGroup())
     for _, drop in ipairs(ns.tonight) do
-        if drop.id == id and #handed[drop] < drop.n then return drop end
+        if drop.id == id and #handed[drop] < drop.n and (any or ns.ThisRaids(drop)) then return drop end
     end
 end
 

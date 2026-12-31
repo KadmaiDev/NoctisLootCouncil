@@ -47,7 +47,7 @@ test("seen: a raider who opens a body tells the raid what's on it, epics only, a
     local said = wow.messages("D")
     eq(#said, 2)
     table.sort(said, function(a, b) return a[6] < b[6] end)
-    eq(table.concat(said[1], "|"), "D|3347|n250085|1|" .. said[1][5] .. "|" .. DAGGER .. "|Council of Thorns")
+    eq(table.concat(said[1], "|"), "D|3347|n250085|1|" .. said[1][5] .. "|" .. DAGGER .. "|Council of Thorns|" .. said[1][5])
     eq(said[2][4], "2", "two on one body are said as two")
     eq(said[2].channel, "RAID")
     eq(wow.addon[#wow.addon].prefix, "NoctisLD", "under a name of its own, so bids keep theirs")

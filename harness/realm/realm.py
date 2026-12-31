@@ -277,9 +277,13 @@ class Realm:
         self._spawn += 1
         return f"Creature-0-4170-409-12345-{npc_id}-{self._spawn:010X}"
 
-    def loot(self, looter: Player, items: list[tuple[str, int]], npc: int = 12118) -> str:
-        """The looter opens a corpse with these items ((link, quality)). Returns the corpse GUID."""
+    def loot(self, looter: Player, items: list[tuple[str, int]], npc: int = 12118, named_after: float = 0) -> str:
+        """The looter opens a corpse with these items ((link, quality)). Returns the corpse GUID.
+        named_after: the game says which corpse only this many seconds after the window's first event."""
         guid = self.guid(npc)
+        if named_after:
+            looter.call("ready", *(x for item in items for x in item))
+            self.wait(named_after, step=named_after / 2)
         fields: list[Any] = []
         for link, quality in items:
             fields += [link, quality, guid]

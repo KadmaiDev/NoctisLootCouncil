@@ -68,6 +68,7 @@ test("the list carries over to the next session", function()
     local saved = NoctisLootCouncilDB
     ns = start(saved)
     eq(ns.db.items[17109].seen, 1)
+    wow.wait(7 * 24 * 3600)
     wow.open({ { CHOKER, 4, wow.npc(LUCIFRON_NPC) } })
     eq(ns.db.items[17109].seen, 2)
 end)

@@ -76,11 +76,12 @@ Tiers are worked out when the time is up, from the loot log as it is then: a win
 
 A small window for raiders, on by default: what the boss dropped, what's being rolled now with the time left, and who won it with what. It opens as soon as anyone with the addon looks at the body, so you see the drops before the loot master starts anything. Main spec, Off spec and Pass stay in the pop-up.
 
-- **Your best in slot is in gold, on top**, if you don't have it yet. Worn, in your bags or in your bank counts as having it, and for a tier token, having the piece it's traded for. The pop-up gets the gold frame too.
+- **Your best in slot is in gold, on top**, if you don't have it yet. Worn, in your bags or in your bank counts as having it, and for a tier token, having the piece your spec trades it for. The pop-up gets the gold frame too.
 - **Which spec that goes by is yours to pick**: your talents' unless you tick others under Settings, Loot (or `/nlc spec holy, shadow`), for when you raid in one spec and collect for another. Each character has its own. The spec you pick is also the one the council sees with your bid.
 - **Loot on several bodies.** Some bosses leave loot on more than one. Whoever opens a body, their addon tells the raid what's on it, so the window has it all, and so does the loot master's: "Seen by First Last only" is a drop on a body the loot master hasn't opened, and it can be rolled right away. Two of the same item on one body show as x2, however many people look.
 - It never opens in a fight (it waits for the end), goes away at the next pull, and closes a minute after everything is handed out. Drag it where you want it; closed with its cross, it stays closed until something new drops. The loot master has their own window instead.
 - Epics and better, and anything the loot master starts. It needs the loot master or another raider with the addon (1.9.0 or later) near the body; with a loot master on an older version, rolls still show. If the loot master doesn't use the addon at all, loot chat says who received what.
+- Raiders from another guild see it all too, winners changed or taken back included; the loot log itself stays in the guild.
 
 | Command | |
 |---|---|

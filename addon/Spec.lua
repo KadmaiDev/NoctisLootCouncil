@@ -110,7 +110,7 @@ local function Changed()
     due = true
     C_Timer.After(0.5, function()
         due = nil
-        for _, changed in ipairs({ ns.OptionsChanged, ns.DropsChanged, ns.CouncilChanged }) do changed() end
+        ns.BisChanged()
     end)
 end
 for _, event in ipairs({ "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_TALENT_UPDATE", "TRAIT_CONFIG_UPDATED" }) do ns.On(event, Changed) end

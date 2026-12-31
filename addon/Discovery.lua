@@ -75,22 +75,72 @@ for boss, npcs in pairs({
     for _, npc in ipairs(npcs) do BODIES["n" .. npc] = boss end
 end
 
+-- The raid we're in, from joining a group to leaving it: { id = a number no other raid on this account
+-- has, kills = { { id = encounter ID, at = time() }, ... } }. Tonight's rows and awards carry the number,
+-- so nothing of one raid is taken for the next one's. Kept in the saved file (db.raids, by character),
+-- since a /reload doesn't take us out of it.
+local this = { id = 0, kills = {} }
+local function NewRaid()
+    local db, me = ns.db, ns.NameKey(ns.PlayerName())
+    if not db or not me then return end
+    db.raidCount = (db.raidCount or 0) + 1
+    this = { id = db.raidCount, kills = {} }
+    db.raids = db.raids or {}
+    db.raids[me] = this
+end
+
 -- This raid's drops, to know whose raid a received one dropped in: { { drop = its entry in db.drops,
 -- got = copies received }, ... }. Session only, and forgotten on leaving the group, so another
 -- character's or another raid's drop is never taken for this one's. So is the last boss kill.
-local dropped, raid = {}, 1
-local before = {}    -- [row of ns.tonight] = true for those from before the login or /reload
-local still = true   -- we've been in one group ever since, so theirs is this raid too
+local dropped = {}
+local before = {}    -- [row of ns.tonight] = the copies we'd seen ourselves, for those from before the login or /reload
+local alone = false
 local function Alone()
-    if IsInGroup and not IsInGroup() then dropped, raid, kill, still = {}, raid + 1, nil, false end
+    if not IsInGroup or IsInGroup() then alone = false return end
+    if alone then return end
+    alone, dropped, kill = true, {}, nil
+    NewRaid()
 end
 ns.On("GROUP_ROSTER_UPDATE", Alone)
 ns.On("PLAYER_ENTERING_WORLD", function(login, reload)
     if ns.Plain(login) and login or ns.Plain(reload) and reload then Alone() end
 end)
 
+function ns.ThisRaid() return this.id end
+
 -- Whether a row of ns.tonight is from the raid we're in now.
-function ns.ThisRaids(drop) return drop.raid == raid or before[drop] == true and still end
+function ns.ThisRaids(drop) return drop.raid == nil or drop.raid == this.id end
+
+-- When a boss was killed in this raid, as we saw it or were told: the last time in the hour before `at`. The
+-- same boss can die twice in that, and what dropped is told apart by this (Seen.lua).
+local SAME_KILL = 60 -- seconds: two of us, or two of the game's events, have one kill a little apart
+local HOUR = 3600
+function ns.KillOf(id, at)
+    local best
+    for _, k in ipairs(this.kills) do
+        if k.id == id and k.at <= at + 5 and k.at >= at - HOUR and (not best or k.at > best) then best = k.at end
+    end
+    return best
+end
+
+-- Notes a kill and returns its time: the one it has already, if we know of it.
+function ns.NoteKill(id, at)
+    for _, k in ipairs(this.kills) do
+        if k.id == id and k.at - at <= SAME_KILL and at - k.at <= SAME_KILL then return k.at end
+    end
+    this.kills[#this.kills + 1] = { id = id, at = at }
+    return at
+end
+
+-- We're back in a raid we'd left, not in another one: it's told of a kill that raid saw. What has been
+-- noted since is that raid's too.
+function ns.BackInRaid(id)
+    local was = this.id
+    for _, list in ipairs({ ns.tonight, ns.db.log, ns.PromisedAwards() }) do
+        for _, e in ipairs(list) do if e.raid == was then e.raid = id end end
+    end
+    this.id = id
+end
 
 function ns.MinQuality() return ns.db.minQuality or DEFAULT_QUALITY end
 
@@ -224,27 +274,37 @@ local function BossName(src)
     return e and e.name
 end
 
--- What a boss is called, by its encounter ID, and when it was last killed this session (time()).
+-- What a boss is called, by its encounter ID.
 function ns.EncounterName(id)
     local e = id and ns.db.encounters[id]
     return e and e.name
 end
-function ns.KilledAt(id) return kill and kill.id == id and kill.time or nil end
 
 -- Tonight's drops, for the loot windows: those this character has looted, and those others in the raid
 -- have seen on bodies we haven't opened (Seen.lua, which also keeps the two together):
 -- { id, link, boss, n = copies, at = time(), new = true if first seen, guild = whose raid it was,
--- guid = the corpse, enc = the boss's encounter ID, body = "n<npcID>"|"o<objectID>", own = the copies
--- we've seen ourselves, by = who saw it if we haven't, raid = which of this session's (nil from before
--- a /reload) }.
+-- guid = the corpse, enc = the boss's encounter ID, killed = when that boss died (nil if we can't tell),
+-- body = "n<npcID>"|"o<objectID>", own = the copies we've seen ourselves, by = who saw it if we haven't,
+-- raid = which raid (ns.ThisRaid), loose = true if the game never said where it's from (Seen.lua) }.
 -- From login on it's this character's list in the saved file (db.tonight), so a /reload in the
 -- middle of a raid doesn't empty the window.
 ns.tonight = {}
 
 local function RowKey(killKey, body, itemID) return killKey .. ":" .. (body or "") .. ":" .. itemID end
 
-function ns.ThisRaid() return raid end
-function ns.FromBefore(drop) return before[drop] == true end
+-- The copies of a row we'd seen ourselves before the login or /reload, which the raid has been told of.
+function ns.FromBefore(drop) return before[drop] or 0 end
+
+-- The encounter ID a source stands for, and the boss a body or (from 1.8.0's saves, which have no more) a
+-- boss's name does.
+local function Encounter(src) return src and tonumber(src:match("^e(%d+)$")) or nil end
+local function BossOf(body, name)
+    local db = ns.db
+    if body and (db.bossSources[body] or BODIES[body]) then return db.bossSources[body] or BODIES[body] end
+    for id, e in pairs(db.encounters) do
+        if name and e.name == name then return id end
+    end
+end
 
 ns.On("PLAYER_LOGIN", function()
     local db, me = ns.db, ns.NameKey(ns.PlayerName())
@@ -259,18 +319,54 @@ ns.On("PLAYER_LOGIN", function()
     end
     saved[me] = saved[me] or {}
     db.tonight, ns.tonight = saved, saved[me]
+    if db.raids and db.raids[me] then
+        this = db.raids[me]
+        for i = #this.kills, 1, -1 do
+            if this.kills[i].at < since then table.remove(this.kills, i) end
+        end
+    else
+        NewRaid()
+    end
     -- A corpse opened again is the same drops: neither listed nor counted twice.
     for _, drop in ipairs(ns.tonight) do
-        before[drop] = true
+        drop.raid = drop.raid or this.id
+        local body = Body(drop.guid)
+        drop.body = drop.body or body
+        if not drop.enc then -- from 1.8.0, or trash
+            drop.enc = BossOf(drop.body, drop.boss)
+            drop.boss = drop.boss or ns.EncounterName(drop.enc)
+        end
+        drop.loose = not drop.enc and not drop.body or nil
+        before[drop] = drop.own or (drop.by and 0 or drop.n)
         if drop.guid then
-            local n, body = drop.own or drop.n, Body(drop.guid)
-            drop.body = drop.body or body
+            local n = drop.own or drop.n
             kills[drop.guid] = kills[drop.guid] or {}
             kills[drop.guid][drop.id] = { window = n, bodies = { [body or ""] = n }, counted = n, guild = drop.guild }
             told[RowKey(drop.guid, body, drop.id)] = drop
         end
     end
 end)
+
+-- A body we'd opened before a /reload may have another GUID now (the game scrambles them anew).
+-- What we'd seen on it is in the list and in what goes to the bot already, so it counts from there; the
+-- copies only others saw don't.
+local claimed = {} -- [row] = true: one from before that a body has been opened for since
+local function SeenBefore(guid, killKey, itemID, src, body)
+    local key, enc = RowKey(killKey, body, itemID), Encounter(src)
+    if told[key] then claimed[told[key]] = true return end
+    if killKey ~= guid or not body then return end -- of a kill since then, or not to be told
+    local now = time()
+    local drop = { id = itemID, raid = this.id, enc = enc, body = body, at = now, killed = enc and ns.KillOf(enc, now) }
+    for _, d in ipairs(ns.tonight) do
+        if before[d] and before[d] > 0 and not d.by and not claimed[d] and ns.SameDrop(d, drop) then
+            local n = d.own or d.n
+            claimed[d], told[key] = true, d
+            kills[killKey] = kills[killKey] or {}
+            kills[killKey][itemID] = { window = n, bodies = { [body] = n }, counted = n, guild = d.guild }
+            return
+        end
+    end
+end
 
 -- Tells the loot master about a drop, once per kill: how it's handled if that's decided
 -- (perhaps before it ever dropped for us), else that it's new to our raids. A later read of
@@ -289,9 +385,9 @@ local function Tell(killKey, body, itemID, item, new, src, n, guid)
         end
         return
     end
-    local c = kills[killKey] and kills[killKey][itemID]
+    local c, enc = kills[killKey] and kills[killKey][itemID], Encounter(src)
     told[key] = ns.AddOwnDrop({ id = itemID, link = item.link, boss = BossName(src), n = n, own = n, at = time(), new = new or nil,
-        guild = c and c.guild or ns.RaidGuild(), raid = raid, enc = src and tonumber(src:match("^e(%d+)$")) or nil, body = body, guid = guid })
+        guild = c and c.guild or ns.RaidGuild(), raid = this.id, enc = enc, killed = enc and ns.KillOf(enc, time()), body = body, guid = guid })
     ns.looted = ns.looted + 1
     if ns.DropsChanged then ns.DropsChanged() end
     if item.handling then
@@ -317,7 +413,8 @@ local function Killed(id, name)
     ns.db.encounters[id] = e
     if Plain(name) and type(name) == "string" and name ~= "" then e.name = name end
     e.inst = inst
-    kill = { id = id, at = GetTime(), time = time(), key = "k" .. id .. "@" .. floor(GetTime()), inst = inst }
+    kill = { id = id, at = GetTime(), key = "k" .. id .. "@" .. floor(GetTime()), inst = inst }
+    ns.NoteKill(id, time())
 end
 
 ns.On("ENCOUNTER_END", function(id, name, _, _, success)
@@ -489,6 +586,7 @@ local function ReadLootWindow()
             if killKey == w.key and w.known[itemID] then
                 src, killKey, body = w.known[itemID].src, w.known[itemID].killKey, w.known[itemID].body
             elseif killKey ~= w.key then
+                SeenBefore(guid, killKey, itemID, src, body)
                 if w.provisional[itemID] then Resolve(w, itemID, src, killKey, body) end
                 w.known[itemID] = { src = src, killKey = killKey, body = body }
             end
@@ -497,8 +595,11 @@ local function ReadLootWindow()
             local row = told[RowKey(killKey, body, itemID)]
             if guid ~= "?" and row then
                 local late = body and not row.body
-                row.guid, row.body, row.enc = guid, body, row.enc or src and tonumber(src:match("^e(%d+)$")) or nil
-                if late then ns.JoinDrop(row) end -- now it can be told whether someone else has seen it
+                row.guid, row.body, row.enc = guid, body, row.enc or Encounter(src)
+                if late then -- now it can be told whether someone else has seen it
+                    row.loose, row.killed = nil, row.killed or row.enc and ns.KillOf(row.enc, time())
+                    ns.JoinDrop(row)
+                end
             end
             if killKey == w.key then
                 local p = w.provisional[itemID] or { drops = {} }
@@ -551,7 +652,7 @@ local function Sighting(link, kind, knownQuality, encounterID)
     local src, killKey
     if encounterID then
         src = "e" .. encounterID
-        killKey = (k and k.id == encounterID) and k.key or ("k" .. encounterID .. "@late" .. raid .. "@" .. inst)
+        killKey = (k and k.id == encounterID) and k.key or ("k" .. encounterID .. "@late" .. this.id .. "@" .. inst)
     elseif k then
         local item = ns.db.items[itemID]
         if not item or item.seen == 0 or (item.from and item.from["e" .. k.id]) then src, killKey = "e" .. k.id, k.key end

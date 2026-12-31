@@ -128,22 +128,25 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     councils = "table", councilAll = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
     inviteGuildOnly = "boolean", inviteAdvert = "string",
     raidCheckOff = "boolean", raidCheckAny = "boolean", breakTimer = "boolean", breakNow = "table", tonight = "table",
-    raidLootOff = "boolean", raidLootAt = "table", bisSpecs = "table", promised = "table" }
+    raidLootOff = "boolean", raidLootAt = "table", bisSpecs = "table", promised = "table",
+    raids = "table", raidCount = "number" }
 ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "number", seen = "number",
     from = "table", inst = "number", handling = "string", note = "string",
     slot = "string", sub = "string" }
 local ENCOUNTER_FIELDS = { name = "string", inst = "number", src = "string" }
 local LOG_FIELDS = { id = "number", link = "string", who = "string", class = "string", at = "number",
     how = "string", roll = "number", note = "string", inst = "string", boss = "string", nms = "number", nos = "number",
-    tags = "string", by = "string", drop = "number", heard = "number", guild = "string" }
+    tags = "string", by = "string", drop = "number", heard = "number", guild = "string", raid = "number" }
 ns.LOG_FIELDS = LOG_FIELDS
 local DROP_FIELDS = { id = "number", at = "number", src = "string", inst = "number", n = "number", guild = "string" }
 local GOT_FIELDS = { id = "number", who = "string", class = "string", at = "number", inst = "number", guild = "string" }
 local BREAK_FIELDS = { ends = "number", seconds = "number", by = "string", me = "string", solo = "boolean", mine = "boolean",
     dbm = "boolean", fojji = "boolean" }
 local TONIGHT_FIELDS = { id = "number", link = "string", boss = "string", n = "number", at = "number", new = "boolean",
-    guild = "string", guid = "string", enc = "number", body = "string", own = "number", by = "string" }
-local PROMISED_FIELDS = { id = "number", who = "string", at = "number", key = "string" }
+    guild = "string", guid = "string", enc = "number", body = "string", own = "number", by = "string",
+    raid = "number", killed = "number" }
+local PROMISED_FIELDS = { id = "number", who = "string", at = "number", key = "string", raid = "number", gone = "boolean" }
+local KILL_FIELDS = { id = "number", at = "number" }
 local UNDONE_FIELDS = { id = "number", who = "string", at = "number" }
 local MS_FIELDS = { on = "boolean", tell = "boolean", sound = "boolean", levels = "table", guilds = "table" }
 local MS_GUILD_FIELDS = { name = "string", realm = "string", scanned = "number", members = "table", levels = "table" }
@@ -283,6 +286,17 @@ function ns.Repair(db)
                 if type(p) ~= "table" then return false end
                 KeepTyped(p, PROMISED_FIELDS)
                 return p.id ~= nil and p.who ~= nil and p.at ~= nil and p.key ~= nil
+            end)
+        end
+    end
+    for key, r in pairs(db.raids or {}) do
+        if type(key) ~= "string" or type(r) ~= "table" or type(r.id) ~= "number" then
+            db.raids[key] = nil
+        else
+            r.kills = Compact(type(r.kills) == "table" and r.kills or {}, function(k)
+                if type(k) ~= "table" then return false end
+                KeepTyped(k, KILL_FIELDS)
+                return k.id ~= nil and k.at ~= nil
             end)
         end
     end

@@ -222,7 +222,15 @@ function commands.raid(...)
     wow.fire("GROUP_ROSTER_UPDATE")
 end
 
+-- leave: out of the group.
+function commands.leave()
+    wow.group, wow.inRaid = {}, false
+    wow.fire("GROUP_ROSTER_UPDATE")
+end
+
 function commands.leader(on) wow.leader = on == "1" end
+-- refuse <result>: what the game answers to an addon message (0 = sent).
+function commands.refuse(result) wow.addonResult = tonumber(result) end
 function commands.fire(event, ...)
     local args = { ... }
     for i = 1, #args do args[i] = typed(args[i]) end
@@ -237,6 +245,14 @@ function commands.open(...)
     local a, slots = { ... }, {}
     for i = 1, #a, 3 do slots[#slots + 1] = { a[i], tonumber(a[i + 1]), a[i + 2] } end
     wow.open(slots)
+end
+
+-- ready <link> <quality> ...   the loot window's first event, before the game says where a slot is from
+function commands.ready(...)
+    local a, slots = { ... }, {}
+    for i = 1, #a, 2 do slots[#slots + 1] = { a[i], tonumber(a[i + 1]), wow.SECRET } end
+    wow.loot = slots
+    wow.fire("LOOT_READY", false)
 end
 
 -- click <label> [<text shown in the same row or window>]: presses a visible button.

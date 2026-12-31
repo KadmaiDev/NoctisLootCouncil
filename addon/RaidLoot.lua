@@ -11,7 +11,7 @@ local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
 
-local ipairs, pairs, type, tonumber, time, floor, sort, concat = ipairs, pairs, type, tonumber, time, math.floor, table.sort, table.concat
+local ipairs, pairs, type, tonumber, time, floor, max, sort, concat = ipairs, pairs, type, tonumber, time, math.floor, math.max, table.sort, table.concat
 
 local WIDTH, PAD = 360, 12
 local INNER = WIDTH - 2 * PAD
@@ -23,19 +23,23 @@ local DONE_FOR = 300      -- and one handed out this long
 local CLOSE_AFTER = 60    -- the window closes this long after the last one is
 local QUIET = 180         -- a roll or council whose loot master has gone silent, after its time was up
 local NO_CLOCK = 600      -- or with no clock running
+local CLOCKS = 3600       -- how far another PC's clock may be off ours
 
 local frame
 local rows = {}
 local tick, closing = 0, 0
-local known = {}          -- [drop] = true once the window has opened for it: closed by hand, it stays closed
+local known = {}          -- [drop] = true once the window has opened for it: closed by hand, it stays closed.
+                          -- Not one that's been handed out: taken back and started again, it's news
 local later, fighting = false, false -- to open once the fight is over; a boss is being fought
-local extras = {}         -- items the loot master started that aren't among tonight's drops: { id, link, n, at, wins }
+local extras = {}         -- items the loot master started that aren't among tonight's drops: { id, link, n, at,
+                          -- had = the copies of that item that were, plain = winners without an award to go by }
+local won = {}            -- [drop or extra] = true: started, and somebody has won it (it may be taken back again)
 
 ---------------------------------------------------------------------------
 -- What's running
 ---------------------------------------------------------------------------
 -- By its loot master's messages: [name key] = { sid, id, link, phase = "roll"|"tie"|"bids"|"vote"|
--- "rolloff"|"on", open, copies, total, ends|nil, untilAt, extra }.
+-- "rolloff"|"on", open, copies, total, ends|nil, untilAt, row = its drop or extra, winners = how many that has so far }.
 local running = {}
 
 local function Clock(r, seconds)
@@ -58,34 +62,99 @@ end
 ---------------------------------------------------------------------------
 -- What to show
 ---------------------------------------------------------------------------
+-- Epics, and anything else once the loot master starts it, until its winner has been seen.
 local function Listed(drop)
-    if (ns.ItemQuality(drop.link) or 0) >= EPIC then return true end
-    return RunFor(drop.id) ~= nil
+    return (ns.ItemQuality(drop.link) or 0) >= EPIC or won[drop] or RunFor(drop.id) ~= nil
 end
 
--- Who has it, where no award says so: a loot master without the addon hands things out without a word,
+-- Who has what, where no award says so: a loot master without the addon hands things out without a word,
 -- but loot chat tells who received them (Discovery.lua). The loot master holding it isn't handing it out.
-local function Received(drop, taken)
+-- Each line of chat is one copy. One that an award accounts for, standing or taken back since, says
+-- nothing more; the rest go to the oldest drops with a copy left. drop -> { { who, at }, ... }.
+local function Received(drops, handed)
+    local out, pool, from = {}, {}, nil
+    for _, drop in ipairs(drops) do
+        out[drop], pool[drop.id] = {}, {}
+        if not from or drop.at < from then from = drop.at end
+    end
+    if not from then return out end
     local _, master = ns.MasterLooter()
-    local out = {}
-    for i = #ns.db.got, 1, -1 do
-        local g = ns.db.got[i]
-        if g.at < drop.at - 5 or #out + #taken >= drop.n then break end
-        if g.id == drop.id and ns.NameKey(g.who) ~= ns.NameKey(master or "") then out[#out + 1] = g end
+    master = ns.NameKey(master or "")
+    local got = ns.db.got
+    local start = #got + 1
+    while start > 1 and got[start - 1].at >= from - 5 do start = start - 1 end
+    for i = start, #got do
+        local g, key = got[i], ns.NameKey(got[i].who)
+        if pool[g.id] and key ~= master then
+            local lines = pool[g.id]
+            lines[#lines + 1] = { who = g.who, at = g.at, key = key }
+        end
+    end
+    local function Accounted(id, who, since)
+        local lines, key = pool[id] or {}, ns.NameKey(who)
+        for i, g in ipairs(lines) do
+            if g.key == key and g.at >= since - 5 then table.remove(lines, i) return end
+        end
+    end
+    for _, drop in ipairs(drops) do
+        for _, e in ipairs(handed[drop] or {}) do Accounted(drop.id, e.who, drop.at) end
+    end
+    for _, e in ipairs(ns.TakenBack(from - CLOCKS)) do Accounted(e.id, e.who, from) end
+    for _, drop in ipairs(drops) do
+        local lines, left, i = pool[drop.id], drop.n - #(handed[drop] or {}), 1
+        while left > 0 and i <= #lines do
+            if lines[i].at >= drop.at - 5 then
+                out[drop][#out[drop] + 1] = table.remove(lines, i)
+                left = left - 1
+            else
+                i = i + 1
+            end
+        end
     end
     return out
 end
 
--- The award itself, for an item that wasn't among the drops: only its winner's name comes with the end.
-local function AwardOf(win)
-    for i = #ns.db.log, 1, -1 do
-        local e = ns.db.log[i]
-        if e.id == win.id and e.at == win.at and ns.NameKey(e.who) == ns.NameKey(win.who) then return e end
+-- How many copies of an item are among this raid's drops.
+local function Dropped(id)
+    local n = 0
+    for _, drop in ipairs(ns.tonight) do
+        if drop.id == id and ns.ThisRaids(drop) then n = n + drop.n end
     end
-    return win
+    return n
 end
 
-local function Won(e)
+-- An extra's drop has been reported: what's known of the one goes for the other.
+local function Reported(x)
+    for i = #ns.tonight, 1, -1 do
+        local drop = ns.tonight[i]
+        if drop.id == x.id and ns.ThisRaids(drop) then
+            won[drop] = won[drop] or won[x]
+            for _, r in pairs(running) do if r.row == x then r.row = drop end end
+            return
+        end
+    end
+end
+
+-- The awards of the items that weren't among the drops, from those that fit no drop: extra -> { award, ... }.
+-- They go by the awards as they stand, so one changed or taken back is here as well.
+local function Winners(spare)
+    local out = {}
+    for _, x in ipairs(extras) do
+        out[x] = {}
+        for _, e in ipairs(x.plain) do out[x][#out[x] + 1] = e end
+    end
+    for _, e in ipairs(spare) do
+        for _, x in ipairs(extras) do
+            if x.id == e.id and (e.heard or e.at) >= x.at - 5 and #out[x] < x.n and (not e.raid or e.raid == ns.ThisRaid()) then
+                out[x][#out[x] + 1] = e
+                break
+            end
+        end
+    end
+    return out
+end
+
+local function WinnerText(e)
     local how = e.how and " · " .. ns.HowText(e.how) .. (e.roll and " " .. e.roll or "") or ""
     if ns.NameKey(e.who) == ns.NameKey(ns.PlayerName()) then return L["You won it"] .. how, true end
     return e.who .. how, false
@@ -93,7 +162,8 @@ end
 
 -- The lines, in the order they're shown: { drop, run, got = awards, done = when it was, bis, names }.
 local function List()
-    local out, now, handed = {}, time(), ns.HandedOut()
+    local out, now = {}, time()
+    local handed, spare = ns.HandedOut(extras[1] and extras[1].at)
     local shown = {}
     local function Add(drop, got)
         local run = #got < drop.n and RunFor(drop.id) or nil
@@ -113,30 +183,29 @@ local function List()
         local bis, names = ns.BisWanted(drop.id)
         out[#out + 1] = { drop = drop, run = run, got = got, done = done, bis = bis, names = names, place = #out }
     end
-    local have = {}
-    for _, drop in ipairs(ns.tonight) do
-        if ns.ThisRaids(drop) and Listed(drop) then
-            local got = handed[drop] or {}
-            if #got < drop.n then
-                local all = {}
-                for i, e in ipairs(got) do all[i] = e end
-                for _, g in ipairs(Received(drop, got)) do all[#all + 1] = { who = g.who, at = g.at } end
-                got = all
-            end
-            have[drop.id] = true
-            Add(drop, got)
-        end
-    end
+    -- A line of its own goes when its drop has been reported after all, or when it was called off.
     for i = #extras, 1, -1 do
         local x = extras[i]
-        if have[x.id] or (#x.wins == 0 and not RunFor(x.id)) then
+        if Dropped(x.id) > x.had then
+            Reported(x)
             table.remove(extras, i)
-        else
-            local got = {}
-            for j, win in ipairs(x.wins) do got[j] = AwardOf(win) end
-            Add(x, got)
+        elseif not won[x] and not RunFor(x.id) then
+            table.remove(extras, i)
         end
     end
+    local drops = {}
+    for _, drop in ipairs(ns.tonight) do
+        if ns.ThisRaids(drop) and Listed(drop) then drops[#drops + 1] = drop end
+    end
+    local received = Received(drops, handed)
+    for _, drop in ipairs(drops) do
+        local got = {}
+        for _, e in ipairs(handed[drop] or {}) do got[#got + 1] = e end
+        for _, g in ipairs(received[drop]) do got[#got + 1] = g end
+        Add(drop, got)
+    end
+    local wins = Winners(spare)
+    for i = #extras, 1, -1 do Add(extras[i], wins[extras[i]]) end
     local function Rank(r)
         if r.done then return 4 end
         return r.bis == "bis" and 1 or r.run and 2 or 3
@@ -175,7 +244,7 @@ local function StateOf(r)
     if #got > 0 then
         local texts, mine = {}, false
         for i, e in ipairs(got) do
-            local text, us = Won(e)
+            local text, us = WinnerText(e)
             texts[i], mine = text, mine or us
         end
         local text = concat(texts, "; ")
@@ -315,11 +384,12 @@ end
 function Refresh()
     if not frame or not frame:IsShown() then return end
     local list = List()
+    for _, r in ipairs(list) do if r.done then known[r.drop] = nil end end
     Fill(list)
     Countdown(list)
     if Undecided(list) then
         closing, frame.over = closing + 1, nil
-    elseif #list > 0 and not frame.over then
+    elseif (#list > 0 or frame.byItself) and not frame.over then
         frame.over = true
         CloseSoon()
     end
@@ -357,7 +427,9 @@ local function Open()
     end
     later = false
     if not frame then CreateWindow() end
-    if frame:IsShown() then Refresh() else frame:Show() end
+    if frame:IsShown() then return Refresh() end
+    frame.byItself = true
+    frame:Show()
 end
 
 local function InGroup() return ns.previewing or IsInGroup and IsInGroup() end
@@ -390,16 +462,28 @@ ns.On("LOOT_OPENED", Want)
 ---------------------------------------------------------------------------
 -- The loot master's messages
 ---------------------------------------------------------------------------
-local function Extra(r)
-    if ns.OpenDrop(r.id) then return end
-    r.extra = { id = r.id, link = r.link, n = r.copies or 1, at = time(), wins = {} }
-    extras[#extras + 1] = r.extra
+-- What it's shown as: its drop, or for one that hasn't been reported, a line of its own (the same one if
+-- it's started again after its winner was taken back). And how many have won that already.
+local function RowFor(r)
+    local drop = ns.OpenDrop(r.id)
+    if drop then return drop, 0 end
+    local _, spare = ns.HandedOut(extras[1] and extras[1].at)
+    local wins = Winners(spare)
+    for _, x in ipairs(extras) do
+        if x.id == r.id and #wins[x] < x.n then
+            x.n = max(x.n, #wins[x] + (r.copies or 1))
+            return x, #wins[x]
+        end
+    end
+    local x = { id = r.id, link = r.link, n = r.copies or 1, at = time(), had = Dropped(r.id), plain = {} }
+    extras[#extras + 1] = x
+    return x, 0
 end
 
 local function Start(m, r)
     r.from, r.mine = m.name, m.unit == "player" or nil
+    r.row, r.winners = RowFor(r)
     running[m.key] = r
-    Extra(r)
     Want()
 end
 
@@ -452,10 +536,14 @@ end)
 ns.OnMessage("E", function(m, sid, winner, id, at)
     local r = running[m.key]
     if not r or r.sid ~= tonumber(sid) then return end
-    local x = r.extra
-    if winner and winner ~= "" and x then
-        x.wins[#x.wins + 1] = { who = winner, id = tonumber(id) or r.id, at = tonumber(at) or time(), heard = time() }
-        x.n = #x.wins
+    if winner and winner ~= "" then
+        local x = r.row
+        won[x], r.winners = true, r.winners + 1
+        if x.plain then -- not a drop's row
+            x.n = r.winners -- of a roll for several, no more than rolled for it
+            -- An older addon's end names no award.
+            if not tonumber(id) or not tonumber(at) then x.plain[#x.plain + 1] = { who = winner, id = r.id, at = time() } end
+        end
     end
     -- A roll for several says each of its winners: over once the last of them has.
     r.untilAt = time() + 1
@@ -499,6 +587,7 @@ ns.On("GROUP_ROSTER_UPDATE", function()
     if InGroup() then return end
     wipe(running)
     wipe(extras)
+    wipe(won)
     later = false
     if frame then frame:Hide() end
 end)
@@ -507,6 +596,7 @@ end)
 function ns.DropRaidLoot()
     wipe(running)
     wipe(extras)
+    wipe(won)
     later = false
     if frame then frame:Hide() end
 end
@@ -515,6 +605,7 @@ ns.Command("drops", function(text)
     text = text:lower()
     if text == "show" then
         if not frame then CreateWindow() end
+        frame.byItself = nil -- then it's open until it's closed, or what's on it has been handed out
         frame:Show()
         return
     end

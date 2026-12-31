@@ -134,7 +134,12 @@ function ns.SetBisSpecs(keys)
     ns.db.bisSpecs = ns.db.bisSpecs or {}
     ns.db.bisSpecs[me] = #keys > 0 and keys or nil
     if next(ns.db.bisSpecs) == nil then ns.db.bisSpecs = nil end
-    for _, changed in ipairs({ ns.OptionsChanged, ns.DropsChanged, ns.CouncilChanged }) do changed() end
+    ns.BisChanged()
+end
+
+-- What's in gold may be something else now: everything that shows it is drawn again.
+function ns.BisChanged()
+    for _, changed in ipairs({ ns.OptionsChanged, ns.DropsChanged, ns.CouncilChanged, ns.PopupChanged }) do changed() end
 end
 
 -- "Fire, Frost": the names of what BisSpecs gave.
@@ -241,7 +246,10 @@ function ns.BisForMe(item)
         return L["%s for your spec (%s)"]:format(Label("b"), names), true
     end
     local how, names = ForUs(item)
-    if how then return L["%s for your spec (%s)"]:format(Label(how), names), how == "b" or how == "s" end
+    if how then
+        local _, wanting = ns.BisWanted(item)
+        return L["%s for your spec (%s)"]:format(Label(how), wanting or names), how == "b" or how == "s"
+    end
     how, names = ns.BisFor(item, class)
     if how then return L["%s for %s (%s)"]:format(Label(how), ClassLabel(class), names), false end
 end
@@ -253,26 +261,30 @@ local function Have(id)
     return Plain(n) and type(n) == "number" and n or 0
 end
 
--- Is it something we have already? A tier token is if one of the pieces it's traded for is, of those
--- that are for our specs.
-function ns.Owned(item)
+-- The names of our specs an item is that good for and that don't have it yet; nil if we have it. A tier
+-- token is had by a spec that has one of the pieces it's traded for: one as good for that very spec,
+-- another spec's is no use to it.
+local function Lacking(item, how)
     local id = type(item) == "number" and item or ns.ItemID(item)
-    if not id then return false end
-    if Have(id) > 0 then return true end
-    local ours = ns.BisSpecs() or {}
-    for _, piece in ipairs(ns.TOKEN_PIECES[id] or {}) do
-        for _, e in ipairs(Entries(piece) or {}) do
-            if ours[e.spec] then
-                if Have(piece) > 0 then return true end
-                break
+    if not id or Have(id) > 0 then return nil end
+    local pieces, names = ns.TOKEN_PIECES[id] or {}, {}
+    for _, e in ipairs(Entries(id) or {}) do
+        if e.how == how and (ns.BisSpecs() or {})[e.spec] then
+            local has = false
+            for _, piece in ipairs(pieces) do
+                for _, p in ipairs(Entries(piece) or {}) do
+                    has = has or p.spec == e.spec and RANK[p.how] <= RANK[how] and Have(piece) > 0
+                end
             end
+            if not has then names[#names + 1] = e.note and e.name .. " " .. e.note or e.name end
         end
     end
-    return false
+    return #names > 0 and concat(names, ", ") or nil
 end
 
 -- What an item is to our own specs, for the gold: "bis" if it's their best and we don't have it, "some"
--- if that's in some fights only, "have" if it's either and we do; nil otherwise. And the specs' names.
+-- if that's in some fights only, "have" if it's either and we do; nil otherwise. And the specs' names: of
+-- those still without it, if any is.
 function ns.BisWanted(item)
     if ns.previewing and ns.BisOn() and ns.PreviewBis(item) then
         local specs = ns.MySpecs()
@@ -280,7 +292,8 @@ function ns.BisWanted(item)
     end
     local how, names = ForUs(item)
     if how ~= "b" and how ~= "s" then return nil end
-    return ns.Owned(item) and "have" or how == "b" and "bis" or "some", names
+    local lacking = Lacking(item, how)
+    return not lacking and "have" or how == "b" and "bis" or "some", lacking or names
 end
 
 -- The talent tab the council is told is ours: the spec this item is best for, of those we picked, else the
@@ -385,7 +398,7 @@ ns.Command("bis", function(text)
     local word = text:lower()
     if word == "on" or word == "off" or word == "" then
         if word == "off" then ns.db.bisOff = true elseif word == "on" then ns.db.bisOff = nil end
-        for _, changed in ipairs({ ns.OptionsChanged, ns.DropsChanged, ns.CouncilChanged }) do changed() end
+        ns.BisChanged()
         ns.Say(ns.BisOn() and L["Best in slot is shown on item tooltips, the loot pop-up and the loot windows, from Wowhead's class guides (%s). /nlc bis off hides it; /nlc bis <item> looks one up."]:format(ns.BIS_DATE)
             or L["Best in slot is hidden. /nlc bis on shows it."])
         local have = ns.BisOn() and ns.BisWorn("player")

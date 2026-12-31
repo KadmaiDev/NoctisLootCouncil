@@ -198,7 +198,7 @@ test("a hello after each loading screen in a raid says what we know, and no more
     local at = ns.db.log[1].at
     wow.fire("GROUP_ROSTER_UPDATE")
     wow.wait(10)
-    eq(table.concat(shared(ns, "LH")[1], "/"), "LH/Noctis/0//18000:" .. at .. "/" .. ns.AddonVersion())
+    eq(table.concat(shared(ns, "LH")[1], "/"), "LH/Noctis/0//18000:" .. at .. "/" .. ns.AddonVersion() .. "/")
     wow.fire("GROUP_ROSTER_UPDATE")
     wow.fire("PLAYER_ENTERING_WORLD", false, false)
     wow.wait(30)
@@ -373,7 +373,7 @@ test("outside a guild the hello says only the version; leaving the raid forgets 
     wow.raid({ VESPERA })
     wow.fire("GROUP_ROSTER_UPDATE")
     wow.wait(10)
-    eq(table.concat(shared(ns, "LH")[1], "/"), "LH/////" .. ns.AddonVersion())
+    eq(table.concat(shared(ns, "LH")[1], "/"), "LH/////" .. ns.AddonVersion() .. "/")
     hear(ns, "Vespera Ashward", "LH", "", "", "", "", "0.1.9")
     eq(select(1, ns.AddonCount()), 2)
     wow.inRaid, wow.group = false, { wow.player }
