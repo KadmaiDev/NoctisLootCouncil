@@ -168,7 +168,7 @@ function ns.ChangeAward(e, name, kind)
     local n = #log
     while n > 0 and log[n].at > new.at do n = n - 1 end -- the log is in time order
     table.insert(log, n + 1, new)
-    instead[ns.AwardKey(new)] = ns.AwardKey(e)
+    if new.id then instead[ns.AwardKey(new)] = ns.AwardKey(e) end -- (an early version noted no ID)
     -- At once, as for any award (Rolls.lua): the two above are queued, and until they've gone another
     -- loot master's window would have the item free to hand out.
     if new.id and new.at >= ns.NightStart() then ns.SayAward(0, new) end

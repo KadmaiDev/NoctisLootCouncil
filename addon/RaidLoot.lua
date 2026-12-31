@@ -151,18 +151,22 @@ end
 -- one }. First those that aren't, who were given one without a roll: a roll's winner has a line in any case. Of them
 -- first the likeliest. Then the results, in their order. Each has one copy at most, and each copy goes to one of
 -- them; and as all that's said of one copy's awards must be true of one drop, what's known of one goes for those
--- after it (of). Of all the ways, the first of those that leave the fewest copies. Counted(id, src) = whether that
--- drop is on the list, where its copies are counted: if it isn't, somebody on another drop's row doesn't have it.
+-- after it (of). Of all the ways, the first of those that leave the fewest copies, and of these the fewest that no
+-- drop on the list has room for (Without(used, of) = how many). Counted(id, src) = whether that drop is on the list,
+-- where its copies are counted: if it isn't, somebody on another drop's row doesn't have it.
 -- Returns { [taker] = result }, and of = { [result] = where it's from }.
-local function Pair(takers, most, Counted)
-    local best, bestOf, count, steps = {}, {}, -1, 0
+local function Pair(takers, most, Counted, Without)
+    local best, bestOf, count, without, steps = {}, {}, -1, 0, 0
     local takes, used, of = {}, {}, {}
     local function Try(i, n)
         steps = steps + 1
-        if min(n + #takers - i + 1, most) <= count or count >= 0 and steps > STEPS then return end
+        local reach = min(n + #takers - i + 1, most)
+        if reach < count or reach == count and without == 0 or count >= 0 and steps > STEPS then return end
         local t = takers[i]
         if not t then
-            count, best, bestOf = n, {}, {}
+            local these = Without(used, of)
+            if n == count and these >= without then return end
+            count, without, best, bestOf = n, these, {}, {}
             for k, v in pairs(takes) do best[k] = v end
             for k, v in pairs(of) do bestOf[k] = v end
             return
@@ -320,9 +324,25 @@ local function Lines()
         for _, drop in ipairs(ns.tonight) do if drop.id == id and free[drop] and CanBe(id, src, drop) then return true end end
         return false
     end
+    -- Of those taken back that nobody has had since, if these have been: those we know only the time or the boss of, by
+    -- which they're of a drop on the list all of which is known to be somebody's.
+    local function Without(id, used, of)
+        local n = 0
+        for _, res in ipairs(results) do
+            local src = res.back and res.id == id and not used[res] and (of[res] or res.src)
+            if src and not Placed(src) then
+                local known, has = false, false
+                for _, drop in ipairs(ns.tonight) do
+                    if drop.id == id and free[drop] and CanBe(id, src, drop) then known, has = true, has or room[drop] > 0 end
+                end
+                if known and not has then n = n + 1 end
+            end
+        end
+        return n
+    end
     local taken, from = {}, {}
     for id, list in pairs(takers) do
-        local takes, of = Pair(list, backs[id], Counted)
+        local takes, of = Pair(list, backs[id], Counted, function(used, of) return Without(id, used, of) end)
         for res, src in pairs(of) do from[res] = src end
         for _, t in ipairs(list) do
             local old = takes[t]

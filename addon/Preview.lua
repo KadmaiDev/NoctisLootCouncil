@@ -76,7 +76,7 @@ local FIRST_ROLL = {
 }
 
 local run = 0     -- each view's number: timers set by an earlier one do nothing
-local real        -- { db, tonight } while previewing: put back when it ends
+local real        -- { db, tonight, nameless } while previewing: put back when it ends
 local members = {}
 local frame
 local view
@@ -161,7 +161,7 @@ local function Fresh()
     ns.DropCouncil()
     ns.DropGear()
     local own, tonight = Sample()
-    ns.db, ns.tonight = Sandbox(real.db, own), tonight
+    ns.db, ns.tonight, ns.nameless = Sandbox(real.db, own), tonight, {}
     if ns.DropsChanged then ns.DropsChanged() end
 end
 
@@ -192,7 +192,7 @@ local function End()
     Hide("NoctisLootCouncilRaidCheck")
     if ns.FreshRaidCheckSample then ns.FreshRaidCheckSample() end
     ns.previewing = nil
-    ns.db, ns.tonight = real.db, real.tonight
+    ns.db, ns.tonight, ns.nameless = real.db, real.tonight, real.nameless
     real, view = nil, nil
     wipe(members)
     if frame and frame:IsShown() then frame:Hide() end
@@ -215,7 +215,7 @@ local function Begin()
         local key = ns.NameKey(r[1])
         members[key] = { name = r[1], key = key, class = r[2], trial = r.trial, score = r[3], tab = r[4], have = r[5] }
     end
-    real = { db = ns.db, tonight = ns.tonight }
+    real = { db = ns.db, tonight = ns.tonight, nameless = ns.nameless }
     ns.previewing = true
     Fresh()
     if C_Item and C_Item.RequestLoadItemDataByID then

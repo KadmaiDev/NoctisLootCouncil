@@ -100,6 +100,7 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   breakTimer = true|false|nil,        -- /nlc break on|off: whether breaks show on our screen (nil: if no other addon does it) (raidtools/Break.lua)
 --   breakNow = { ends, seconds, by, ... }|nil, -- the break running, kept over a /reload
 --   tonight = { [character's name key] = { { id, link, boss, n, at, ... } } }|nil, -- the loot windows' drops, kept over a /reload (Discovery.lua, Seen.lua)
+--   nameless = { [character's name key] = { the same, ... } }|nil, -- those looted or told of without saying from which body, that are on none of those rows (Seen.lua)
 --   promised = { [character's name key] = { { id, who, at, key, named, raid, src, gone } } }|nil, -- awards another loot master has told of, not come yet (Share.lua)
 --   raidCount, raids = { [character's name key] = { id, kills, who, past } }|nil, -- the raid each character is in, and the last few before it (Discovery.lua)
 --   raidLootOff = true|nil,             -- /nlc drops off: the raider's loot window doesn't open by itself (RaidLoot.lua)
@@ -131,7 +132,7 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     gearScoreOff = "boolean", bisCountOff = "boolean", timers = "table", bisOff = "boolean",
     councils = "table", councilAll = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
     inviteGuildOnly = "boolean", inviteAdvert = "string",
-    raidCheckOff = "boolean", raidCheckAny = "boolean", breakTimer = "boolean", breakNow = "table", tonight = "table",
+    raidCheckOff = "boolean", raidCheckAny = "boolean", breakTimer = "boolean", breakNow = "table", tonight = "table", nameless = "table",
     raidLootOff = "boolean", raidLootAt = "table", bisSpecs = "table", promised = "table",
     raids = "table", raidCount = "number" }
 ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "number", seen = "number",
@@ -271,10 +272,11 @@ function ns.Repair(db)
         KeepTyped(d, DROP_FIELDS)
         return d.id ~= nil and d.at ~= nil and d.n ~= nil
     end)
-    if db.tonight then
-        KeepMap(db.tonight, "string", "table")
-        for key, list in pairs(db.tonight) do
-            db.tonight[key] = Compact(list, function(d)
+    for _, field in ipairs({ "tonight", "nameless" }) do
+        local lists = db[field] or {}
+        KeepMap(lists, "string", "table")
+        for key, list in pairs(lists) do
+            lists[key] = Compact(list, function(d)
                 if type(d) ~= "table" then return false end
                 KeepTyped(d, TONIGHT_FIELDS)
                 return d.id ~= nil and d.link ~= nil and d.n ~= nil and d.at ~= nil

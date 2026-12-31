@@ -122,6 +122,7 @@ end
 -- character's or another raid's drop is never taken for this one's. So is the last boss kill.
 local dropped = {}
 local before = {}    -- [row of ns.tonight] = the copies we'd seen ourselves before the login or /reload
+local hidden = {}    -- [row without a body] = the same, less those we've come across on a body since
 local alone = false
 local function Alone()
     if not IsInGroup or IsInGroup() then
@@ -185,19 +186,23 @@ function ns.KillOf(id, at)
     return best
 end
 
--- Whether a boss has died in this raid between those two times.
-function ns.KilledBetween(from, to)
-    for _, k in ipairs(this.kills) do if k.at > from + SAME_KILL and k.at <= to then return true end end
+-- Whether a boss has died after the one time and by the other, in this raid (its number) or one of the last few.
+function ns.KilledBetween(raid, from, to)
+    raid = became[raid] or raid
+    for i = 0, #this.past do
+        local r = this.past[i] or this
+        for _, k in ipairs(r.id == raid and r.kills or {}) do if k.at > from and k.at <= to then return true end end
+    end
     return false
 end
 
--- Notes a kill and returns its time: the one it has already, if we know of it.
+-- Notes a kill and returns its time, the one it has already if we know of it, and true if we didn't.
 function ns.NoteKill(id, at)
     for _, k in ipairs(this.kills) do
         if k.id == id and k.at - at <= SAME_KILL and at - k.at <= SAME_KILL then return k.at end
     end
     this.kills[#this.kills + 1] = { id = id, at = at }
-    return at
+    return at, true
 end
 
 -- Are we back in a raid we'd left, not in another one? Two groups can kill the same boss at the same
@@ -304,15 +309,22 @@ ns.On("PLAYER_LOGIN", function()
     db.drops = kept
 end)
 
--- Adds a sighting to the list. kind is "window" (n = copies in the window at once), "chat",
--- "roll" or "encounter" (one copy each). body is which one a window's were on: a boss may have several,
--- each with a copy. Returns the item, whether it was new, and the entry added to db.drops if it added one.
 local function OnBodies(c)
     local all = 0
     for _, n in pairs(c.bodies) do all = all + n end
     return all
 end
 
+-- That n copies of an item came from there.
+local function CameFrom(item, src, n)
+    if not src or n <= 0 then return end
+    item.from = item.from or {}
+    item.from[src] = (item.from[src] or 0) + n
+end
+
+-- Adds a sighting to the list. kind is "window" (n = copies in the window at once), "chat",
+-- "roll" or "encounter" (one copy each). body is which one a window's were on: a boss may have several,
+-- each with a copy. Returns the item, whether it was new, and the entry added to db.drops if it added one.
 local function Record(itemID, link, q, inst, src, killKey, kind, n, body)
     local db = ns.db
     local item = db.items[itemID]
@@ -350,10 +362,7 @@ local function Record(itemID, link, q, inst, src, killKey, kind, n, body)
             c.added[#c.added + 1] = added
             db.drops[#db.drops + 1] = added
             dropped[#dropped + 1] = { drop = added, got = 0 }
-            if src then
-                item.from = item.from or {}
-                item.from[src] = (item.from[src] or 0) + add
-            end
+            CameFrom(item, src, add)
         end
     end
     return item, new, added
@@ -398,16 +407,19 @@ end
 ns.On("PLAYER_LOGIN", function()
     local db, me = ns.db, ns.NameKey(ns.PlayerName())
     if not db or not me then return end
-    local since, saved = ns.NightStart(), {}
-    for key, list in pairs(db.tonight or {}) do
-        local kept = {}
-        for _, drop in ipairs(list) do
-            if drop.at >= since then kept[#kept + 1] = drop end
+    local since = ns.NightStart()
+    for _, field in ipairs({ "tonight", "nameless" }) do
+        local saved = {}
+        for key, list in pairs(db[field] or {}) do
+            local kept = {}
+            for _, drop in ipairs(list) do
+                if drop.at >= since then kept[#kept + 1] = drop end
+            end
+            if #kept > 0 then saved[key] = kept end
         end
-        if #kept > 0 then saved[key] = kept end
+        saved[me] = saved[me] or {}
+        db[field], ns[field] = saved, saved[me]
     end
-    saved[me] = saved[me] or {}
-    db.tonight, ns.tonight = saved, saved[me]
     if db.raids and db.raids[me] then
         this = db.raids[me]
         for i = #this.past, 0, -1 do
@@ -421,6 +433,10 @@ ns.On("PLAYER_LOGIN", function()
         NewRaid()
     end
     -- A corpse opened again is the same drops: neither listed nor counted twice.
+    for _, drop in ipairs(ns.nameless) do
+        drop.raid = drop.raid or this.id
+        hidden[drop] = drop.own or 0
+    end
     for _, drop in ipairs(ns.tonight) do
         drop.raid = drop.raid or this.id
         local body = Body(drop.guid)
@@ -432,6 +448,7 @@ ns.On("PLAYER_LOGIN", function()
         drop.loose = not drop.enc and not drop.body or nil
         if drop.loose and drop.by and not drop.rest then drop.rest, drop.also = drop.n, drop.by end
         before[drop] = drop.own or (drop.by and 0 or drop.n)
+        if not drop.enc and not drop.body then hidden[drop] = before[drop] end
         if drop.guid then
             local n = drop.own or drop.n
             kills[drop.guid] = kills[drop.guid] or {}
@@ -445,21 +462,56 @@ end)
 -- What we'd seen on it is in the list and in what goes to the bot already, so it counts from there; the
 -- copies only others saw don't.
 local claimed = {} -- [row] = true: one from before that a body has been opened for since
-local function SeenBefore(guid, killKey, itemID, src, body)
-    local key, enc = RowKey(killKey, body, itemID), Encounter(src)
-    if told[key] then claimed[told[key]] = true return end
-    if killKey ~= guid or not body then return end -- of a kill since then, or not to be told
-    local now = time()
-    local drop = { id = itemID, raid = this.id, enc = enc, body = body, at = now, killed = enc and ns.KillOf(enc, now) }
-    for _, d in ipairs(ns.tonight) do
-        if before[d] and before[d] > 0 and not d.by and not claimed[d] and ns.SameDrop(d, drop) then
-            local n = d.own or d.n
-            claimed[d], told[key] = true, d
-            kills[killKey] = kills[killKey] or {}
-            kills[killKey][itemID] = { window = n, bodies = { [body] = n }, counted = n, guild = d.guild }
-            return
+
+-- And those we'd looted without knowing their body: as many of the n copies on this one (a row or the like) as may be
+-- some of them are, and are on its row now. to = that row, if there is one; Each(row, copies) is called for those of
+-- each row they were on, and returns the one they're on now. (Their entries in db.drops go on saying nothing of
+-- where they're from: the bot has them already, and would take the same with a source for others.)
+local function Hidden(body, n, to, Each)
+    local found = {}
+    for _, list in ipairs({ ns.tonight, ns.nameless }) do
+        for _, u in ipairs(list) do
+            local k = math.min(hidden[u] or 0, u.own or 0, n)
+            if k > 0 and ns.MayBeOn(u, body) then found[#found + 1], n = { u, k }, n - k end
         end
     end
+    for _, f in ipairs(found) do
+        local u, k = f[1], f[2]
+        hidden[u] = hidden[u] - k
+        ns.BodyNamed(u, k, to)
+        to = Each(u, k)
+    end
+end
+
+-- n = how many this body shows.
+local function SeenBefore(guid, killKey, itemID, src, body, n)
+    local key, enc = RowKey(killKey, body, itemID), Encounter(src)
+    local row, now = told[key], time()
+    if row then claimed[row] = true end
+    if not body then return end -- not to be told
+    local drop = { id = itemID, raid = this.id, enc = enc, body = body, at = now, killed = enc and ns.KillOf(enc, now) }
+    kills[killKey] = kills[killKey] or {}
+    local c = kills[killKey][itemID]
+    for _, d in ipairs((row or killKey ~= guid) and {} or ns.tonight) do -- (or else it's of a kill since then)
+        if before[d] and before[d] > 0 and not d.by and not claimed[d] and (d.enc or d.body) and ns.SameDrop(d, drop) then
+            local had = d.own or d.n
+            row, claimed[d], told[key] = d, true, d
+            c = { window = had, bodies = { [body] = had }, counted = had, guild = d.guild }
+            kills[killKey][itemID] = c
+            break
+        end
+    end
+    Hidden(drop, n - (c and c.bodies and c.bodies[body] or 0), row, function(u, k)
+        c = c or { counted = 0, guild = u.guild }
+        kills[killKey][itemID] = c
+        c.bodies = c.bodies or {}
+        c.bodies[body], c.counted = (c.bodies[body] or 0) + k, c.counted + k
+        c.window = OnBodies(c)
+        CameFrom(ns.db.items[itemID] or {}, src, k)
+        told[key] = told[key] or ns.AddOwnDrop({ id = itemID, link = u.link, boss = ns.EncounterName(enc), n = k, own = k, at = u.at,
+            new = u.new, guild = u.guild, raid = u.raid, enc = enc, killed = drop.killed, body = body, guid = guid })
+        return told[key]
+    end)
 end
 
 -- Takes n copies back out of what goes to the bot, from the newest of these entries of db.drops.
@@ -483,11 +535,26 @@ function ns.SameBodies()
     for i = #ns.tonight, 1, -1 do
         local row = ns.tonight[i]
         local c = row.guid and kills[row.guid] and kills[row.guid][row.id]
-        for _, d in ipairs(c and not before[row] and not row.by and row.raid == this.id and ns.tonight or {}) do
+        c = not before[row] and not row.by and row.raid == this.id and c or nil
+        local item, src, left = ns.db.items[row.id], c and c.added and c.added[1] and c.added[1].src, c and row.own or 0
+        for _, d in ipairs(c and ns.tonight or {}) do
+            if before[d] and before[d] > 0 and not claimed[d] and d.raid == this.id and (d.enc or d.body) and ns.SameDrop(d, row) then
+                left = left - before[d]
+                break
+            end
+        end
+        if left > 0 then
+            Hidden(row, left, row, function(_, k)
+                TakeOff(c.added or {}, k)
+                if item then item.seen = max(item.seen - k, 0) end
+                return row
+            end)
+        end
+        for _, d in ipairs(c and ns.tonight or {}) do
             if before[d] and before[d] > 0 and not d.by and not claimed[d] and d.raid == this.id and ns.SameDrop(d, row) then
                 local was, now = d.own or d.n, row.own or row.n
                 local most = max(was, now)
-                local twice, item, src = was + now - most, ns.db.items[row.id], c.added and c.added[1] and c.added[1].src
+                local twice = was + now - most
                 TakeOff(c.added or {}, twice)
                 if item then
                     item.seen = max(item.seen - twice, 0)
@@ -663,8 +730,7 @@ local function Resolve(w, itemID, src, killKey, body, guid)
         d.guild = whose or d.guild
         if src and not d.src then
             d.src = src
-            item.from = item.from or {}
-            item.from[src] = (item.from[src] or 0) + d.n
+            CameFrom(item, src, d.n)
         end
     end
     if p.row then -- the copies are on that body's row now
@@ -762,7 +828,7 @@ local function ReadLootWindow()
         local src, killKey, body
         if guid ~= "?" then src, killKey, body = Source(guid) end
         for itemID, seen in pairs(killKey and list or {}) do
-            SeenBefore(guid, killKey, itemID, src, body)
+            SeenBefore(guid, killKey, itemID, src, body, seen.n)
             local moved = math.min(more[guid][itemID], gone[itemID])
             if moved > 0 then
                 gone[itemID] = gone[itemID] - moved

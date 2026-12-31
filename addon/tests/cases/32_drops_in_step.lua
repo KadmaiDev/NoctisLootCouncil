@@ -2613,3 +2613,376 @@ test("drops: a changed winner is found though somebody was given another copy ri
         end
     end
 end)
+
+-- What the loot master's addon has told the raid of its awards, as another raider's gets it.
+local function relay(ns, kinds)
+    for _, kind in ipairs(kinds) do
+        for _, m in ipairs(kinds[kind]) do wow.message("Seren Vale", "RAID", unpack(m, 1, 21)) end
+    end
+    return ns
+end
+
+test("drops: a roll for two copies without a body gives each winner one of the bodies they turn out to be on", function()
+    for _, when in ipairs({ "both", "one", "none" }) do
+        local ns = raid(true)
+        ns.db.rollCopies = true
+        wow.kill(THORNS, "Council of Thorns")
+        wow.open({ { BOOTS, 4, wow.SECRET }, { BOOTS, 4, wow.SECRET } })
+        wow.close()
+        eq(#ns.tonight, 1)
+        ns.StartItem(280003, BOOTS, "roll", ns.tonight[1])
+        wow.wait(5)
+        wow.roll("Ilsa Marrow", 70)
+        wow.roll("Seren Vale", 60)
+        if when ~= "none" then report("Ilsa Marrow", BOOTS, FIRST, 1, 0, 5) end
+        if when == "both" then report("Ilsa Marrow", BOOTS, SECOND, 1, 0, 5) end
+        wow.wait(40)
+        eq(#ns.db.log, 2)
+        for _, d in ipairs(ns.tonight) do eq(ns.CopiesLeft(d), 0, when) end
+        if when == "one" then report("Ilsa Marrow", BOOTS, SECOND, 1, 45, 50) end
+        for _, d in ipairs(ns.tonight) do eq(ns.CopiesLeft(d), 0, when) end
+        -- Each E and each award says which: another raider who knows of both bodies has neither to be had again.
+        local told = { "E", "LA", E = said("E"), LA = said("LA") }
+        eq(#told.E, 2)
+        eq(#told.LA, 2)
+        if when == "both" then
+            for _, kind in ipairs({ { "E", 7 }, { "LA", 18 } }) do
+                local bodies = { told[kind[1]][1][kind[2]], told[kind[1]][2][kind[2]] }
+                table.sort(bodies)
+                eq(table.concat(bodies, " "), "n" .. SECOND .. " n" .. FIRST, kind[1])
+            end
+        end
+        for _, kinds in ipairs({ { "E" }, { "LA" }, { "E", "LA" } }) do
+            for _, kind in ipairs(kinds) do kinds[kind] = told[kind] end
+            ns = raid()
+            wow.kill(THORNS, "Council of Thorns")
+            wow.wait(40) -- (about as long after it as they were said)
+            report("Ilsa Marrow", BOOTS, FIRST, 1, 35, 40)
+            report("Ilsa Marrow", BOOTS, SECOND, 1, 35, 40)
+            relay(ns, kinds)
+            for _, d in ipairs(ns.tonight) do eq(ns.CopiesLeft(d), 0, when .. " " .. table.concat(kinds, "+")) end
+        end
+    end
+end)
+
+test("drops: copies told of without a body are of the kill they were seen after, and an award that says no more too", function()
+    -- One without a body, which turned out to be on A; and ten minutes and a boss later another one.
+    for _, named in ipairs({ true, false }) do
+        for _, ours in ipairs({ true, false }) do -- we saw the second boss die, or it's only known from what's said later
+            local ns = raid()
+            if ours then wow.kill(OTHER, "Lucifron") end
+            report("Ilsa Marrow", BOOTS, nil, 1, 0, "", "")
+            if named then report("Seren Vale", BOOTS, 250099, 1, 0, 3, OTHER) end
+            eq(#ns.tonight, 1)
+            wow.wait(600)
+            if ours then wow.kill(THORNS, "Council of Thorns") end
+            wow.wait(5)
+            report("Seren Vale", BOOTS, nil, 1, 0, "", "")
+            if not ours then report("Ilsa Marrow", GLOVES, FIRST, 1, 0, 5) end
+            local n = 0
+            for _, d in ipairs(ns.tonight) do if d.id == 280003 then n = n + d.n end end
+            eq(n, 2, tostring(named) .. tostring(ours))
+            eq(ns.tonight[1].at + 600 < ns.tonight[2].at, true)
+            -- It's on this boss's body: that one, not one more.
+            report("Seren Vale", BOOTS, FIRST, 1, 0, 5)
+            n = 0
+            for _, d in ipairs(ns.tonight) do if d.id == 280003 then n = n + d.n end end
+            eq(n, 2)
+        end
+    end
+    -- What was said of the first isn't said of the second, which we've looted ourselves, nor of it to one who comes back.
+    local ns = raid()
+    wow.kill(OTHER, "Lucifron")
+    report("Ilsa Marrow", BOOTS, nil, 1, 0, "", "")
+    wow.wait(600)
+    wow.kill(THORNS, "Council of Thorns")
+    wow.wait(5)
+    wow.open({ { BOOTS, 4, wow.SECRET } })
+    wow.close()
+    eq(#ns.tonight, 2)
+    eq(#wow.messages("D"), 0)
+    wow.wait(20)
+    eq(#wow.messages("D"), 1)
+    wow.wait(60)
+    hello("Seren Vale")
+    report("Ilsa Marrow", BOOTS, nil, 1, 685, "", "")
+    wow.wait(10)
+    eq(#wow.messages("D"), 2)
+    eq(wow.messages("D")[2][5] + 0 < 200, true, "ours, not the first one's")
+    -- The loot master gives the second one out before anybody has told of it: the first is still to be had.
+    for _, named in ipairs({ true, false }) do
+        local ns = raid()
+        wow.kill(OTHER, "Lucifron")
+        report("Ilsa Marrow", BOOTS, named and 250099 or nil, 1, 0, named and 0 or "", named and OTHER or "")
+        wow.wait(600)
+        wow.kill(THORNS, "Council of Thorns")
+        wow.wait(8)
+        wow.message("Seren Vale", "RAID", "E", 0, "Doran Pike", 280003, time(), "", "", 3, "")
+        eq(#ns.tonight, 1)
+        eq(ns.CopiesLeft(ns.tonight[1]), 1)
+        report("Seren Vale", BOOTS, nil, 1, 5, "", "")
+        eq(#ns.tonight, 2)
+        eq(ns.CopiesLeft(ns.tonight[1]), 1)
+        eq(ns.CopiesLeft(ns.tonight[2]), 0)
+        report("Ilsa Marrow", BOOTS, FIRST, 1, 5, 8)
+        eq(#ns.tonight, 2)
+        eq(ns.CopiesLeft(ns.tonight[1]), 1)
+        eq(ns.CopiesLeft(ns.tonight[2]), 0)
+    end
+end)
+
+test("drops: a copy whose body we couldn't tell counts once when that body is opened again after a /reload", function()
+    local function counts(ns, n, what)
+        eq(ns.db.items[280003] and ns.db.items[280003].seen or 0, n, what)
+        eq(dropped(ns, 280003), n, what)
+    end
+    for _, told in ipairs({ true, false }) do -- somebody has said it's on A
+        for _, left in ipairs({ false, true }) do -- out of the raid, and back in it after the /reload
+            for _, now in ipairs({ "named", "hidden, then named" }) do
+                local what = tostring(told) .. " " .. tostring(left) .. " " .. now
+                local ns = raid(true)
+                wow.kill(THORNS, "Council of Thorns")
+                wow.wait(5)
+                wow.open({ { BOOTS, 4, wow.SECRET } })
+                wow.close()
+                if told then report("Ilsa Marrow", BOOTS, FIRST, 1, 0, 5) end
+                eq(drops(ns), "280003 x1", what)
+                counts(ns, 1, what)
+                wow.wait(20)
+                if left then leave() end
+                ns = reload(true)
+                eq(drops(ns), "280003 x1", what)
+                local corpse = wow.npc(FIRST)
+                wow.loot = { { BOOTS, 4, now == "named" and corpse or wow.SECRET } }
+                wow.fire("LOOT_READY", false)
+                if now == "hidden, then named" then wow.loot[1][3] = corpse end
+                wow.fire("LOOT_OPENED", false, false)
+                wow.close()
+                if left then report("Ilsa Marrow", GLOVES, SECOND, 1, 10, 25) end -- by which we know we're back
+                local n = 0
+                for _, d in ipairs(ns.tonight) do
+                    if d.id == 280003 then
+                        n = n + d.n
+                        eq(d.body, "n" .. FIRST, what)
+                    end
+                end
+                eq(n, 1, what)
+                counts(ns, 1, what)
+                -- The other body's is another one.
+                wow.wait(15)
+                wow.open({ { BOOTS, 4, wow.npc(SECOND) } })
+                wow.close()
+                counts(ns, 2, what)
+            end
+        end
+    end
+    -- One we've only been told of was never ours: it counts when we open it.
+    local ns = raid(true)
+    wow.kill(THORNS, "Council of Thorns")
+    report("Ilsa Marrow", BOOTS, FIRST, 1, 0, 0)
+    counts(ns, 0)
+    ns = reload(true)
+    wow.open({ { BOOTS, 4, wow.npc(FIRST) } })
+    wow.close()
+    eq(drops(ns), "280003 x1")
+    counts(ns, 1)
+    -- (And a damaged save is only that.)
+    NoctisLootCouncilDB.nameless = { [ME] = { 5, { id = "x" }, { id = 280003, link = BOOTS, at = time(), n = 0, own = "1", rest = 1 } }, [3] = {}, other = 1 }
+    ns = reload(true)
+    eq(#ns.nameless, 1)
+    eq(ns.nameless[1].own, nil)
+    eq(drops(ns), "280003 x1")
+    -- Two of ours without a body, both on one: one is there still, and a third is new.
+    ns = raid(true)
+    wow.kill(THORNS, "Council of Thorns")
+    wow.open({ { BOOTS, 4, wow.SECRET }, { BOOTS, 4, wow.SECRET } })
+    wow.close()
+    report("Ilsa Marrow", BOOTS, FIRST, 2, 0, 0)
+    ns = reload(true)
+    wow.open({ { BOOTS, 4, wow.npc(FIRST) } })
+    wow.close()
+    eq(drops(ns), "280003 x2")
+    counts(ns, 2)
+    local corpse = wow.npc(SECOND)
+    wow.open({ { BOOTS, 4, corpse }, { BOOTS, 4, corpse } })
+    wow.close()
+    counts(ns, 3)
+end)
+
+test("drops: the winner of an award without an item's ID can be changed too", function()
+    for _, to in ipairs({ "Seren Vale", "nobody" }) do
+        raid(true)
+        NoctisLootCouncilDB.log[1] = { who = "Ilsa Marrow", at = time(), how = "ms" }
+        local ns = reload(true)
+        wow.type("/nlc show")
+        wow.type("/nlc winner " .. to)
+        eq(#ns.db.log, to == "nobody" and 0 or 1)
+        if ns.db.log[1] then
+            eq(ns.db.log[1].who, "Seren Vale")
+            eq(ns.db.log[1].how, "ms")
+        end
+        assert(wow.said():find(to == "nobody" and "no longer goes to Ilsa Marrow" or "goes to Seren Vale", 1, true), wow.said())
+        wow.type("/nlc undo")
+        eq(#ns.db.log, 0)
+    end
+end)
+
+test("drops: two bosses, a /reload and rolls in between: as many copies as there were, each counted once and given to one", function()
+    -- The first boss's body and a creature's by it, and the second boss's two.
+    local BODIES = { { 250099, OTHER, 1 }, { 12345, nil, 1 }, { FIRST, THORNS, 2 }, { SECOND, THORNS, 2 } }
+    local WHO = { "Seren Vale", "Ilsa Marrow" }
+    local chance, random = function(p) return math.random() < p end, math.random
+    for seed = 1, 300 do
+        math.randomseed(seed)
+        local master = chance(0.5)
+        local there = master or chance(0.6) -- we see the bosses die, and open bodies ourselves
+        local ns = raid(master)
+        local what, on, all, killed = "seed " .. seed .. ":", {}, 0, {}
+        local late, opened, hidden, distinct, fuzzy = {}, {}, {}, 0, false
+        local given, roll = 0, nil
+        local guids = {} -- (each body's stays what it is until a /reload)
+        local function Total()
+            local n = 0
+            for _, d in ipairs(ns.tonight) do n = n + d.n end
+            return n
+        end
+        local function Check()
+            assert(Total() <= all, what .. " " .. Total() .. " of " .. all .. ": " .. drops(ns))
+            local left = 0
+            for _, d in ipairs(ns.tonight) do left = left + ns.CopiesLeft(d) end
+            eq(left, Total() - given, what .. " " .. drops(ns))
+            local seen = ns.db.items[280003] and ns.db.items[280003].seen or 0
+            eq(dropped(ns, 280003), seen, what)
+            assert(seen <= distinct and (fuzzy or seen == distinct), what .. " seen " .. seen .. " of " .. distinct)
+        end
+        local function Won(row)
+            given = given + 1
+            ns.LogAward({ id = 280003, link = BOOTS, who = WHO[given % 2 + 1], how = "ms" }, nil, row)
+        end
+        local function Named(i, at)
+            local who, b = WHO[random(2)], BODIES[i]
+            at = at or time()
+            return function()
+                what = what .. " D" .. i .. "x" .. on[i]
+                local age = time() - at
+                report(who, BOOTS, b[1], on[i], age, b[2] and time() - killed[b[3]] or "", b[2] or "")
+            end
+        end
+        local function Unnamed(n)
+            local who, at = WHO[random(2)], time()
+            return function()
+                what = what .. " D?x" .. n
+                report(who, BOOTS, nil, n, time() - at, "", "")
+            end
+        end
+        local function Open(i, secret)
+            if on[i] == 0 then return end
+            what = what .. " open" .. i .. (secret and "?" or "") .. "x" .. on[i]
+            if not opened[i] then distinct = distinct + on[i] end
+            if hidden[i] == "before" or not opened[i] then
+                for j in pairs(hidden) do if j ~= i and hidden[j] == "before" and not secret then fuzzy = true end end
+            end
+            opened[i], hidden[i] = true, secret and "now" or nil
+            guids[i] = guids[i] or wow.npc(BODIES[i][1])
+            local guid, slots = secret and wow.SECRET or guids[i], {}
+            for k = 1, on[i] do slots[k] = { BOOTS, 4, guid } end
+            wow.open(slots)
+            wow.close()
+        end
+        for era = 1, 2 do
+            wow.wait(era == 1 and 5 or random(120, 700))
+            killed[era] = time()
+            if there then wow.kill(era == 1 and OTHER or THORNS, era == 1 and "Lucifron" or "Council of Thorns") end
+            what = what .. " kill"
+            local here = {}
+            for i, b in ipairs(BODIES) do
+                if b[3] == era then
+                    here[#here + 1], on[i] = i, random(0, 2)
+                    all = all + on[i]
+                end
+            end
+            wow.wait(6)
+            for _ = 1, random(3, 8) do
+                local i, p = here[random(#here)], random()
+                if p < 0.25 then
+                    if on[i] > 0 then
+                        local say = Named(i)
+                        if chance(0.4) then late[#late + 1] = say else say() end
+                    end
+                elseif p < 0.45 then
+                    local n = 0
+                    for _, j in ipairs(here) do if chance(0.6) then n = n + on[j] end end
+                    if n > 0 then
+                        local say = Unnamed(n)
+                        if chance(0.4) then late[#late + 1] = say else say() end
+                    end
+                elseif p < 0.7 then
+                    -- (One we've looted without its name is opened again only after a /reload: until then it's another.)
+                    if there and hidden[i] ~= "now" then Open(i, not opened[i] and chance(0.5)) end
+                elseif p < 0.8 then
+                    what, roll, guids = what .. " reload", nil, {}
+                    ns = reload(master)
+                    for j in pairs(hidden) do hidden[j] = "before" end
+                elseif p < 0.9 and #late > 0 then
+                    table.remove(late, random(#late))()
+                elseif master and roll then
+                    what = what .. " won" .. roll.n
+                    for _ = 1, roll.n do Won(roll.row) end
+                    roll = nil
+                elseif master then
+                    for _, d in ipairs(ns.tonight) do
+                        if ns.CopiesLeft(d) > 0 and chance(0.6) then
+                            roll = { row = d, n = ns.CopiesLeft(d) }
+                            what = what .. " roll" .. roll.n
+                            break
+                        end
+                    end
+                end
+                Check()
+                wow.wait(random(1, 12))
+            end
+            -- (What we've looted without its name, and don't open again, is on none of the next boss's bodies.)
+            for j in pairs(hidden) do hidden[j] = nil end
+        end
+        while #late > 0 do
+            table.remove(late, random(#late))()
+            Check()
+        end
+        for i, b in ipairs(BODIES) do if on[i] > 0 then Named(i, killed[b[3]] + 8)() end end
+        Check()
+        if roll then for _ = 1, roll.n do Won(roll.row) end end
+        wow.wait(20)
+        Check()
+        eq(Total(), all, what .. " " .. drops(ns))
+        for _, d in ipairs(ns.tonight) do assert(d.body, what .. " " .. drops(ns)) end
+    end
+end)
+
+test("drops: of two ways to say who has whose copy, it's the one there's room for on the drops", function()
+    raid()
+    report("Seren Vale", BOOTS, FIRST, 1, 195, 200)
+    report("Seren Vale", BOOTS, SECOND, 1, 190, 200)
+    report("Seren Vale", BOOTS, FIRST, 1, 45, 50) -- the same boss again
+    local start = time()
+    local function rolled(sid, who, ...)
+        wow.wait(5)
+        wow.message("Seren Vale", "RAID", "S", sid, BOOTS, "roll", 30, "2")
+        wow.message("Seren Vale", "RAID", "E", sid, who, 280003, start + sid * 10, ...)
+        wow.wait(3)
+    end
+    local function back(sid, who) wow.message("Seren Vale", "RAID", "U", 280003, who, start + sid * 10) end
+    local function since(seconds) return time() - start + seconds end
+    rolled(1, "Seren Vale", "", "", since(195), "")
+    rolled(2, "Ilsa Marrow", THORNS, "n" .. FIRST, since(45), since(50))
+    back(2, "Ilsa Marrow")
+    rolled(3, "Doran Pike")
+    back(3, "Doran Pike")
+    -- Rolled for once more, and the winner changed: they had the second kill's, though only one of them says its body.
+    rolled(4, "Bran Holloway", "", "", since(45), "")
+    back(4, "Bran Holloway")
+    wow.message("Seren Vale", "RAID", "E", 0, "Odo Fenwick", 280003, start + 41, THORNS, "n" .. FIRST, since(45), since(50))
+    rolled(6, "Kesh Vale")
+    eq(winners(), "Kesh Vale | Odo Fenwick | Seren Vale")
+    back(6, "Kesh Vale")
+    eq(winners(), "Odo Fenwick | Seren Vale | Waiting for the loot master")
+end)
