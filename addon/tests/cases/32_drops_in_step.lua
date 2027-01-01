@@ -1939,7 +1939,7 @@ test("drops: the pop-up follows a change of spec, and keeps what's been filled i
     wow.wait(10)
     wow.type("/nlc spec affliction")
     assert(f.gold:IsShown())
-    eq(f.bis:GetText(), "Best in slot for your spec (Affliction)")
+    eq(f.bis:GetText(), "Best in slot on Wowhead (Affliction)")
     eq(f.note:GetText(), "last piece")
     eq(f.chips[1]:GetChecked(), true)
     eq(f.timer:GetText(), "0:20")

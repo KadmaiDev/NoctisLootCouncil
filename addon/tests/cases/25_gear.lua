@@ -261,10 +261,13 @@ test("best in slot count: what we wear that's best for our own spec goes with a 
     eq(NoctisLootCouncilPopup.info:GetText(), "Also sent: what you wear, your gear score, your BiS count.")
     NoctisLootCouncilPopup.ms:Click()
     eq(wow.messages("B")[1][10], "1")
-    -- The same for one who hides best in slot for themselves; not for a spec that can't be told.
-    wow.type("/nlc bis off")
-    eq(#ns.BisWorn("player"), 1)
-    wow.type("/nlc bis on")
+    -- The same whichever guide they go by, or none: the council compares these. Not for a spec that
+    -- can't be told.
+    for _, guide in ipairs({ "icy", "wowhead", "none" }) do
+        wow.type("/nlc bis " .. guide)
+        eq(#ns.BisWorn("player"), 1, guide)
+    end
+    wow.type("/nlc bis both")
     clearPrinted()
     wow.type("/nlc bis")
     assert(plain(printed()):find("Best in slot for your spec that you're wearing: 1 (", 1, true), printed())
@@ -277,9 +280,10 @@ end)
 test("best in slot count: the kind of Feral with more of them", function()
     local ns = start()
     local bear, cat = {}, {}
+    wow.type("/nlc bis wowhead")
     for id in pairs(ns.BIS_ITEMS) do
         local is = {}
-        for _, e in ipairs(ns.Bis(id)) do if e.how == "b" then is[e.name] = true end end
+        for _, e in ipairs(ns.Bis(id) or {}) do if e.how == "b" then is[e.name] = true end end
         if is["Feral bear"] and not is["Feral cat"] then bear[#bear + 1] = id end
         if is["Feral cat"] and not is["Feral bear"] then cat[#cat + 1] = id end
     end

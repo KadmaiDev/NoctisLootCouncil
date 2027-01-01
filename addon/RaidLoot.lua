@@ -412,7 +412,7 @@ local function WinnerText(e)
     return e.who .. how, false
 end
 
--- The lines, in the order they're shown: { drop, run, got = awards, done = when it was, bis, names }.
+-- The lines, in the order they're shown: { drop, run, got = awards, done = when it was, bis, names, guide }.
 local function List()
     local out, now = {}, time()
     local lines, handed, spare = Lines()
@@ -433,8 +433,8 @@ local function List()
         elseif not run and now - drop.at > LIVE then
             return
         end
-        local bis, names = ns.BisWanted(drop.id)
-        out[#out + 1] = { drop = drop, run = run, got = got, done = done, bis = bis, names = names, place = #out }
+        local bis, names, guide = ns.BisWanted(drop.id)
+        out[#out + 1] = { drop = drop, run = run, got = got, done = done, bis = bis, names = names, guide = guide, place = #out }
     end
     local drops = {}
     for _, drop in ipairs(ns.tonight) do
@@ -561,7 +561,7 @@ local function Fill(list)
             row.icon:SetItem(drop.link)
             row.item:SetText(ns.ItemText(drop.link) .. (drop.n > 1 and " ×" .. drop.n or ""))
             row.item:SetWidth(w)
-            row.best:SetText(r.bis and BEST[r.bis]:format(r.names) or "")
+            row.best:SetText(r.bis and BEST[r.bis]:format(r.names) .. (r.guide and " · " .. r.guide or "") or "")
             row.best:SetWidth(w)
             local b = (r.bis == "have" or r.done) and ns.C.dim or ns.C.gold
             row.best:SetTextColor(b[1], b[2], b[3])

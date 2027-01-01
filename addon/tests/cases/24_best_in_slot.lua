@@ -1,7 +1,9 @@
 -- Best in slot (Bis.lua, BestInSlot.lua): who the guides call an item best for, on tooltips, in the
--- pop-up and in the loot windows. Real items: 279484 Shawl of the Seventh Vision (best for
--- Affliction, just below for Shadow), 278426 Gloomrunner's Ring, 279024 a tier chest token.
-local SHAWL, RING, TOKEN = 279484, 278426, 279024
+-- pop-up and in the loot windows. Real items: 279484 Shawl of the Seventh Vision (on Wowhead alone,
+-- best for Affliction and just below for Shadow), 279024 a tier chest token, 278457 Starsong Circlet
+-- (best for Balance and Elemental on both), 278473 Sky-Shorn Bracers (on Icy Veins alone, for
+-- hunters), 278520 Moonscribe Trousers (Fire's: just below the best on Wowhead, best on Icy Veins).
+local SHAWL, TOKEN, CIRCLET, BRACERS, TROUSERS = 279484, 279024, 278457, 278473, 278520
 local LINK = wow.link(SHAWL, "Shawl of the Seventh Vision", 4)
 local SEREN = { "Seren", "Vale", rank = "Officer", class = "PRIEST", assist = true }
 local ILSA = { "Ilsa", "Marrow", rank = "Raider", class = "WARLOCK" }
@@ -17,17 +19,21 @@ end
 
 test("best in slot: every entry names a spec, a known level, and an item that isn't blank", function()
     local ns = start()
-    local n = 0
-    for id, text in pairs(ns.BIS_ITEMS) do
-        n = n + 1
-        assert(type(id) == "number" and #ns.Bis(id) > 0, id)
-        for _, e in ipairs(ns.Bis(id)) do
-            assert(e.class and e.name and e.tab >= 1 and e.tab <= 3, id)
-            assert(({ b = true, s = true, g = true, p = true })[e.how], id .. ": " .. text)
-            assert(e.how ~= "s" or e.note, id .. ": best in some fights, but which?")
+    for guide, items in pairs({ wowhead = ns.BIS_ITEMS, icy = ns.BIS_ICY }) do
+        wow.type("/nlc bis " .. guide)
+        local n = 0
+        for id, text in pairs(items) do
+            n = n + 1
+            assert(type(id) == "number" and #ns.Bis(id) > 0, id)
+            for _, e in ipairs(ns.Bis(id)) do
+                assert(e.class and e.name and e.tab >= 1 and e.tab <= 3, id)
+                assert(({ b = true, s = true, g = true, p = true })[e.how], id .. ": " .. text)
+                assert(e.how ~= "s" or e.note, id .. ": best in some fights, but which?")
+                eq(e.guide, nil, "one guide's needn't be named")
+            end
         end
+        assert(n > 400, n)
     end
-    assert(n > 500, n)
     eq(#ns.BIS_SPECS, 28)
     for token in pairs(ns.TOKEN_SLOTS) do assert(ns.Bis(token), token) end
 end)
@@ -49,8 +55,8 @@ end)
 test("best in slot: item tooltips say who it's best for, best first; /nlc bis off takes it away", function()
     local ns = start()
     local text = hover(SHAWL)
-    assert(text:find("Best in slot: Warlock (Affliction)", 1, true), text)
-    assert(text:find("Just below the best: Priest (Shadow)", 1, true), text)
+    assert(text:find("Best in slot on Wowhead: Warlock (Affliction)", 1, true), text)
+    assert(text:find("Just below the best on Wowhead: Priest (Shadow)", 1, true), text)
     assert(text:find("Best in slot", 1, true) < text:find("Just below", 1, true))
     eq(hover(1), "", "an item no guide names")
     assert(hover(TOKEN):find("Best in slot: ", 1, true), "a tier token has its pieces' specs")
@@ -88,7 +94,7 @@ test("/nlc bis with an item says who it's best for", function()
     start()
     clearPrinted()
     wow.type("/nlc bis " .. LINK)
-    assert(plain(printed()):find("Best in slot: Warlock (Affliction)", 1, true), printed())
+    assert(plain(printed()):find("Best in slot on Wowhead: Warlock (Affliction)", 1, true), printed())
     clearPrinted()
     wow.type("/nlc bis 1")
     assert(printed():find("No guide names that item", 1, true), printed())
@@ -105,20 +111,20 @@ end
 
 test("best in slot: the pop-up says when it's best for your spec, from your talents", function()
     local ns = rollFor("WARLOCK", { 31, 20, 0 })
-    eq(popup().bis:GetText(), "Best in slot for your spec (Affliction)")
+    eq(popup().bis:GetText(), "Best in slot on Wowhead (Affliction)")
     eq(popup().bis.textColour[1], ns.C.gold[1])
     assert(popup().down > 0)
 end)
 
 test("best in slot: for another of your class's specs the pop-up names it, without the gold", function()
     local ns = rollFor("WARLOCK", { 0, 11, 40 })
-    eq(plain(popup().bis:GetText()), "Best in slot for Warlock (Affliction)")
+    eq(plain(popup().bis:GetText()), "Best in slot on Wowhead for Warlock (Affliction)")
     eq(popup().bis.textColour[1], ns.C.dim[1])
 end)
 
 test("best in slot: talents that can't be read name the class's specs; another class sees nothing", function()
     rollFor("WARLOCK", nil)
-    eq(plain(popup().bis:GetText()), "Best in slot for Warlock (Affliction)")
+    eq(plain(popup().bis:GetText()), "Best in slot on Wowhead for Warlock (Affliction)")
     local height = popup():GetHeight()
     rollFor("MAGE", { 0, 51, 0 })
     eq(popup().bis:GetText(), "")
@@ -155,7 +161,7 @@ test("best in slot: the council window names the specs, and marks the candidates
     for _, f in ipairs(wow.frames) do
         if f.said and f.bid and f:IsShown() then said[f.bid.name] = plain(f.said:GetText()) end
     end
-    eq(said["Ilsa Marrow"], "Best in slot (Affliction)")
+    eq(said["Ilsa Marrow"], "Best in slot on Wowhead (Affliction)")
     eq(said["Vespera Ashward"], "no note", "a warlock of another spec")
     eq(said["Odo Fenwick"], '"so pretty"')
 end)
@@ -178,16 +184,157 @@ test("best in slot: a raider and an officer can each switch it off in the settin
         wow.player.officer = officer
         wow.type("/nlc options loot") -- the same tab for both
         eq(ns.SeesAllSettings(), officer)
-        -- Clicks each button of this name until the one that's best in slot's.
-        local function press(label, want)
+        local function press(label)
             for _, f in ipairs(wow.frames) do
-                if f.kind == "Button" and f:IsVisible() and f:GetText() == label and ns.db.bisOff ~= want then f:Click() end
+                if f.kind == "Button" and f:IsVisible() and f:GetText() == label then
+                    f:Click()
+                    assert(not f:IsEnabled(), label .. " is the one picked")
+                    return
+                end
             end
-            eq(ns.db.bisOff, want, label)
+            error("no button " .. label)
         end
-        press("Off", true)
+        eq(ns.BisGuide(), "both", "unless they've picked")
+        press("None")
+        eq(hover(SHAWL) .. hover(BRACERS), "")
+        press("Icy Veins")
         eq(hover(SHAWL), "")
-        press("On", nil)
+        assert(hover(BRACERS) ~= "")
+        press("Wowhead")
         assert(hover(SHAWL) ~= "")
+        eq(hover(BRACERS), "")
+        press("Both")
+        assert(hover(SHAWL) ~= "" and hover(BRACERS) ~= "")
+        eq(ns.db.bisOff, nil)
+        eq(ns.db.bisGuide, nil)
     end
+end)
+
+test("best in slot: with both guides, one is named only where the other doesn't say the same", function()
+    start()
+    local function has(id, text) assert(hover(id):find(text, 1, true), hover(id)) end
+    has(CIRCLET, "Best in slot: Druid (Balance), Shaman (Elemental)")
+    assert(not hover(CIRCLET):find("Best in slot on", 1, true), hover(CIRCLET))
+    has(BRACERS, "Best in slot on Icy Veins: Hunter")
+    -- The better of the two, and not the other one's as well.
+    has(TROUSERS, "Best in slot on Icy Veins: Mage (Fire)")
+    for line in hover(TROUSERS):gmatch("[^\n]+") do
+        assert(not (line:find("Just below", 1, true) and line:find("Fire", 1, true)), line)
+    end
+    has(280908, "Best in slot on Icy Veins: Warrior (Protection for survivability)")
+    -- One guide's alone is as it always was.
+    wow.type("/nlc bis icy veins")
+    has(BRACERS, "Best in slot: Hunter")
+    has(TROUSERS, "Best in slot: Mage (Arcane, Fire)")
+    eq(hover(SHAWL), "")
+    wow.type("/nlc bis wowhead")
+    has(TROUSERS, "Just below the best: Mage (")
+    eq(hover(BRACERS), "")
+end)
+
+test("best in slot: both guides together are never less than either, for every item and spec", function()
+    local ns = start()
+    local RANK = { b = 1, s = 2, g = 3, p = 4 }
+    local function read(guide)
+        wow.type("/nlc bis " .. guide)
+        local out = {}
+        for _, items in ipairs({ ns.BIS_ITEMS, ns.BIS_ICY }) do
+            for id in pairs(items) do
+                out[id] = {}
+                local last = 0
+                for _, e in ipairs(ns.Bis(id) or {}) do
+                    assert(e.spec > last, id .. ": each spec once, in order")
+                    last = e.spec
+                    out[id][e.spec] = e
+                end
+            end
+        end
+        return out
+    end
+    local w, i, both = read("wowhead"), read("icy"), read("both")
+    local agreed, one = 0, 0
+    for id, specs in pairs(both) do
+        for spec = 1, #ns.BIS_SPECS do
+            local a, b, e = w[id][spec], i[id][spec], specs[spec]
+            local ra, rb = a and RANK[a.how] or 9, b and RANK[b.how] or 9
+            eq(e and RANK[e.how] or 9, math.min(ra, rb), id .. " for " .. spec)
+            if e then
+                eq(e.guide, ra < rb and "Wowhead" or rb < ra and "Icy Veins" or nil, id .. " for " .. spec)
+                if e.guide then one = one + 1 else agreed = agreed + 1 end
+            end
+        end
+    end
+    assert(agreed > 700 and one > 700, agreed .. ", " .. one)
+end)
+
+test("best in slot: what's picked is kept, also while it's off, and nonsense in the saved file is not", function()
+    local ns = start()
+    wow.type("/nlc bis icy")
+    wow.type("/nlc bis off")
+    eq(ns.BisGuide(), "none")
+    ns = start(ns.db)
+    eq(ns.BisGuide(), "none")
+    wow.type("/nlc bis on")
+    eq(ns.BisGuide(), "icy")
+    clearPrinted()
+    wow.type("/nlc bis")
+    assert(printed():find("the class guides on Icy Veins (" .. ns.BIS_ICY_DATE .. ")", 1, true), printed())
+    clearPrinted()
+    wow.type("/nlc bis both")
+    assert(printed():find("on Wowhead (" .. ns.BIS_DATE .. ") and Icy Veins (" .. ns.BIS_ICY_DATE .. ")", 1, true), printed())
+    for _, junk in ipairs({ 5, "both", "petopia", true }) do
+        ns = start({ bisGuide = junk })
+        eq(ns.BisGuide(), "both")
+        eq(ns.db.bisGuide, nil)
+    end
+    eq(start({ bisOff = true }).BisGuide(), "none", "off in 1.5 to 1.8 stays off")
+end)
+
+test("best in slot: gold for what either guide calls our spec's best, and only the picked one's", function()
+    local ns = start()
+    wow.player.class, wow.player.talents = "HUNTER", { 0, 51, 0 }
+    wow.raid({ SEREN, ILSA })
+    wow.message("Seren Vale", "RAID", "S", 101, wow.link(BRACERS, "Sky-Shorn Bracers", 4), "roll", 30)
+    assert(popup().gold:IsShown())
+    eq(popup().bis:GetText(), "Best in slot on Icy Veins (Marksmanship)")
+    wow.type("/nlc bis wowhead")
+    assert(not popup().gold:IsShown())
+    eq(popup().bis:GetText(), "")
+    wow.type("/nlc bis icy")
+    assert(popup().gold:IsShown())
+    eq(popup().bis:GetText(), "Best in slot for your spec (Marksmanship)")
+end)
+
+test("best in slot: two specs, each by another guide, say whose", function()
+    local ns = start()
+    wow.player.class, wow.player.talents = "MAGE", { 0, 51, 0 }
+    wow.type("/nlc spec fire, frost")
+    -- Made up: Fire's best on both, Frost's on one only.
+    ns.BIS_ITEMS[999001], ns.BIS_ICY[999001] = "9b", "9b,10b"
+    eq(ns.BisForMe(999001), "Best in slot for your spec (Fire, Frost on Icy Veins)")
+    local _, names, guide = ns.BisWanted(999001)
+    eq(names, "Fire, Frost on Icy Veins")
+    eq(guide, nil)
+    -- A note counts when neither says it's best without one.
+    ns.BIS_ITEMS[999002], ns.BIS_ICY[999002] = "9bfor Trolls", "9b"
+    eq(ns.BisForMe(999002), "Best in slot for your spec (Fire)")
+    ns.BIS_ITEMS[999003], ns.BIS_ICY[999003] = "9bfor Trolls", "9bfor Gnomes"
+    eq(ns.BisForMe(999003), "Best in slot for your spec (Fire for Trolls)")
+end)
+
+test("best in slot: a token is had by the piece the picked guide calls best", function()
+    local ns = start()
+    wow.player.class, wow.player.talents = "WARRIOR", { 0, 0, 51 }
+    local HARBINGER, CHESTGUARD = 279026, 280908 -- the second on Icy Veins alone, for survivability
+    eq(ns.BisWanted(HARBINGER), "bis")
+    -- What a set is for is left out where there's little room.
+    local want, names, guide = ns.BisWanted(CHESTGUARD)
+    eq(want .. ", " .. names .. ", " .. guide, "bis, Protection, Icy Veins")
+    eq(ns.BisForMe(CHESTGUARD), "Best in slot on Icy Veins (Protection for survivability)")
+    wow.owned[CHESTGUARD] = { bags = 0, bank = 1 }
+    eq(ns.BisWanted(HARBINGER), "have")
+    wow.type("/nlc bis wowhead")
+    eq(ns.BisWanted(HARBINGER), "bis", "not the one Wowhead means")
+    wow.type("/nlc bis icy")
+    eq(ns.BisWanted(HARBINGER), "have")
 end)

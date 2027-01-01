@@ -2,15 +2,19 @@ r"""The best in slot lists: which items the guides call best for which spec, for
 addon alike, so the two can't disagree.
 
     python tools/bis.py                              writes addon/Bis.lua from bot/assets/bis.json
-    python tools/bis.py <items.json> <specs.json>    first makes bot/assets/bis.json from gathered guides
+    python tools/bis.py <items.json> <specs.json> <icy.json>
+                                                     first makes bot/assets/bis.json from gathered guides
 
 bot/assets/bis.json is the list the loot page reads. addon/Bis.lua is the same, for the game (an
 addon can only read Lua); a test checks they're in step. Both hold item IDs and which specs want
-them, from Wowhead's class guides for WoW: Forever, whose addresses are kept with each spec.
+them, from Wowhead's class guides for WoW: Forever and, under "icy", from Icy Veins' (the addon shows
+either or both; the page, Wowhead's). The guides' addresses are kept with each spec.
 
 The gathered files: items.json, a list of { id, wants: { "<spec>": ["set"|"bis"|"some"|"great", note] },
 slot, token: the item that's dropped and traded for it, horde: [id, name] of the Horde's version }; and
 specs.json, a list of { key, cls, spec, role, url, date, sets: [{ name, pre, items: [[slot, id]] }] }.
+icy.json, Icy Veins' full sets: { specs: [{ key, url, date }], sets: [{ key, build: what it's for when a
+spec has several, pre: for before raids, items: [id] }] }. Nothing else on its pages is ranked.
 """
 import json
 import os
@@ -39,13 +43,21 @@ SLOTS = {"Head": 1, "Neck": 2, "Shoulders": 3, "Chest": 5, "Waist": 6, "Legs": 7
          "Back": 15}
 
 
-def gathered(items, specs):
+# The same item for the other faction, where the guides name one and mean either.
+TWINS = ((272851, 272604), (20069, 20220), (12543, 12545), (22748, 22673), (271956, 272106))
+# A tier piece only Icy Veins names, and its token.
+PIECES = {280908: 279026}
+
+
+def gathered(items, specs, icy):
     """The list from what was gathered: {date, specs, tokens: {id: slot}, pieces: {token's id: [id]},
     items: {id: [[spec, level, note]]}}."""
     pieces = {}
     for item in items:
         if item.get("token"):
             pieces.setdefault(str(item["token"]), []).append(item["id"])
+    for piece, token in PIECES.items():
+        pieces[str(token)].append(piece)
     order = {s["key"].rstrip("-"): n for n, s in enumerate(specs)}
     raid_sets = {k: set() for k in order}
     pre_sets = {k: set() for k in order}
@@ -56,7 +68,7 @@ def gathered(items, specs):
             (pre_sets if one["pre"] else raid_sets)[s["key"].rstrip("-")].update(i for _, i in one["items"])
     out = {}
 
-    def add(item, spec, level, note=""):
+    def add(item, spec, level, note="", out=out):
         have = out.setdefault(item, {})
         old = have.get(spec)
         if old is None or ORDER.index(level) < ORDER.index(old[0]):
@@ -81,26 +93,77 @@ def gathered(items, specs):
             if item["id"] in wanted:
                 for i in ids:
                     add(i, key, "p")
+    both_factions(out, add)
     return {
         "date": max(s["date"] for s in specs),
         "specs": [{"key": s["key"].rstrip("-"), "cls": s["cls"], "spec": re.sub(r"[()]", "", s["spec"]), "role": s["role"],
                    "url": s["url"], "date": s["date"]} for s in specs],
         "tokens": {str(i["token"]): SLOTS[i["slot"]] for i in sorted(items, key=lambda i: i.get("token") or 0) if i.get("token")},
         "pieces": {token: sorted(pieces[token]) for token in sorted(pieces, key=int)},
-        "items": {str(i): [[order[k], level, note] if note else [order[k], level]
-                           for k, (level, note) in sorted(have.items(), key=lambda kv: order[kv[0]])]
-                  for i, have in sorted(out.items()) if have},
+        "items": listed(out, order),
+        "icy": from_icy(items, icy, order, add),
     }
+
+
+def both_factions(out, add):
+    for a, b in TWINS:
+        for one, other in ((a, b), (b, a)):
+            for spec, (level, note) in list(out.get(one, {}).items()):
+                add(other, spec, level, note, out)
+
+
+def from_icy(items, icy, order, add):
+    """Icy Veins' list, as {date, specs, items}: its raid sets' items are best in slot (the note says
+    for what, when they're only in some of a spec's), those of its sets for before raids are that."""
+    also = {}  # a piece -> its token; an item -> the other faction's
+    for item in items:
+        if item.get("token"):
+            also.setdefault(item["id"], []).append(item["token"])
+        if item.get("horde"):
+            also.setdefault(item["id"], []).append(item["horde"][0])
+            also.setdefault(item["horde"][0], []).append(item["id"])
+    for piece, token in PIECES.items():
+        also.setdefault(piece, []).append(token)
+    builds = {}  # spec -> what its raid sets are for
+    wanted = {}  # (item, spec) -> those of them it's in; None: only for before raids
+    for s in icy["sets"]:
+        if not s["pre"]:
+            builds.setdefault(s["key"], []).append(s["build"])
+        for i in s["items"]:
+            for one in [i] + also.get(i, []):
+                inside = wanted.setdefault((one, s["key"]), [])
+                if not s["pre"] and s["build"] not in inside:
+                    inside.append(s["build"])
+    out = {}
+    for (item, key), inside in wanted.items():
+        some = inside and len(inside) < len(builds[key])
+        add(item, key, "b" if inside else "p", "for " + " and ".join(inside) if some else "", out)
+    both_factions(out, add)
+    return {
+        "date": max(s["date"] for s in icy["specs"]),
+        "specs": sorted(icy["specs"], key=lambda s: order[s["key"]]),
+        "items": listed(out, order),
+    }
+
+
+def listed(out, order):
+    return {str(i): [[order[k], level, note] if note else [order[k], level]
+                     for k, (level, note) in sorted(have.items(), key=lambda kv: order[kv[0]])]
+            for i, have in sorted(out.items()) if have}
 
 
 def as_json(data):
     """One item a line, so a change to the lists reads as one."""
-    head = json.dumps({"date": data["date"]})[1:-1]
-    specs = ",\n".join("  " + json.dumps(s, ensure_ascii=False) for s in data["specs"])
-    items = ",\n".join('  "%s": %s' % (i, json.dumps(v, ensure_ascii=False, separators=(",", ":")))
-                       for i, v in data["items"].items())
-    return "{%s,\n\"specs\": [\n%s\n],\n\"tokens\": %s,\n\"pieces\": %s,\n\"items\": {\n%s\n}}\n" % (
-        head, specs, json.dumps(data["tokens"]), json.dumps(data["pieces"]), items)
+    def rows(specs):
+        return ",\n".join("  " + json.dumps(s, ensure_ascii=False) for s in specs)
+
+    def lines(items):
+        return ",\n".join('  "%s": %s' % (i, json.dumps(v, ensure_ascii=False, separators=(",", ":"))) for i, v in items.items())
+    icy = data["icy"]
+    return ('{"date": %s,\n"specs": [\n%s\n],\n"tokens": %s,\n"pieces": %s,\n"items": {\n%s\n},\n'
+            '"icy": {"date": %s,\n"specs": [\n%s\n],\n"items": {\n%s\n}}}\n') % (
+        json.dumps(data["date"]), rows(data["specs"]), json.dumps(data["tokens"]), json.dumps(data["pieces"]), lines(data["items"]),
+        json.dumps(icy["date"]), rows(icy["specs"]), lines(icy["items"]))
 
 
 def quoted(text):
@@ -110,12 +173,14 @@ def quoted(text):
 def as_lua(data):
     lines = [
         "-- Which items the guides call best in slot, and for which specs. Made by tools/bis.py from",
-        "-- bot/assets/bis.json: don't change it by hand. From Wowhead's class guides for WoW: Forever",
-        "-- (wowhead.com/forever/guide/classes). BestInSlot.lua reads it.",
+        "-- bot/assets/bis.json: don't change it by hand. From the class guides for WoW: Forever on Wowhead",
+        "-- (wowhead.com/forever/guide/classes) and Icy Veins (icy-veins.com/wow-forever). BestInSlot.lua",
+        "-- reads it.",
         "local ADDON, ns = ...",
         "if ns.disabled then return end",
         "",
-        "ns.BIS_DATE = " + quoted(data["date"]) + " -- the newest guide's",
+        "ns.BIS_DATE = " + quoted(data["date"]) + " -- Wowhead's newest guide's",
+        "ns.BIS_ICY_DATE = " + quoted(data["icy"]["date"]) + " -- Icy Veins'",
         "-- Spec number -> its class, its key and its name, each class's in the order of its talent tabs.",
         "ns.BIS_SPECS = {",
     ]
@@ -125,12 +190,17 @@ def as_lua(data):
     lines += [
         "}",
         "-- Item ID -> spec number and how good it is, with commas: b best in slot, s best in some fights,",
-        "-- g just below the best, p best before raids; then a note, if any.",
+        "-- g just below the best, p best before raids; then a note, if any. Wowhead's:",
         "ns.BIS_ITEMS = {",
     ]
-    for item, wants in data["items"].items():
-        text = ",".join("%d%s%s" % (w[0] + 1, w[1], w[2].replace(",", ";") if len(w) > 2 else "") for w in wants)
-        lines.append("    [%s] = %s," % (item, quoted(text)))
+
+    def add(items):
+        for item, wants in items.items():
+            text = ",".join("%d%s%s" % (w[0] + 1, w[1], w[2].replace(",", ";") if len(w) > 2 else "") for w in wants)
+            lines.append("    [%s] = %s," % (item, quoted(text)))
+    add(data["items"])
+    lines += ["}", "-- And Icy Veins', from its full sets: b in one for raids, p in one for before them.", "ns.BIS_ICY = {"]
+    add(data["icy"]["items"])
     lines += ["}", "-- Tier token's ID -> the slot its piece goes in.", "ns.TOKEN_SLOTS = {"]
     lines += ["    [%s] = %d," % (token, slot) for token, slot in data["tokens"].items()]
     lines += ["}", "-- And the pieces it's traded for: whoever wears one has no more use for the token.", "ns.TOKEN_PIECES = {"]
@@ -140,20 +210,21 @@ def as_lua(data):
 
 
 def main():
-    if len(sys.argv) not in (1, 3):
+    if len(sys.argv) not in (1, 4):
         sys.exit(__doc__)
-    if len(sys.argv) == 3:
-        with open(sys.argv[1], encoding="utf-8") as f:
-            items = json.load(f)
-        with open(sys.argv[2], encoding="utf-8") as f:
-            specs = json.load(f)
+    if len(sys.argv) == 4:
+        made = []
+        for path in sys.argv[1:]:
+            with open(path, encoding="utf-8") as f:
+                made.append(json.load(f))
         with open(DATA, "w", encoding="utf-8", newline="\n") as f:
-            f.write(as_json(gathered(items, specs)))
+            f.write(as_json(gathered(*made)))
     with open(DATA, encoding="utf-8") as f:
         data = json.load(f)
     with open(LUA, "w", encoding="utf-8", newline="\n") as f:
         f.write(as_lua(data))
-    print("best in slot: %d items, %d specs, %s" % (len(data["items"]), len(data["specs"]), data["date"]))
+    print("best in slot: %d specs; Wowhead %d items, %s; Icy Veins %d, %s" % (
+        len(data["specs"]), len(data["items"]), data["date"], len(data["icy"]["items"]), data["icy"]["date"]))
 
 
 if __name__ == "__main__":

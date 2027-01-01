@@ -70,7 +70,7 @@ Tiers are worked out when the time is up, from the loot log as it is then: a win
 | `/nlc trials [rank, rank]` | the guild ranks that are trials (default: any rank with "trial" in its name) |
 | `/nlc popup on\|off` | the Main spec / Off spec / Pass pop-up |
 | `/nlc timers [roll\|bids\|vote\|warning] [45\|3m\|2:30\|off\|default]` | how long rolls, council bids and the council's vote last on items you run, and how long before the end raid chat is reminded |
-| `/nlc bis [on\|off\|item]` | which best in slot pieces you wear; who an item is best for; or whether best in slot is shown at all |
+| `/nlc bis [both\|wowhead\|icy\|none\|item]` | which best in slot pieces you wear; who an item is best for; or whose best in slot is shown, if any |
 
 ## The raid's loot window
 
@@ -115,7 +115,9 @@ The council window shows what each candidate wears now, their gear score (the av
 
 ## Best in slot
 
-The addon knows what the class guides on Wowhead call best in slot, for all 28 specs (`Bis.lua`, made by `tools/bis.py`; the date is in `/nlc bis`). It marks those items for everyone who has it: on item tooltips, on the loot pop-up (in gold when it's best for your own spec and you don't have it), on the loot master's drops, and in the council's window. Tier tokens count as the pieces they're traded for. It's advice, and as old as the guides: no roll or vote is decided by it. `/nlc bis off` hides it for you. Your own spec is your talents' unless you pick others: see [The raid's loot window](#the-raids-loot-window).
+The addon knows what the class guides on Wowhead and on Icy Veins call best in slot, for all 28 specs (`Bis.lua`, made by `tools/bis.py`; the dates are in `/nlc bis`). It marks those items for everyone who has it: on item tooltips, on the loot pop-up (in gold when it's best for your own spec and you don't have it), on the loot master's drops, and in the council's window. Tier tokens count as the pieces they're traded for. It's advice, and as old as the guides: no roll or vote is decided by it. Your own spec is your talents' unless you pick others: see [The raid's loot window](#the-raids-loot-window).
+
+**Whose guides is up to you**: Settings, Loot, Show best in slot (or `/nlc bis`): None, Wowhead, Icy Veins or Both. It's both until you pick. With both, an item counts as good as the guide that rates it higher says, and that guide is named ("Best in slot on Icy Veins: Hunter"); where they agree, neither is. The council window's own line has no room for that: point at the item there. Of Icy Veins' it's the full sets, for raids and for before them; its guides don't rank the rest. The council's count of best in slot pieces goes by Wowhead's list for everyone, whatever they show, so one raider's can be compared with another's.
 
 ## Windows, export and Discord
 

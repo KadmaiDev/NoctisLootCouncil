@@ -96,7 +96,8 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   gearScoreOff = true|nil,            -- /nlc gearscore off: the council isn't shown gear scores on our items (Gear.lua)
 --   bisCountOff = true|nil,             -- /nlc biscount off: nor how many best in slot pieces each candidate has
 --   timers = { roll, bids, vote, warning = seconds }|nil, -- /nlc timers, those changed from the default (Timers.lua)
---   bisOff = true|nil,                  -- /nlc bis off: no best in slot on tooltips or in our windows (BestInSlot.lua)
+--   bisOff = true|nil,                  -- /nlc bis none: no best in slot on tooltips or in our windows (BestInSlot.lua)
+--   bisGuide = "wowhead"|"icy"|nil,     -- /nlc bis: whose best in slot is shown; nil = both guides' (BestInSlot.lua)
 --   breakTimer = true|false|nil,        -- /nlc break on|off: whether breaks show on our screen (nil: if no other addon does it) (raidtools/Break.lua)
 --   breakNow = { ends, seconds, by, ... }|nil, -- the break running, kept over a /reload
 --   tonight = { [character's name key] = { { id, link, boss, n, at, ... } } }|nil, -- the loot windows' drops, kept over a /reload (Discovery.lua, Seen.lua)
@@ -129,7 +130,7 @@ local DB_FIELDS = { v = "number", items = "table", encounters = "table", bossSou
     trialRanks = "table", drops = "table", me = "string", decisionsAt = "number", scale = "number",
     council = "table", popupOff = "boolean", autoOpenOff = "boolean", undone = "table", disenchanter = "string",
     milestones = "table", logging = "boolean", loggingOurs = "boolean", got = "table", secondMainOff = "boolean", raidWarning = "boolean", rollCopies = "boolean", multiVote = "boolean",
-    gearScoreOff = "boolean", bisCountOff = "boolean", timers = "table", bisOff = "boolean",
+    gearScoreOff = "boolean", bisCountOff = "boolean", timers = "table", bisOff = "boolean", bisGuide = "string",
     councils = "table", councilAll = "table", dePrompted = "number", autoInvite = "table", inviteWords = "table",
     inviteGuildOnly = "boolean", inviteAdvert = "string",
     raidCheckOff = "boolean", raidCheckAny = "boolean", breakTimer = "boolean", breakNow = "table", tonight = "table", nameless = "table",
@@ -308,6 +309,7 @@ function ns.Repair(db)
     if db.council then
         db.council = Compact(db.council, function(r) return type(r) == "string" end)
     end
+    if db.bisGuide ~= "wowhead" and db.bisGuide ~= "icy" then db.bisGuide = nil end
     for _, field in ipairs({ "councils", "bisSpecs" }) do
         for key, list in pairs(db[field] or {}) do
             if type(key) ~= "string" or type(list) ~= "table" then

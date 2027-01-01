@@ -265,7 +265,7 @@ test("a guild member who doesn't run the loot sees only their own settings: the 
     for _, name in ipairs({ "council", "rolls", "timers", "windows", "recording", "milestones", "invites" }) do
         eq(opts().tabs[name]:IsShown(), false, name .. " tab")
     end
-    assert(shows("Loot pop-up") and shows("Raid's loot window") and shows("Best in slot"))
+    assert(shows("Loot pop-up") and shows("Raid's loot window") and shows("Show best in slot"))
     button("Off"):Click()
     eq(ns.db.popupOff, true)
     tab("General")

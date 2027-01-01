@@ -116,8 +116,9 @@ end, L["on|off: whether the council sees each candidate's gear score, on items y
 
 -- The pieces a unit wears (us, or whoever is being inspected) that are best in slot for their spec:
 -- their IDs. nil if their spec can't be told, or the game won't say all they wear, or shows nothing.
--- Ours is the spec best in slot is for (BestInSlot.lua), or the talent tab given.
-function ns.BisWorn(unit, tab)
+-- Ours is the spec best in slot is for (BestInSlot.lua), or the talent tab given. By Wowhead's list,
+-- unless another guide is given.
+function ns.BisWorn(unit, tab, guide)
     if unit == "player" then tab = tab or ns.MyTab() else tab = ns.TalentTab(true) end
     local _, class
     if UnitClass then _, class = UnitClass(unit) end
@@ -130,7 +131,7 @@ function ns.BisWorn(unit, tab)
     end
     for _, slot in ipairs(ARMOUR) do Add(slot) end
     for slot = MAIN, RANGED do Add(slot) end
-    return #ids > 0 and not unsaid and ns.BisAmong(ids, class, tab) or nil
+    return #ids > 0 and not unsaid and ns.BisAmong(ids, class, tab, guide) or nil
 end
 
 function ns.BisCountsOn() return not ns.db.bisCountOff end

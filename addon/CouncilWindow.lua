@@ -208,8 +208,9 @@ local function Refresh()
     frame.priority:SetText(item and item.note or "")
     frame.phase:SetText(PhaseText(s))
     frame.council:SetText(CouncilLine(s))
-    -- Who it's best in slot for, from the guides; the item's tooltip has the rest.
-    local best = ns.BisLines(s.id or s.link, { g = true, p = true })
+    -- Who it's best in slot for, by any guide that's shown: there's no room to say whose. The item's
+    -- tooltip does, and has the rest.
+    local best = ns.BisLines(s.id or s.link, { g = true, p = true }, true)
     local texts = {}
     for i, l in ipairs(best) do texts[i] = ("%s: %s"):format(l[1], l[2]) end
     frame.bis:SetText(concat(texts, "   "))

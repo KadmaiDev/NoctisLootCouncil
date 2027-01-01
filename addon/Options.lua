@@ -563,15 +563,15 @@ local function BuildLoot()
         function(v) ns.RunQuietly("popup", v) end)
     p.drops = Choice(p, OnOff(), function() return ns.RaidLootOn() and "on" or "off" end,
         function(v) ns.RunQuietly("drops", v) end)
-    p.bis = Choice(p, OnOff(), function() return ns.BisOn() and "on" or "off" end,
-        function(v) ns.RunQuietly("bis", v) end)
+    p.bis = Choice(p, { { "none", L["None"] }, { "wowhead", "Wowhead" }, { "icy", "Icy Veins" }, { "both", L["Both"] } },
+        ns.BisGuide, function(v) ns.RunQuietly("bis", v) end)
     p.widgets = { p.popup, p.drops, p.bis }
     p.Fill = function(lay)
         lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
         lay.Next()
         lay.Setting(L["Raid's loot window"], L["Opens when anyone with the addon loots a boss: what dropped, what's being rolled and who won. Your best in slot is in gold if you don't have it. Not while you're loot master, who has a window of their own. /nlc drops show opens it any time."], p.drops)
         lay.Next()
-        lay.Setting(L["Best in slot"], L["Marks what Wowhead's class guides call best in slot, and for which specs: on item tooltips, the loot pop-up and the loot windows. Tier tokens count as their pieces."], p.bis)
+        lay.Setting(L["Show best in slot"], L["Whose class guides to go by: what they call best, and for which specs, is marked on item tooltips, the loot pop-up and the loot windows. With both, it says which guide when only one calls an item that. Tier tokens count as their pieces."], p.bis)
         lay.Next()
         local picked, own = ns.BisSpecs()
         local specs, now = ns.MySpecs(), {}

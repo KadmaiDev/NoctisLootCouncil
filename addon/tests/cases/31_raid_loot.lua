@@ -234,7 +234,7 @@ test("raid loot: best in slot for our spec, and not had, is in gold on top, in t
     eq(top.drop.id, 279484)
     assert(top.tag:IsShown() and top.gold:IsShown())
     eq(top.tag.label.shadow[4], 0, "dark letters without a dark shadow")
-    eq(top.best:GetText(), "Best in slot for Affliction")
+    eq(top.best:GetText(), "Best in slot for Affliction · Wowhead")
     eq(top.fill.colour[1], 0.17)
     assert(not rows()[2].tag:IsShown())
     eq(rows()[2].best:GetText(), "")
@@ -242,17 +242,17 @@ test("raid loot: best in slot for our spec, and not had, is in gold on top, in t
     eq(rows()[1].bar.full.colour[3], 1, "its time in white, apart from the gold frame")
     eq(rows()[2].bar.full.colour[3], 0)
     assert(NoctisLootCouncilPopup.gold:IsShown())
-    eq(NoctisLootCouncilPopup.bis:GetText(), "Best in slot for your spec (Affliction)")
+    eq(NoctisLootCouncilPopup.bis:GetText(), "Best in slot on Wowhead (Affliction)")
     -- Once we have it, worn, in our bags or in the bank, there's nothing to shout about.
     wow.message("Seren Vale", "RAID", "E", 7, "")
     wow.owned[279484] = { bags = 0, bank = 1 }
     ns.DropsChanged()
     eq(rows()[1].drop.id, 280003, "in the order they dropped")
     assert(not rows()[2].tag:IsShown())
-    eq(rows()[2].best:GetText(), "Best in slot for Affliction: you have it")
+    eq(rows()[2].best:GetText(), "Best in slot for Affliction: you have it · Wowhead")
     wow.message("Seren Vale", "RAID", "S", 8, SHAWL, "roll", 30, "")
     assert(not NoctisLootCouncilPopup.gold:IsShown())
-    eq(NoctisLootCouncilPopup.bis:GetText(), "Best in slot for your spec (Affliction): you have it")
+    eq(NoctisLootCouncilPopup.bis:GetText(), "Best in slot on Wowhead (Affliction): you have it")
     -- Hidden with the rest of best in slot.
     wow.owned = {}
     ns.PopupClose()
