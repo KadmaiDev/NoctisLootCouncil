@@ -431,7 +431,9 @@ end
 
 local function Raider()
     ns.tonight = {}
-    Told(L["a raider's view. The loot master opens one of the boss's bodies, and a moment later a raider the other: the loot window shows what's on both. The mace and the ring are in gold, as what's recommended for your spec is when you don't have it."])
+    -- Nothing's in gold with recommended items hidden.
+    Told(L["a raider's view. The loot master opens one of the boss's bodies, and a moment later a raider the other: the loot window shows what's on both."]
+        .. (ns.BisWanted(MACE) == "want" and " " .. L["The mace and the ring are in gold, as what's recommended for your spec is when you don't have it."] or ""))
     ns.db.items[BREAST].seen, ns.db.items[SHAWL].seen = 1, 1
     Reports(LEADER, BREAST, FIRST)
     Reports(LEADER, BELT, FIRST, 2)
@@ -441,10 +443,13 @@ local function Raider()
     end)
     After(7, function()
         RollItem(function()
-            Told(L["now a council item, and recommended for your spec again: tick what fits, add a note if you like, then Main spec or Off spec. Only the loot master and the council see it."])
+            Told((ns.BisWanted(GLOOM) == "want" and L["now a council item, and recommended for your spec again."] or L["now a council item."])
+                .. " " .. L["Tick what fits, add a note if you like, then Main spec or Off spec. Only the loot master and the council see it."])
             CouncilItem(GLOOM, "Corvin Dusk", "ROGUE", function()
                 After(2, function()
-                    Told(L["and a council item that isn't recommended for your spec: no gold."])
+                    -- This one is as it would be in a raid: it's recommended for two specs.
+                    Told(ns.BisWanted(BREAST) == "want" and L["and another, recommended for your spec as well."]
+                        or ns.BisOn() and L["and a council item that isn't recommended for your spec: no gold."] or L["and another council item."])
                     CouncilItem(BREAST, "Bran Holloway", "PALADIN", function()
                         Told(L["that's all a raider sees: the loot window, the pop-up, and the result in raid chat."])
                     end)

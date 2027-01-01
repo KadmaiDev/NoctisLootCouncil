@@ -383,23 +383,32 @@ test("recommended: the council's line names the classes alone when the specs wou
     wow.raid({ SEREN, ILSA })
     wow.leader = true
     wow.type("/nlc councillors Seren Vale")
-    local longest, shortened = 0, 0
-    local seen = {}
+    local function line(id)
+        ns.StartItem(id, wow.link(id, "Something", 4), "council")
+        local text = plain(NoctisLootCouncilCouncil.bis:GetText())
+        wow.type("/nlc cancel")
+        return text
+    end
+    eq(line(SHAWL), "Recommended for Priest (Shadow), Warlock (Affliction)")
+    local long, seen = 0, {}
     for _, items in ipairs({ ns.BIS_ITEMS, ns.BIS_ICY }) do
         for id in pairs(items) do
-            if not seen[id] and ns.BisClasses(id) then
-                seen[id] = true
-                ns.StartItem(id, wow.link(id, "Something", 4), "council")
-                local text = plain(NoctisLootCouncilCouncil.bis:GetText())
-                if #text > longest then longest = #text end
-                assert(text:find("^Recommended for "), id .. ": " .. text)
-                if not text:find("(", 1, true) then shortened = shortened + 1 end
-                wow.type("/nlc cancel")
+            local classes = not seen[id] and ns.BisClasses(id)
+            seen[id] = true
+            if classes then
+                local full = "Recommended for " .. plain(ns.BisLines(id, { p = true }, true)[1][2])
+                local text = line(id)
+                if #full > 140 then
+                    long = long + 1
+                    eq(text, "Recommended for " .. plain(classes), id)
+                    assert(#text <= 140, text)
+                else
+                    eq(text, full, id)
+                end
             end
         end
     end
-    assert(longest <= 140, longest)
-    assert(shortened > 0)
+    assert(long > 0, "none was too long")
 end)
 
 test("recommended: nothing a player reads calls an item best in slot any more", function()

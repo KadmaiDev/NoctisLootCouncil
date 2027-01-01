@@ -116,10 +116,12 @@ end, L["on|off: whether the council sees each candidate's gear score, on items y
 
 -- The pieces a unit wears (us, or whoever is being inspected) that are recommended for their spec:
 -- their IDs. nil if their spec can't be told, or the game won't say all they wear, or shows nothing.
--- Ours is the spec items are recommended for (BestInSlot.lua), or the talent tab given. By Wowhead's list,
--- unless another guide is given.
+-- Their spec is the talent tab given; without one, ours is the spec items are recommended for
+-- (BestInSlot.lua), anyone else's the one they're in. By Wowhead's list, unless another guide is given.
 function ns.BisWorn(unit, tab, guide)
-    if unit == "player" then tab = tab or ns.MyTab() else tab = ns.TalentTab(true) end
+    if not tab then
+        if unit == "player" then tab = ns.MyTab() else tab = ns.TalentTab(true) end
+    end
     local _, class
     if UnitClass then _, class = UnitClass(unit) end
     if not tab or not Plain(class) then return nil end
@@ -255,16 +257,18 @@ local function CanLook(unit)
 end
 
 -- What the game shows of them now: { ids, score, tab, have }, each nil if it can't be told; nil if it
--- isn't theirs it has (another addon may have asked about someone else since).
+-- isn't theirs it has (another addon may have asked about someone else since). Counted for the spec they
+-- said they bid as, if they did: it needn't be the one they're in.
 local function Seen(q)
     local m = ns.GroupMember(q.name)
     local unit = m and m.unit
     local guid
     if unit then guid = UnitGUID(unit) end
     if not Plain(guid) or guid ~= q.guid or guid ~= lastReady then return nil end
-    local have = q.want.counts and ns.BisWorn(unit)
+    local tab = q.tab() or ns.TalentTab(true)
+    local have = q.want.counts and tab and ns.BisWorn(unit, tab)
     return { ids = ns.WornIDs(q.item, unit), score = q.want.scores and ns.GearScore(unit) or nil,
-        tab = ns.TalentTab(true), have = have and #have or nil }
+        tab = tab, have = have and #have or nil }
 end
 
 -- The game has their gear: read again for a moment while it can't give a score, as the client is
@@ -320,10 +324,11 @@ end
 
 -- Looks at what a group member wears: done(ids, score, tab, recommended pieces), each nil if it
 -- can't be told or isn't wanted ({ scores, counts }), once they're near enough; never if stop() says it's no longer wanted, or they stay out of reach.
-function ns.LookAt(name, item, want, stop, done)
+-- tab() is the talent tab they've said is theirs, if they have by then.
+function ns.LookAt(name, item, want, stop, done, tab)
     if ns.previewing then return ns.PreviewLook(name, done) end
     if not (C_Timer and C_Timer.After) then return end
-    queue[#queue + 1] = { name = name, item = item, want = want, stop = stop, done = done, tries = 0 }
+    queue[#queue + 1] = { name = name, item = item, want = want, stop = stop, done = done, tab = tab, tries = 0 }
     if not working then
         working = true
         Work()

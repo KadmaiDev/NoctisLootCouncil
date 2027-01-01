@@ -232,6 +232,10 @@ local function LookAt(s, key)
                 if not now then return end
                 AddWorn(s, now, ids and GearIDs(ids), score, tab, have)
                 Changed()
+            end,
+            function()
+                local now = Missing()
+                return now and now.tab
             end)
     end)
 end

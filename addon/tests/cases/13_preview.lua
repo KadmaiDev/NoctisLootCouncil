@@ -236,6 +236,36 @@ test("preview: a raider's view is the roll pop-up, then the council one", functi
     untouched()
 end)
 
+test("preview: what a raider's told of the gold is what they see, whatever they play and show", function()
+    -- The breastplate is Retribution's by the guides; the belt's shown but never put up.
+    for _, as in ipairs({ { "HUNTER", { 51, 0, 0 }, "both" }, { "PALADIN", { 0, 0, 51 }, "both" }, { "PALADIN", { 0, 0, 51 }, "none" } }) do
+        local ns = start()
+        wow.player.class, wow.player.talents = as[1], as[2]
+        wow.type("/nlc recommended " .. as[3])
+        local on = as[3] ~= "none"
+        clearPrinted()
+        wow.type("/nlc preview raider")
+        eq(printed():find("The mace and the ring are in gold", 1, true) ~= nil, on)
+        local seen = {}
+        for _ = 1, 90 do
+            wow.wait(1)
+            local p = popup()
+            if p and p:IsShown() then
+                seen[#seen + 1] = p.gold:IsShown()
+                p.pass:Click()
+            end
+        end
+        eq(#seen, 3)
+        eq(seen[1], on)
+        eq(seen[2], on)
+        eq(seen[3], on and as[1] == "PALADIN")
+        eq(printed():find("recommended for your spec again", 1, true) ~= nil, on)
+        eq(printed():find("isn't recommended for your spec: no gold", 1, true) ~= nil, as[1] == "HUNTER")
+        eq(printed():find("recommended for your spec as well", 1, true) ~= nil, seen[3])
+        untouched()
+    end
+end)
+
 test("preview: your own roll from the pop-up is made by the preview and counts in the roll", function()
     local ns = start()
     wow.type("/nlc preview master")

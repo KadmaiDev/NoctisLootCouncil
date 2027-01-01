@@ -91,8 +91,11 @@ end)
 
 test("a raider who types /roll, or has the pop-up off: their addon sends both rings by itself, once", function()
     local ns = raider()
+    wow.player.class, wow.player.talents = "WARLOCK", { 10, 0, 41 }
+    wow.gear[5] = wow.link(14153, "Robe of the Void", 4) -- before raids for Destruction
+    wow.gear[1] = wow.link(278520, "Moonscribe Trousers", 4) -- just below the best for it, on Wowhead
     ns.db.popupOff = true
-    starts("", "g")
+    starts("", "gc")
     RandomRoll(1, 100)
     local g = wow.messages("G")
     eq(#g, 2, "the loot master and the council")
@@ -101,6 +104,8 @@ test("a raider who types /roll, or has the pop-up off: their addon sends both ri
     eq(g[1][2], "201")
     eq(g[1][3], "18501,18502")
     eq(g[1][5], "3")
+    eq(g[1][6], "", "where 1.5 to 1.9 count another way")
+    eq(g[1][7], "1")
     RandomRoll(1, 100)
     eq(#wow.messages("G"), 2)
 end)
@@ -368,6 +373,39 @@ test("recommended count: what 1.5 to 1.9 call best in slot pieces isn't shown as
     eq(row.have:GetText(), "1")
 end)
 
+test("recommended count: an older addon's bidder is counted for the spec they bid as, not the one they're in", function()
+    -- Destruction by their talents, bidding for Affliction: 14153 is that one's on Wowhead.
+    local ROBES = wow.link(14153, "Robe of the Void", 4)
+    for _, how in ipairs({ "B", "G first", "G after" }) do
+        local ns = lootMaster(Bidder({ gear = { [5] = ROBES }, talents = { 0, 0, 51 } }))
+        wow.levels[14153] = 62
+        ns.StartItem(18500, RING, "council")
+        local sid = ns.CouncilSession().sid
+        local function G() wow.message("Ilsa Marrow", "WHISPER", "G", sid, "0,0", "61.2", "1", "1") end
+        if how == "B" then
+            wow.message("Ilsa Marrow", "WHISPER", "B", sid, "ms", "", "", "", "0,0", "61.2", "1", "1")
+        elseif how == "G first" then
+            G()
+            wow.roll("Ilsa Marrow", 40)
+        else
+            wow.roll("Ilsa Marrow", 40)
+            G()
+        end
+        wow.wait(10)
+        eq(#wow.inspects, 1, how)
+        local b = rowOf("Ilsa Marrow").bid
+        eq(b.tab .. ":" .. tostring(b.have), "1:1", how)
+    end
+    -- One who has said nothing is counted for the spec they're in.
+    local ns = lootMaster(Bidder({ gear = { [5] = ROBES }, talents = { 0, 0, 51 } }))
+    wow.levels[14153] = 62
+    ns.StartItem(18500, RING, "council")
+    wow.roll("Ilsa Marrow", 40)
+    wow.wait(10)
+    local b = rowOf("Ilsa Marrow").bid
+    eq(b.tab .. ":" .. tostring(b.have), "3:0")
+end)
+
 test("recommended count: the command's old name still works", function()
     local ns = start()
     wow.type("/nlc biscount off")
@@ -450,6 +488,8 @@ test("an item our client hasn't loaded is still sent, by its ID; the score is le
     eq(b[8], "")
     -- A slot the game won't tell us about: nothing rather than "nothing worn".
     raider()
+    wow.player.class, wow.player.talents = "WARLOCK", { 40, 11, 0 }
+    wow.gear[1] = SHAWL -- would count, if the rest could be seen
     local ID = GetInventoryItemID
     GetInventoryItemID = function(unit, slot) if slot == 12 then return wow.SECRET end return ID(unit, slot) end
     wow.gear[12] = nil
@@ -458,7 +498,9 @@ test("an item our client hasn't loaded is still sent, by its ID; the score is le
     b = wow.messages("B")[1]
     eq(b[7], "")
     eq(b[8], "")
+    eq(b[9], "1")
     eq(b[10], "")
+    eq(b[11], "")
 end)
 
 test("what a raider's addon couldn't say is found by inspecting them", function()
@@ -478,7 +520,7 @@ test("a pass says nothing of what we wear", function()
     NoctisLootCouncilPopup.pass:Click()
     local b = wow.messages("B")[1]
     eq(b[3], "pass")
-    for i = 4, 10 do assert(b[i] == nil or b[i] == "", "field " .. i .. ": " .. tostring(b[i])) end
+    for i = 4, 11 do assert(b[i] == nil or b[i] == "", "field " .. i .. ": " .. tostring(b[i])) end
 end)
 
 test("an inspect that goes wrong is tried again, and the next in line has their turn", function()
