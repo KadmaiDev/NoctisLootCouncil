@@ -2903,8 +2903,15 @@ test("drops: two bosses, and a /reload, rolls and a while out of the raid in bet
             leave()
             wow.wait(random(1, 20))
             join(master)
-            for _ = 1, random(0, 4) do
+            local twice = chance(0.4) and random(4)
+            for k = 1, random(0, 4) do
                 local i, p = here[random(#here)], random()
+                if k == twice then
+                    what = what .. " leave"
+                    leave()
+                    wow.wait(random(1, 20))
+                    join(master)
+                end
                 if p < 0.35 then
                     Reload()
                 elseif p < 0.8 then
@@ -3062,8 +3069,10 @@ test("drops: back in the raid after another /reload, a body opened again counts 
         for _, d in ipairs(ns.tonight) do if d.id == 280003 then n = n + d.n end end
         return ("shown %d, seen %d, drops %d"):format(n, ns.db.items[280003].seen, dropped(ns, 280003))
     end
+    local guid -- (a body's stays what it is until a /reload)
     local function open(from)
-        wow.open({ { BOOTS, 4, from == wow.SECRET and from or wow.npc(from) } })
+        if from ~= wow.SECRET then guid = guid or wow.npc(from) end
+        wow.open({ { BOOTS, 4, from == wow.SECRET and from or guid } })
         wow.close()
         wow.wait(5)
     end
@@ -3072,17 +3081,21 @@ test("drops: back in the raid after another /reload, a body opened again counts 
         { first = wow.SECRET, reload = true, copies = 1, named = 0 }, -- looted without a name the first time
         { first = wow.SECRET, copies = 2, named = 1 },                -- both without a /reload in between: two bodies
         { first = wow.SECRET, again = true, copies = 2, named = 1 },  -- and still when that one is opened once more after it
+        { first = FIRST, reload = true, twice = true, again = true, copies = 1, named = 1 }, -- opened in each, having left twice
+        { first = wow.SECRET, reload = true, twice = true, again = true, copies = 1, named = 0 },
     }) do
         local ns = raid(true)
+        guid = nil
         wow.kill(THORNS, "Council of Thorns")
         local killed, all = time(), ("shown %d, seen %d, drops %d"):format(case.copies, case.copies, case.copies)
         wow.wait(5)
         open(case.first)
         leave()
         wow.wait(5)
-        if case.reload then ns = reload(true) else join(true) end
+        if case.reload then ns, guid = reload(true), nil else join(true) end
         open(FIRST)
-        ns = reload(true)
+        if case.twice then leave() end
+        ns, guid = reload(true), nil
         if case.again then open(FIRST) end
         report("Ilsa Marrow", GLOVES, SECOND, 1, 5, time() - killed)
         eq(Counted(ns), all, "case " .. i)
@@ -3135,4 +3148,31 @@ test("drops: a boss we only hear of later died in between: what was looted befor
     eq(drops(ns), "280003 x1")
     report("Ilsa Marrow", GLOVES, SECOND, 1, 5, 10)
     eq(Counted(ns), "shown 2, seen 1, drops 1")
+end)
+
+test("drops: back in the raid, one with other people in between stays another", function()
+    for _, others in ipairs({ true, false }) do
+        local ns = raid(true)
+        wow.kill(THORNS, "Council of Thorns")
+        local killed = time()
+        wow.wait(5)
+        wow.open({ { BOOTS, 4, wow.npc(FIRST) } })
+        wow.close()
+        leave()
+        ns = reload(true)
+        if others then
+            join(true, { DORAN, BRAN, ODO })
+            leave()
+            join(true, { DORAN, BRAN, ODO })
+        end
+        wow.open({ { BOOTS, 4, wow.npc(FIRST) } })
+        wow.close()
+        leave()
+        join(true)
+        report("Ilsa Marrow", GLOVES, SECOND, 1, 5, time() - killed)
+        local ours, seen = 0, ns.db.items[280003].seen
+        for _, d in ipairs(ns.tonight) do if d.id == 280003 then ours = ours + (ns.ThisRaids(d) and d.n or 0) end end
+        eq(("this raid's %d, seen %d, drops %d"):format(ours, seen, dropped(ns, 280003)),
+            others and "this raid's 1, seen 2, drops 2" or "this raid's 1, seen 1, drops 1")
+    end
 end)

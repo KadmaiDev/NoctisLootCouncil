@@ -205,7 +205,8 @@ end
 
 -- Are we back in a raid we'd left, not in another one? Two groups can kill the same boss at the same
 -- moment, so it takes more than word of a kill that raid saw: it's from somebody who was in it with us, and
--- so were more than half of those we're with now. What has been noted since is that raid's too then.
+-- so were more than half of those we're with now. What has been noted since is that raid's too then, also from a
+-- time in between, if we left once more: when more than half of those we were with had been in it.
 function ns.BackInRaid(id, at, from)
     local found
     for i, r in ipairs(this.past) do
@@ -214,22 +215,37 @@ function ns.BackInRaid(id, at, from)
         if kill and r.who[from] and MostlyThere(r) then found = i break end
     end
     if not found then return false end
-    local r, was, back = table.remove(this.past, found), this.id, {}
-    became[was] = r.id
-    for old, new in pairs(became) do if new == was then became[old] = r.id end end
-    for _, list in ipairs({ ns.tonight, ns.nameless, ns.db.log, ns.db.undone, ns.db.promised and ns.db.promised[ns.NameKey(ns.PlayerName())] or {} }) do
-        for _, e in ipairs(list) do
-            if e.raid == was then e.raid, back[e] = r.id, true elseif e.raid == -was then e.raid = -r.id end
-        end
+    local r, parts = table.remove(this.past, found), {}
+    for i = found - 1, 1, -1 do
+        local all, there = 0, 0
+        for key in pairs(this.past[i].who) do all, there = all + 1, there + (r.who[key] and 1 or 0) end
+        if there * 2 > all then parts[#parts + 1] = table.remove(this.past, i) end
     end
+    parts[#parts + 1] = { id = this.id, kills = {}, who = {} }
     this.id = r.id
-    for key in pairs(r.who) do this.who[key] = true end
-    for _, k in ipairs(r.kills) do ns.NoteKill(k.id, k.at) end
-    -- What we've looted since didn't know of those kills: the same boss may have died twice.
-    for _, d in ipairs(ns.tonight) do
-        if d.raid == this.id and d.enc then d.killed = d.killed or ns.KillOf(d.enc, ns.SeenAt(d)) end
+    for _, part in ipairs(parts) do
+        became[part.id] = r.id
+        for old, new in pairs(became) do if new == part.id then became[old] = r.id end end
     end
-    ns.LookAgain(back)
+    table.insert(parts, 1, r)
+    for _, part in ipairs(parts) do
+        for key in pairs(part.who) do this.who[key] = true end
+        for _, k in ipairs(part.kills) do ns.NoteKill(k.id, k.at) end
+    end
+    table.remove(parts, 1)
+    for _, part in ipairs(parts) do -- (the oldest first: each is compared with all that was before it)
+        local was, back = part.id, {}
+        for _, list in ipairs({ ns.tonight, ns.nameless, ns.db.log, ns.db.undone, ns.db.promised and ns.db.promised[ns.NameKey(ns.PlayerName())] or {} }) do
+            for _, e in ipairs(list) do
+                if e.raid == was then e.raid, back[e] = r.id, true elseif e.raid == -was then e.raid = -r.id end
+            end
+        end
+        -- What we've looted since didn't know of those kills: the same boss may have died twice.
+        for _, d in ipairs(ns.tonight) do
+            if d.raid == this.id and d.enc then d.killed = d.killed or ns.KillOf(d.enc, ns.SeenAt(d)) end
+        end
+        ns.LookAgain(back)
+    end
     return true
 end
 
