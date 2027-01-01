@@ -128,6 +128,7 @@ local function Taken(id, at)
             if d.id == id then
                 if d.at == at then return true end
                 for _, g in ipairs(d.unnamed or {}) do if g.key == at then return true end end
+                for _, key in ipairs(d.keys or {}) do if key == at then return true end end
             end
         end
     end
@@ -210,6 +211,7 @@ function ns.Rehome(id, to)
             if d.id == id and d.raid == raid then
                 from[d.at] = d
                 for _, g in ipairs(d.unnamed or {}) do from[g.key] = from[g.key] or { id = id, raid = raid, at = g.key, seen = g.at } end
+                for _, key in ipairs(d.keys or {}) do from[key] = from[key] or { id = id, raid = raid, at = key } end
                 if list == ns.tonight then rows[#rows + 1], on[d] = d, 0 end
             end
         end
@@ -222,6 +224,7 @@ function ns.Rehome(id, to)
     end
     local function Has(d, key)
         for _, g in ipairs(d.unnamed or {}) do if g.key == key then return true end end
+        for _, k in ipairs(d.keys or {}) do if k == key then return true end end
         return false
     end
     local over = {}
@@ -263,10 +266,23 @@ function ns.RowMoved(from, to)
     list[#list + 1] = to
 end
 
+-- The game has named the body some of a row's copies are on (to): awards made from that row are of those, for as long as it
+-- has none left itself. Unlike a guess (row.unnamed) that stays so. key = the row's time.
+local function AddKey(to, key)
+    for _, k in ipairs(to.keys or {}) do if k == key then return end end
+    to.keys = to.keys or {}
+    to.keys[#to.keys + 1] = key
+end
+
+-- When we noted our own copies on a row, which is the time they have in what goes to the bot (db.drops): others may have
+-- seen it before.
+function ns.NotedAt(d) return d.noted or SeenAt(d) end
+
 -- The same for a row that's of one drop with another: it leaves the list, and its awards are the other's.
 function ns.RowGone(from, to)
     table.remove(ns.tonight, Listed(from))
-    if SeenAt(from) < SeenAt(to) then to.seen = SeenAt(from) end
+    if SeenAt(from) < SeenAt(to) then to.noted, to.seen = Own(to) > 0 and ns.NotedAt(to) or nil, SeenAt(from) end
+    for _, key in ipairs(from.keys or {}) do AddKey(to, key) end
     for _, e in ipairs(ns.db.log) do
         if e.id == from.id then
             if e.drop == from.at then e.drop = to.at end
@@ -461,6 +477,8 @@ function ns.AddOwnDrop(drop)
             d.by, d.loose = nil, nil
             d.link, d.guid, d.guild, d.raid = drop.link, drop.guid, drop.guild or d.guild, drop.raid
             d.login, d.first, d.unnamed = drop.login, nil, nil
+            d.noted = ns.NotedAt(drop)
+            for _, key in ipairs(drop.keys or {}) do AddKey(d, key) end
             Learn(d, drop)
             d.boss, d.body, d.new = d.boss or drop.boss, d.body or drop.body, drop.new
             if not nameless then Settle(group, max(total, d.own)) end
@@ -483,10 +501,11 @@ function ns.AddOwnDrop(drop)
 end
 
 -- The game has said which body n of our copies without one are from: they're on that one's row now (to; nil if it
--- hasn't one yet).
-function ns.BodyNamed(u, n, to)
+-- hasn't one yet). sure = not a guess: it's the same look at the loot window.
+function ns.BodyNamed(u, n, to, sure)
     u.own = max(Own(u) - n, 0)
     if to then
+        if sure then AddKey(to, u.at) end
         to.own = max(Own(to), n)
         to.n = max(to.n, to.own)
         ns.SettleDrops(to)

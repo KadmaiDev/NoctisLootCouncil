@@ -150,7 +150,7 @@ local BREAK_FIELDS = { ends = "number", seconds = "number", by = "string", me = 
 local TONIGHT_FIELDS = { id = "number", link = "string", boss = "string", n = "number", at = "number", new = "boolean",
     guild = "string", guid = "string", enc = "number", body = "string", own = "number", by = "string",
     raid = "number", killed = "number", told = "number", rest = "number", also = "string",
-    login = "number", first = "number", unnamed = "table", seen = "number" }
+    login = "number", first = "number", unnamed = "table", seen = "number", noted = "number", keys = "table" }
 local UNNAMED_FIELDS = { n = "number", at = "number", key = "number", login = "number", by = "number", seen = "number" }
 local SRC_FIELDS = { enc = "number", body = "string", at = "number", killed = "number" }
 local PROMISED_FIELDS = { id = "number", who = "string", at = "number", key = "string", named = "boolean", raid = "number", gone = "number",
@@ -286,6 +286,7 @@ function ns.Repair(db)
                     KeepTyped(u, UNNAMED_FIELDS)
                     return u.n ~= nil and u.at ~= nil and u.key ~= nil and u.login ~= nil and u.by ~= nil and u.seen ~= nil
                 end)
+                d.keys = d.keys and Compact(d.keys, function(at) return type(at) == "number" end)
                 if not d.own then d.raid = nil end -- (1.8.0's, which counted raids anew each session)
                 return d.id ~= nil and d.link ~= nil and d.n ~= nil and d.at ~= nil
             end)

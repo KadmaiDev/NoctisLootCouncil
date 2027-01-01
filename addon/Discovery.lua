@@ -402,7 +402,9 @@ end
 -- never said where it's from, rest = how many others have told of without saying where (also = who): all five Seen.lua,
 -- login = which login we last opened it in (a number, going up), first = and the first time (nil: the same),
 -- unnamed = { { n, at, key, login, by, seen }, ... }: n of our copies are ones looted without a body, at that time and in
--- that login, that we took to be on this one when we had it open (by = that login, seen = then; key = their row's `at`), seen = when it was really seen, if that isn't `at`, by which awards know it }.
+-- that login, that we took to be on this one when we had it open (by = that login, seen = then; key = their row's `at`), seen = when it was really seen, if that isn't `at`, by which awards know it,
+-- noted = when we noted our own copies, if somebody else had seen it before, keys = { at, ... }: those of the rows some of
+-- its copies were on until the game named its body }.
 -- From login on it's this character's list in the saved file (db.tonight), so a /reload in the
 -- middle of a raid doesn't empty the window.
 ns.tonight = {}
@@ -518,6 +520,7 @@ local function Hidden(body, n, to, Each)
         to = Each(u, k)
         Took(to, u, k, login, time())
     end
+    if to then ns.Rehome(to.id, to) end -- (what was given out from those rows)
 end
 
 -- n = how many this body shows.
@@ -609,7 +612,7 @@ function ns.LookAgain(back)
                 u.own, rest = Own(u) + g.n, rest - g.n
                 parts[d][#parts[d] + 1] = { n = g.n, by = g.by, seen = g.seen, counted = 0 }
             end
-            parts[d][#parts[d] + 1] = { n = rest, by = d.first or d.login or 0, seen = ns.SeenAt(d), counted = rest }
+            parts[d][#parts[d] + 1] = { n = rest, by = d.first or d.login or 0, seen = ns.NotedAt(d), counted = rest }
             d.unnamed = nil
         end
     end
@@ -854,12 +857,13 @@ local function Resolve(w, itemID, src, killKey, body, guid)
     end
     if p.row then -- the copies are on that body's row now
         local key, row, enc = RowKey(killKey, body, itemID), nil, Encounter(src)
-        ns.BodyNamed(p.row, p.n, told[key])
-        told[key] = told[key] or ns.AddOwnDrop({ id = itemID, link = p.row.link, boss = BossName(src), n = p.n, own = p.n,
+        ns.BodyNamed(p.row, p.n, told[key], true)
+        told[key] = told[key] or ns.AddOwnDrop({ keys = { p.row.at }, noted = p.row.noted, id = itemID, link = p.row.link, boss = BossName(src), n = p.n, own = p.n,
             at = ns.SeenAt(p.row), new = p.row.new, guild = p.row.guild, raid = p.row.raid, enc = enc, killed = enc and ns.KillOf(enc, time()), body = body, guid = guid,
             login = login })
         row = told[key]
         row.guild = whose or row.guild
+        ns.RowMoved(p.row, row)
         if ns.DropsChanged then ns.DropsChanged() end
     end
     if kills[w.key] then kills[w.key][itemID] = nil end

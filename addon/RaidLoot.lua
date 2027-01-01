@@ -357,7 +357,8 @@ local function Lines()
         end
     end
 
-    -- Those taken back that nobody has had since: first the ones whose body is known.
+    -- Those taken back that nobody has had since: first the ones whose body is known, then those we know the time or
+    -- the boss of, since any row will do for the rest.
     local function Back(res, src)
         local placed = Placed(src)
         local own, any, known, taken -- own: a row that can be its drop's, or the one it had
@@ -383,10 +384,10 @@ local function Lines()
             res.place = Line(res, src)
         end
     end
-    for pass = 1, 2 do
+    for pass = 1, 3 do
         for _, res in ipairs(results) do
             local src = from[res] or res.src
-            if res.back and not taken[res] and (Placed(src) ~= nil) == (pass == 1) then Back(res, src) end
+            if res.back and not taken[res] and (Placed(src) and 1 or src and 2 or 3) == pass then Back(res, src) end
         end
     end
 
