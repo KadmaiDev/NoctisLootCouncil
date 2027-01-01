@@ -1,19 +1,22 @@
--- Best in slot, from the class guides on Wowhead and Icy Veins (Bis.lua): which items they call best,
--- and for whom. Each player's own choice whose is shown: one's, both's (the default) or none. With
--- both, an item is as good for a spec as the guide that rates it higher says, and that guide is named
--- unless they agree. Shown to everyone with the addon:
---  * on item tooltips, anywhere in the game: "Best in slot: Mage (Fire), Warlock", the ones best only
---    in some fights, just below the best, and best before raids. A tier token has its pieces' specs.
---  * in the pop-up, when a roll or council item is best for your class: for your spec if that's among
---    those it's best for. In gold, there and in the raid's loot window (RaidLoot.lua), when it's your
---    spec's best and you don't have it
---  * on the loot master's window's drops, and the council's: who it's best for, and by each
+-- Recommended items, from the class guides on Wowhead and Icy Veins (Bis.lua): which items they name for
+-- which specs. Said as one thing, "Recommended for Mage (Fire), Warlock", whether a guide calls the item
+-- best, best in some fights (the note says which) or just below the best: what's best changes with the
+-- fight, the rest of someone's gear and every patch, and nobody should pass on an upgrade over it. Only
+-- what's named for gearing up before raids is kept apart. (It was "best in slot" up to 1.9, and still is
+-- in these names.) Each player's own choice whose is shown: one's, both's (the default) or none. With
+-- both, a guide is named only when the other doesn't recommend the item to that spec. Shown to everyone
+-- with the addon:
+--  * on item tooltips, anywhere in the game. A tier token has its pieces' specs.
+--  * in the pop-up, when a roll or council item is recommended for your class: for your spec if that's
+--    among them. In gold, there and in the raid's loot window (RaidLoot.lua), when it's for your spec and
+--    you don't have it
+--  * on the loot master's window's drops, and the council's: who it's recommended for, and by each
 --    candidate whether that's them
 -- Your spec is your talents', unless you've picked which it's for (/nlc spec, or the settings): some
 -- raid in a spec that isn't the one they gather for. Each character's own choice, and as many specs
 -- as they like. What the council is told of your spec goes by it too.
--- /nlc bis wowhead, icy, both or none, for this account. How many best in slot pieces someone wears is
--- counted by Wowhead's list for everyone, whatever they've picked: the council compares those (Gear.lua).
+-- /nlc recommended wowhead, icy, both or none, for this account. How many recommended pieces someone wears
+-- is counted by Wowhead's list for everyone, whatever they've picked: the council compares those (Gear.lua).
 -- It's the guides' opinion, on the day they were gathered: it decides nothing.
 local ADDON, ns = ...
 if ns.disabled then return end
@@ -22,15 +25,15 @@ local L = ns.L
 local ipairs, pairs, type, tonumber, tostring, concat, sort = ipairs, pairs, type, tonumber, tostring, table.concat, table.sort
 local Plain = ns.Plain
 
--- How good an item is for a spec, best first.
+-- What's said of an item for a spec: recommended, or only before raids.
 local LEVELS = {
-    { how = "b", label = L["Best in slot"] },
-    { how = "s", label = L["Best in some fights"] },
-    { how = "g", label = L["Just below the best"] },
-    { how = "p", label = L["Best before raids"] },
+    { how = "r", label = L["Recommended"] },
+    { how = "p", label = L["Recommended before raids"] },
 }
 local RANK = {}
 for i, l in ipairs(LEVELS) do RANK[l.how] = i end
+-- How the lists have it, best first (Bis.lua). Never shown: only for which of our own specs a bid is for.
+local ORDER = { b = 1, s = 2, g = 3, p = 4 }
 
 -- Each spec's talent tab, 1 to 3: the lists are in the tabs' order, with two for Feral.
 local TAB, COUNT = {}, {} -- [spec number] = tab; [class] = how many specs it has
@@ -58,21 +61,21 @@ local GUIDES = {
     icy = { "Icy Veins", ns.BIS_ICY, ns.BIS_ICY_DATE },
 }
 
--- One guide's word on an item ID: { { spec = number, class, name, tab, how, note } }, by spec number;
--- empty if it doesn't name it.
+-- One guide's word on an item ID: { { spec = number, class, name, tab, how, order, note } }, by spec
+-- number; empty if it doesn't name it.
 local function Read(id, guide)
     local list = {}
     for part in (GUIDES[guide][2][id] or ""):gmatch("[^,]+") do
         local n, how, note = part:match("^(%d+)(%a)(.*)$")
         local spec = ns.BIS_SPECS[tonumber(n)]
-        list[#list + 1] = { spec = tonumber(n), class = spec[1], name = L[spec[3]], tab = TAB[tonumber(n)], how = how,
-            note = note ~= "" and L[note] or nil }
+        list[#list + 1] = { spec = tonumber(n), class = spec[1], name = L[spec[3]], tab = TAB[tonumber(n)],
+            how = how == "p" and "p" or "r", order = ORDER[how], note = note ~= "" and L[note] or nil }
     end
     return list
 end
 
 -- Both guides' together: for each spec the better of the two, with the guide's name if it's that
--- one's word only. Where they agree, a note (what it's best for) counts only if neither says best
+-- one's word only. Where they agree, a note (what it's for) counts only if neither recommends it
 -- without one.
 local function Merge(id)
     local list, by = Read(id, "wowhead"), {}
@@ -81,6 +84,7 @@ local function Merge(id)
         local old = by[e.spec]
         if old and old.how == e.how then
             old.guide = nil
+            if e.order < old.order then old.order = e.order end
             if not e.note then old.note = nil end
         elseif not old or RANK[e.how] < RANK[old.how] then
             e.guide = GUIDES.icy[1]
@@ -95,7 +99,7 @@ local function Merge(id)
     return list
 end
 
--- Who an item (its ID or link) is best for, by the guide given ("wowhead", "icy" or "both"), else by
+-- Who an item (its ID or link) is recommended for, by the guide given ("wowhead", "icy" or "both"), else by
 -- the one picked: entries as above, with guide = its name for what only one of the two says. nil if it's
 -- in none. For anything others are told or compare, always give the guide.
 local parsed = { wowhead = {}, icy = {}, both = {} }
@@ -109,7 +113,7 @@ local function Entries(item, guide)
 end
 function ns.Bis(item) return ns.BisOn() and Entries(item) or nil end
 
--- Which of these items (IDs) are best in slot for a spec, by class and talent tab: their IDs. Both
+-- Which of these items (IDs) are recommended for a spec, by class and talent tab: their IDs. Both
 -- kinds of Feral share a tab: the one with more. By Wowhead's list unless another is given: the council
 -- compares these, so they can't hang on what each raider has picked.
 function ns.BisAmong(ids, class, tab, guide)
@@ -119,7 +123,7 @@ function ns.BisAmong(ids, class, tab, guide)
             local these = {}
             for _, id in ipairs(ids) do
                 for _, e in ipairs(Entries(id, guide or "wowhead") or {}) do
-                    if e.spec == i and e.how == "b" then these[#these + 1] = id break end
+                    if e.spec == i and e.how == "r" then these[#these + 1] = id break end
                 end
             end
             if #these > #best then best = these end
@@ -152,7 +156,7 @@ function ns.MySpecs()
     return out
 end
 
--- The ones best in slot is for: { [spec number] = true }, and whether they were picked. Not picked,
+-- The ones items are recommended for: { [spec number] = true }, and whether they were picked. Not picked,
 -- they're the talents' (both kinds of Feral); nil if those can't be told either.
 function ns.BisSpecs()
     local me, picked, any = ns.NameKey(ns.PlayerName()), {}, false
@@ -220,15 +224,15 @@ local function Names(list)
     return concat(out, ", ")
 end
 
--- "Best in slot", or "Best in slot on Icy Veins" when only that guide says so.
+-- "Recommended", or "Recommended on Icy Veins" when only that guide says so.
 local function Label(how, guide)
     local label = LEVELS[RANK[how]].label
     return guide and L["%s on %s"]:format(label, guide) or label
 end
 
--- An item's lines, best first: { { label, names, how } }, what both guides say before what one does;
--- the levels to leave out can be given ({ p = true }). short: a line a level, whoever says so. Empty if
--- there's nothing to say.
+-- An item's lines: { { label, names, how } }, said as "label for names", what both guides say before
+-- what one does; the levels to leave out can be given ({ p = true }). short: a line a level, whoever says
+-- so. Empty if there's nothing to say.
 function ns.BisLines(item, without, short)
     local list, out = ns.Bis(item), {}
     for _, level in ipairs(list and LEVELS or {}) do
@@ -245,12 +249,11 @@ function ns.BisLines(item, without, short)
     return out
 end
 
--- The classes an item is best for, or best for in some fights, for a flag with little room:
--- "Mage, Warlock"; nil if none.
+-- The classes an item is recommended for, where there's little room: "Mage, Warlock"; nil if none.
 function ns.BisClasses(item)
     local out, seen = {}, {}
     for _, e in ipairs(ns.Bis(item) or {}) do
-        if (e.how == "b" or e.how == "s") and not seen[e.class] then
+        if e.how == "r" and not seen[e.class] then
             seen[e.class] = true
             out[#out + 1] = ClassLabel(e.class)
         end
@@ -258,7 +261,8 @@ function ns.BisClasses(item)
     return #out > 0 and concat(out, ", ") or nil
 end
 
--- The best of an item's entries that pass: { entry, ... }, all as good; nil if none does.
+-- The best of an item's entries that pass: { entry, ... }, all recommended, or all for before raids; nil
+-- if none does.
 local function Best(list, passes)
     local best
     for _, e in ipairs(list or {}) do
@@ -271,22 +275,22 @@ local function Best(list, passes)
 end
 
 -- The specs of these entries: "Fire, Frost", and the guide if it's only one's word, the same for all.
--- If it isn't the same, each says its own: "Fire, Frost on Icy Veins". short: without what it's best in
--- slot for ("for threat"), where there's little room.
+-- If it isn't the same, each says its own: "Fire, Frost on Icy Veins". short: without the notes ("for
+-- threat"), where there's little room.
 local function Said(list, short)
     local guide, same, names = list[1].guide, true, {}
     for _, e in ipairs(list) do same = same and e.guide == guide end
     for i, e in ipairs(list) do
-        local name = e.note and not (short and e.how == "b") and e.name .. " " .. e.note or e.name
+        local name = e.note and not short and e.name .. " " .. e.note or e.name
         names[i] = not same and e.guide and L["%s on %s"]:format(name, e.guide) or name
     end
     return concat(names, ", "), same and guide or nil
 end
 
--- How good an item is for someone: their class, and their talent tab if it's known. Returns how
--- (b, s, g or p), the specs it's that for, whether the spec is known to be theirs, and the guide if
--- it's only one's word; nil if it's nothing to them. Without their talents it's their class's best,
--- with the specs named.
+-- What an item is to someone: their class, and their talent tab if it's known. Returns how (r, or p
+-- before raids), the specs it's that for, whether the spec is known to be theirs, and the guide if it's
+-- only one's word; nil if it's nothing to them. Without their talents it's for their class, with the
+-- specs named.
 function ns.BisFor(item, class, tab)
     local best = Best(ns.Bis(item), function(e) return e.class == class and (tab == nil or e.tab == tab) end)
     if not best then return nil end
@@ -311,7 +315,7 @@ local function Have(id)
 end
 
 -- Of an item's best entries for our specs, those of the specs that don't have it yet; nil if we have it.
--- A tier token is had by a spec that has one of the pieces it's traded for: one as good for that very
+-- A tier token is had by a spec that has one of the pieces it's traded for: one recommended to that very
 -- spec, another spec's is no use to it. By the guide the entries are from, if one was given for them.
 local function Lacking(item, best, guide)
     local id = type(item) == "number" and item or ns.ItemID(item)
@@ -329,44 +333,42 @@ local function Lacking(item, best, guide)
     return #without > 0 and without or nil
 end
 
--- What an item is to us, for the pop-up, and whether it's our own spec's best: "Best in slot for
--- your spec (Fire)", "Best in slot on Icy Veins (Fire)" when only one guide says so, or for another of
--- our class's specs. nil if it's nothing to our class.
+-- What an item is to us, for the pop-up, and whether it's recommended for our own spec: "Recommended for
+-- your spec (Fire)", "Recommended on Icy Veins (Fire)" when only one guide says so, or for another of our
+-- class's specs. nil if it's nothing to our class.
 function ns.BisForMe(item)
     local class = MyClass()
     if not class then return nil end
     if ns.previewing and ns.BisOn() and ns.PreviewBis(item) then
         local _, names = ns.BisWanted(item)
-        return L["%s for your spec (%s)"]:format(Label("b"), names), true
+        return L["%s for your spec (%s)"]:format(Label("r"), names), true
     end
     local best = ForUs(item)
     if best then
         local how = best[1].how
         local names, guide = Said(Lacking(item, best) or best)
-        return (guide and "%s (%s)" or L["%s for your spec (%s)"]):format(Label(how, guide), names), how == "b" or how == "s"
+        return (guide and "%s (%s)" or L["%s for your spec (%s)"]):format(Label(how, guide), names), how == "r"
     end
     local how, names, _, guide = ns.BisFor(item, class)
     if how then return L["%s for %s (%s)"]:format(Label(how, guide), ClassLabel(class), names), false end
 end
 
--- What an item is to our own specs, for the gold: "bis" if it's their best and we don't have it, "some"
--- if that's in some fights only, "have" if it's either and we do; nil otherwise. And the specs' names, of
--- those still without it, if any is, and the guide if it's only one's word. For the raid's loot window,
--- so they're short.
+-- What an item is to our own specs, for the gold: "want" if it's recommended for one that doesn't have it,
+-- "have" if they do; nil otherwise. And the specs' names, of those still without it, if any is, and the
+-- guide if it's only one's word. For the raid's loot window, so they're short.
 function ns.BisWanted(item)
     if ns.previewing and ns.BisOn() and ns.PreviewBis(item) then
         local specs = ns.MySpecs()
-        return "bis", specs[1] and SpecNames(ns.BisSpecs() or { [specs[1].spec] = true }) or L["your spec"]
+        return "want", specs[1] and SpecNames(ns.BisSpecs() or { [specs[1].spec] = true }) or L["your spec"]
     end
     local best = ForUs(item)
-    local how = best and best[1].how
-    if how ~= "b" and how ~= "s" then return nil end
+    if not best or best[1].how ~= "r" then return nil end
     local lacking = Lacking(item, best)
-    return not lacking and "have" or how == "b" and "bis" or "some", Said(lacking or best, true)
+    return lacking and "want" or "have", Said(lacking or best, true)
 end
 
--- The talent tab the council is told is ours: the spec this item is best for, of those we picked (one that
--- hasn't got it yet, if any), else the talents' if it's one of them, else the first we picked; the talents'
+-- The talent tab the council is told is ours: the spec this item is best for by the list's own order, of
+-- those we picked (one that hasn't got it yet, if any), else the talents' if it's one of them, else the first we picked; the talents'
 -- if we haven't. By Wowhead's list, as the count that goes with it is, or Icy Veins' for an item Wowhead
 -- doesn't give any of them: never by whose we're shown, or that would change what the council sees.
 function ns.MyTab(item)
@@ -375,7 +377,12 @@ function ns.MyTab(item)
     if not picked then return tab end
     for _, guide in ipairs({ "wowhead", "icy" }) do
         local best = ForUs(item, guide)
-        if best then return (Lacking(item, best, guide) or best)[1].tab end
+        if best then
+            best = Lacking(item, best, guide) or best
+            local top = best[1]
+            for _, e in ipairs(best) do if e.order < top.order then top = e end end
+            return top.tab
+        end
     end
     local first
     for _, s in ipairs(ns.MySpecs()) do
@@ -387,11 +394,11 @@ function ns.MyTab(item)
     return first
 end
 
--- The same about a candidate, for the council: "Best in slot (Fire)".
+-- The same about a candidate, for the council: "Recommended (Fire)".
 function ns.BisMark(item, class, tab)
     local how, names, known, guide = ns.BisFor(item, class, tab)
     if not how or how == "p" then return nil end
-    return (known and "%s (%s)" or L["%s for %s"]):format(Label(how, guide), names), how
+    return (known and "%s (%s)" or L["%s for %s"]):format(Label(how, guide), names)
 end
 
 ---------------------------------------------------------------------------
@@ -404,8 +411,8 @@ local function AddLines(tip, id)
     if #lines == 0 then return end
     tip:AddLine(" ")
     for _, l in ipairs(lines) do
-        local c = (l[3] == "b" or l[3] == "s") and gold or dim
-        tip:AddLine(("%s: %s"):format(l[1], l[2]), c[1], c[2], c[3], true)
+        local c = l[3] == "r" and gold or dim
+        tip:AddLine(L["%s for %s"]:format(l[1], l[2]), c[1], c[2], c[3], true)
     end
 end
 
@@ -462,15 +469,15 @@ ns.Command("spec", function(text)
         ns.SetBisSpecs(keys)
     end
     local specs, picked = ns.BisSpecs()
-    ns.Say(picked and L["Best in slot is for %s, as you picked, whatever your talents are. The council is told that too when you bid. /nlc spec auto goes by your talents again."]:format(SpecNames(specs))
-        or specs and L["Best in slot is for your talents' spec: %s. /nlc spec <name> picks another, or several with commas."]:format(SpecNames(specs))
-        or L["Your talents can't be read, so best in slot is for your class. /nlc spec <name> picks a spec, or several with commas: %s."]:format(concat(names, ", ")))
-end, L["[auto|name, name]: the spec best in slot is for: your talents' (auto), or the ones you name"])
+    ns.Say(picked and L["Items are recommended for %s, as you picked, whatever your talents are. The council is told that too when you bid. /nlc spec auto goes by your talents again."]:format(SpecNames(specs))
+        or specs and L["Items are recommended for your talents' spec: %s. /nlc spec <name> picks another, or several with commas."]:format(SpecNames(specs))
+        or L["Your talents can't be read, so items are recommended for your class. /nlc spec <name> picks a spec, or several with commas: %s."]:format(concat(names, ", ")))
+end, L["[auto|name, name]: the spec items are recommended for: your talents' (auto), or the ones you name"])
 
 -- What each word picks; "on" is back to what was picked before it was turned off.
 local WORDS = { wowhead = "wowhead", icy = "icy", ["icy veins"] = "icy", icyveins = "icy", both = "both", none = "none", off = "none", on = "on" }
 
-ns.Command("bis", function(text)
+local function Recommended(text)
     local pick = WORDS[text:lower()]
     if pick or text == "" then
         if pick == "none" then
@@ -481,14 +488,14 @@ ns.Command("bis", function(text)
         end
         ns.BisChanged()
         local guide, w, i = ns.BisGuide(), GUIDES.wowhead, GUIDES.icy
-        ns.Say(guide == "none" and L["Best in slot is hidden. /nlc bis both, wowhead or icy shows it."]
-            or guide == "both" and L["Best in slot is shown on item tooltips, the loot pop-up and the loot windows, from the class guides on %s (%s) and %s (%s). It says which when only one of them calls an item that. /nlc bis wowhead or icy shows one guide's, /nlc bis none hides it, /nlc bis <item> looks one up."]:format(w[1], w[3], i[1], i[3])
-            or L["Best in slot is shown on item tooltips, the loot pop-up and the loot windows, from the class guides on %s (%s). /nlc bis both shows both guides', /nlc bis none hides it, /nlc bis <item> looks one up."]:format(GUIDES[guide][1], GUIDES[guide][3]))
+        ns.Say(guide == "none" and L["Recommended items aren't marked. /nlc recommended both, wowhead or icy marks them."]
+            or guide == "both" and L["Recommended items are marked on tooltips, the loot pop-up and the loot windows, from the class guides on %s (%s) and %s (%s). It says which when only one of them recommends an item. /nlc recommended wowhead or icy goes by one guide, /nlc recommended none marks nothing, /nlc recommended <item> looks one up."]:format(w[1], w[3], i[1], i[3])
+            or L["Recommended items are marked on tooltips, the loot pop-up and the loot windows, from the class guides on %s (%s). /nlc recommended both goes by both guides, /nlc recommended none marks nothing, /nlc recommended <item> looks one up."]:format(GUIDES[guide][1], GUIDES[guide][3]))
         local have = guide ~= "none" and ns.BisWorn("player", nil, guide)
         if have then
             local names = {}
             for i, id in ipairs(have) do names[i] = LinkOf(id) end
-            ns.Say(L["Best in slot for your spec that you're wearing: %d%s"]:format(#have, #have > 0 and " (" .. concat(names, ", ") .. ")" or ""))
+            ns.Say(L["Recommended for your spec that you're wearing: %d%s"]:format(#have, #have > 0 and " (" .. concat(names, ", ") .. ")" or ""))
         end
         return
     end
@@ -497,10 +504,12 @@ ns.Command("bis", function(text)
     local lines = id and ns.BisLines(id) or {}
     if #lines == 0 then
         local guide = ns.BisGuide()
-        ns.Say(guide == "none" and L["Best in slot is hidden. /nlc bis both, wowhead or icy shows it."]
-            or guide == "both" and L["No guide names that item (shift-click it, or type its ID)."]
-            or L["%s doesn't name that item (shift-click it, or type its ID). /nlc bis both looks in both guides."]:format(GUIDES[guide][1]))
+        ns.Say(guide == "none" and L["Recommended items aren't marked. /nlc recommended both, wowhead or icy marks them."]
+            or guide == "both" and L["No guide names that item (shift-click it, or type its ID). It can still be an upgrade for you: the guides don't know what you wear."]
+            or L["%s doesn't name that item (shift-click it, or type its ID). /nlc recommended both looks in both guides."]:format(GUIDES[guide][1]))
         return
     end
-    for _, l in ipairs(lines) do ns.Say(("%s: %s"):format(l[1], l[2])) end
-end, L["[both|wowhead|icy|none|item]: whose best in slot is shown on tooltips and in the loot windows, or who an item is best for"])
+    for _, l in ipairs(lines) do ns.Say(L["%s for %s"]:format(l[1], l[2])) end
+end
+ns.Command("recommended", Recommended, L["[both|wowhead|icy|none|item]: whose guides' recommended items are marked on tooltips and in the loot windows, or who an item is recommended for"])
+ns.Command("bis", Recommended) -- as it was called up to 1.9

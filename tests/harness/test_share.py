@@ -68,7 +68,7 @@ async def test_only_another_officer_runs_the_companion(guild, running, realm):
     r.give(HELM, r.bran)
     r.give(HELM, r.bran)
     r.lm.type("/nlc start " + SASH)
-    r.ilsa.check("BIS")
+    r.ilsa.check("Long-term upgrade")
     r.ilsa.set_text("NoctisLootCouncilPopupNote", "first upgrade in weeks")
     r.ilsa.click("Main spec")
     r.vespera.click("Main spec")

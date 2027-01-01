@@ -226,7 +226,7 @@ test("raid loot: not for the loot master, nor with it off; /nlc drops show opens
     wow.type("/nlc drops show")
 end)
 
-test("raid loot: best in slot for our spec, and not had, is in gold on top, in the pop-up too", function()
+test("raid loot: recommended for our spec, and not had, is in gold on top, in the pop-up too", function()
     local ns = raid("WARLOCK", { 31, 20, 0 })
     report("Seren Vale", BOOTS)
     report("Seren Vale", SHAWL)
@@ -234,7 +234,7 @@ test("raid loot: best in slot for our spec, and not had, is in gold on top, in t
     eq(top.drop.id, 279484)
     assert(top.tag:IsShown() and top.gold:IsShown())
     eq(top.tag.label.shadow[4], 0, "dark letters without a dark shadow")
-    eq(top.best:GetText(), "Best in slot for Affliction · Wowhead")
+    eq(top.best:GetText(), "Recommended for Affliction · Wowhead")
     eq(top.fill.colour[1], 0.17)
     assert(not rows()[2].tag:IsShown())
     eq(rows()[2].best:GetText(), "")
@@ -242,21 +242,21 @@ test("raid loot: best in slot for our spec, and not had, is in gold on top, in t
     eq(rows()[1].bar.full.colour[3], 1, "its time in white, apart from the gold frame")
     eq(rows()[2].bar.full.colour[3], 0)
     assert(NoctisLootCouncilPopup.gold:IsShown())
-    eq(NoctisLootCouncilPopup.bis:GetText(), "Best in slot on Wowhead (Affliction)")
+    eq(NoctisLootCouncilPopup.bis:GetText(), "Recommended on Wowhead (Affliction)")
     -- Once we have it, worn, in our bags or in the bank, there's nothing to shout about.
     wow.message("Seren Vale", "RAID", "E", 7, "")
     wow.owned[279484] = { bags = 0, bank = 1 }
     ns.DropsChanged()
     eq(rows()[1].drop.id, 280003, "in the order they dropped")
     assert(not rows()[2].tag:IsShown())
-    eq(rows()[2].best:GetText(), "Best in slot for Affliction: you have it · Wowhead")
+    eq(rows()[2].best:GetText(), "Recommended for Affliction: you have it · Wowhead")
     wow.message("Seren Vale", "RAID", "S", 8, SHAWL, "roll", 30, "")
     assert(not NoctisLootCouncilPopup.gold:IsShown())
-    eq(NoctisLootCouncilPopup.bis:GetText(), "Best in slot on Wowhead (Affliction): you have it")
-    -- Hidden with the rest of best in slot.
+    eq(NoctisLootCouncilPopup.bis:GetText(), "Recommended on Wowhead (Affliction): you have it")
+    -- Hidden with the rest of what's recommended.
     wow.owned = {}
     ns.PopupClose()
-    wow.type("/nlc bis off")
+    wow.type("/nlc recommended none")
     for _, r in ipairs(rows()) do assert(not r.tag:IsShown() and r.best:GetText() == "") end
 end)
 
@@ -270,7 +270,7 @@ test("raid loot: a tier token is had once one of its pieces for our spec is", fu
     wow.owned[280450] = 1
     ns.DropsChanged()
     assert(not rows()[1].tag:IsShown())
-    eq(rows()[1].best:GetText(), "Best in slot for Arcane: you have it")
+    eq(rows()[1].best:GetText(), "Recommended for Arcane: you have it")
 end)
 
 test("spec: by the talents until one is picked, and then by that, for this character", function()
@@ -281,7 +281,7 @@ test("spec: by the talents until one is picked, and then by that, for this chara
     assert(printed():find("your talents' spec: Destruction", 1, true), printed())
     wow.type("/nlc spec affl")
     assert(rows()[1].tag:IsShown(), "at once")
-    assert(printed():find("Best in slot is for Affliction, as you picked", 1, true), printed())
+    assert(printed():find("Items are recommended for Affliction, as you picked", 1, true), printed())
     wow.type("/nlc spec destruction, affliction")
     eq(table.concat(ns.db.bisSpecs["kadmai moonwhisper"], ","), "destruction,affliction")
     assert(rows()[1].tag:IsShown())

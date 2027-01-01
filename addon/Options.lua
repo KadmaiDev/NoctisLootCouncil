@@ -317,14 +317,14 @@ local function BuildCouncil()
     p.all = Choice(p, OnOff(),
         function() return ns.CouncilAll() and "on" or "off" end,
         function(v) ns.RunQuietly("councilall", v) end)
-    p.scores = Choice(p, { { "both", L["Both"] }, { "score", L["Gear score"] }, { "count", L["BiS count"] }, { "none", L["None"] } },
+    p.scores = Choice(p, { { "both", L["Both"] }, { "score", L["Gear score"] }, { "count", L["Recommended"] }, { "none", L["None"] } },
         function()
             if ns.GearScoresOn() then return ns.BisCountsOn() and "both" or "score" end
             return ns.BisCountsOn() and "count" or "none"
         end,
         function(v)
             ns.RunQuietly("gearscore", (v == "both" or v == "score") and "on" or "off")
-            ns.RunQuietly("biscount", (v == "both" or v == "count") and "on" or "off")
+            ns.RunQuietly("reccount", (v == "both" or v == "count") and "on" or "off")
         end)
     p.widgets = { p.source, p.input, p.add, p.reread, p.multi, p.all, p.scores }
     p.Fill = function(lay)
@@ -384,7 +384,7 @@ local function BuildCouncil()
         lay.Next()
         lay.Setting(L["Candidates each may vote for"], L["One each, or as many as they like: the most votes still wins. On items you run as loot master."], p.multi)
         lay.Next()
-        lay.Setting(L["Candidates' gear"], L["What the council sees beside the pieces it would replace: a gear score (the average item level of everything they wear) and how many pieces they already have that are best in slot for their spec. On items you run as loot master."], p.scores)
+        lay.Setting(L["Candidates' gear"], L["What the council sees beside the pieces it would replace: a gear score (the average item level of everything they wear) and how many of those pieces the guides recommend for their spec. On items you run as loot master."], p.scores)
         lay.Next()
         lay.Note(p.note(2), L["A council member who's a candidate for an item doesn't vote on it. Votes need a reason, from the guild's rules."])
     end
@@ -564,19 +564,19 @@ local function BuildLoot()
     p.drops = Choice(p, OnOff(), function() return ns.RaidLootOn() and "on" or "off" end,
         function(v) ns.RunQuietly("drops", v) end)
     p.bis = Choice(p, { { "none", L["None"] }, { "wowhead", "Wowhead" }, { "icy", "Icy Veins" }, { "both", L["Both"] } },
-        ns.BisGuide, function(v) ns.RunQuietly("bis", v) end)
+        ns.BisGuide, function(v) ns.RunQuietly("recommended", v) end)
     p.widgets = { p.popup, p.drops, p.bis }
     p.Fill = function(lay)
         lay.Setting(L["Loot pop-up"], L["Main spec, Off spec or Pass, when a roll or council item starts. Without it, type /roll (main spec) or /roll 99 (off spec)."], p.popup)
         lay.Next()
-        lay.Setting(L["Raid's loot window"], L["Opens when anyone with the addon loots a boss: what dropped, what's being rolled and who won. Your best in slot is in gold if you don't have it. Not while you're loot master, who has a window of their own. /nlc drops show opens it any time."], p.drops)
+        lay.Setting(L["Raid's loot window"], L["Opens when anyone with the addon loots a boss: what dropped, what's being rolled and who won. What's recommended for your spec is in gold if you don't have it. Not while you're loot master, who has a window of their own. /nlc drops show opens it any time."], p.drops)
         lay.Next()
-        lay.Setting(L["Show best in slot"], L["Whose class guides to go by: what they call best, and for which specs, is marked on item tooltips, the loot pop-up and the loot windows. With both, it says which guide when only one calls an item that. Tier tokens count as their pieces."], p.bis)
+        lay.Setting(L["Show recommended items"], L["Whose class guides to go by, on item tooltips, the loot pop-up and the loot windows. With both, it says which when only one recommends an item. What isn't marked can still be an upgrade for you."], p.bis)
         lay.Next()
         local picked, own = ns.BisSpecs()
         local specs, now = ns.MySpecs(), {}
         for _, s in ipairs(specs) do if picked and picked[s.spec] then now[#now + 1] = s.name end end
-        lay.Setting(L["Your spec, for best in slot"], own and L["Best in slot is for what's ticked, whatever your talents are. The council is told that spec too when you bid."]
+        lay.Setting(L["Your spec, for recommended items"], own and L["Items are recommended for what's ticked, whatever your talents are. The council is told that spec too when you bid."]
             or picked and L["Goes by your talents (now %s). If you gather for another spec than the one you raid in, tick it, or several."]:format(concat(now, ", "))
             or L["Your talents can't be read yet, so nothing is marked as yours. Tick your spec, or several."])
         local chips = { p.pool:Get(L["From my talents"], not own, function() ns.SetBisSpecs({}) end) }

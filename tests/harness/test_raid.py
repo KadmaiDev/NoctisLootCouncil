@@ -81,7 +81,7 @@ def test_council_bids_go_only_to_the_council_and_a_clear_vote_awards(realm):
     r = realm
     council_night(r)
     # Raiders bid from the pop-up: tags and a note for council items.
-    r.ilsa.check("BIS")
+    r.ilsa.check("Long-term upgrade")
     r.ilsa.set_text("NoctisLootCouncilPopupNote", "first upgrade in weeks")
     r.ilsa.click("Main spec")
     r.vespera.click("Main spec")
@@ -101,7 +101,7 @@ def test_council_bids_go_only_to_the_council_and_a_clear_vote_awards(realm):
     r.wait(2)
     assert f"Ilsa Marrow wins {SASH}" in r.said()
     [award] = r.lm.query("ns.db.log")
-    assert (award["who"], award["how"], award["tags"]) == ("Ilsa Marrow", "council", "BIS")
+    assert (award["who"], award["how"], award["tags"]) == ("Ilsa Marrow", "council", "Long-term upgrade")
     assert award["note"].startswith("council vote, 2 of 3: biggest upgrade;")
     assert "first upgrade in weeks" in award["note"]
     # The councillors' windows show the result too.

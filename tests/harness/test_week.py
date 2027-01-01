@@ -43,7 +43,7 @@ async def test_week_one(guild, running, realm):
     # The sash goes to the council, as Discord decided.
     r.lm.type("/nlc start " + SASH)
     assert "Council item:" in r.said()
-    r.ilsa.check("BIS")
+    r.ilsa.check("Long-term upgrade")
     r.ilsa.click("Main spec")
     r.vespera.click("Main spec")
     r.wait(31)
@@ -87,7 +87,7 @@ async def test_week_one(guild, running, realm):
     cloak_post = await guild.wait_until(lambda: guild.channel("loot-officers").find("NEW IN OUR RAID"),
                                         what="the new item's post")
     assert "Cloak of the Shrouded Mists" in cloak_post.text and "Back · Cloth" in cloak_post.text
-    assert store.item_state(18000).first_award.tags == "BIS"
+    assert store.item_state(18000).first_award.tags == "Long-term upgrade"
 
     # The officers make the cloak a council item; the companion brings it into the game.
     await decide(guild, 17109, "Council", "Tanks first")

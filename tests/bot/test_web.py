@@ -345,7 +345,7 @@ async def test_a_priority_set_in_game_is_shown_until_an_officer_sets_one(page):
     assert row["priority"] == row["own_priority"] == "Healers"
 
 
-async def test_each_item_says_which_specs_the_guides_call_it_best_for(page):
+async def test_each_item_says_which_specs_the_guides_recommend_it_for(page):
     page.store.add_item(278426, "Gloomrunner's Ring", quality=4)
     r = await page.get("/loot/api/items", headers=as_(OFFICERS[0]))
     data = await r.json()

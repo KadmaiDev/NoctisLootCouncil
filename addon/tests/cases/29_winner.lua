@@ -129,7 +129,7 @@ test("winner: a second main spec for one who had won before it; a council's stay
     wow.type("/nlc winner " .. BOOTS .. " Bran Holloway")
     wow.type("/nlc winner " .. BOOTS .. " Tarnia Moonwhisper")
     eq(ns.db.log[1].how, "ms", "the sash came later")
-    ns.db.log[2] = { id = 18000, link = SASH, who = "Vespera Ashward", at = time(), how = "council", tags = "BIS", note = "council vote, 3 of 4; bid: BIS" }
+    ns.db.log[2] = { id = 18000, link = SASH, who = "Vespera Ashward", at = time(), how = "council", tags = "Long-term upgrade", note = "council vote, 3 of 4; bid: Long-term upgrade" }
     wow.type("/nlc winner " .. SASH .. " Bran Holloway")
     local e = ns.db.log[2]
     eq(e.how, "council")

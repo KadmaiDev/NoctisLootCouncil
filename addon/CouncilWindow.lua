@@ -1,7 +1,7 @@
 -- The council window: what the council sees while it decides a council item (the mockup's
 -- "What the council sees"). Main-spec bids are the candidates; under each, the tags and note
--- from their pop-up, and whether a guide calls the item best for them. Columns: what they wear now
--- (both rings, both trinkets), their gear score and how many best in slot pieces they have, unless the loot master has those off, what they've won before
+-- from their pop-up, and whether a guide recommends the item for them. Columns: what they wear now
+-- (both rings, both trinkets), their gear score and how many recommended pieces they have, unless the loot master has those off, what they've won before
 -- tonight (from this addon's own loot log) and the votes. Once voting starts, a line under each
 -- candidate says who voted for them and why, as the votes come in, whether or not you've voted
 -- yourself. Off-spec bids are listed below.
@@ -26,9 +26,10 @@ local VOTE_H = 54                               -- a row's from the vote on, wit
                                                 -- All at once, so no Vote button moves as votes come in
 local TABLE_Y = -ns.HEADER - 96                 -- the candidates' table, from the window's top
 local COLS = { name = 10, wears = 190, earlier = 574, votes = 736, button = 772 } -- from the table's left
-local NUMBER_W = 46                             -- the gear score's column and the best in slot count's, left of
+local NUMBER_W = 46                             -- the gear score's column and the recommended count's, left of
                                                 -- `earlier`, each only when it's shown; what they wear has the rest
-local BIS_H = 18                                -- the line saying who it's best in slot for, when there is one
+local BIS_H = 18                                -- the line saying who it's recommended for, when there is one
+local BIS_MOST = 140                            -- and the most letters that fit in it
 
 local frame, rows = nil, {}
 local tick = 0
@@ -143,7 +144,7 @@ local function VotersTip(self)
     tip:Show()
 end
 
--- A candidate's gear score or best in slot count under the mouse: what it is.
+-- A candidate's gear score or recommended count under the mouse: what it is.
 local function NumberTip(self, title, text)
     local tip = GameTooltip
     if not tip then return end
@@ -160,11 +161,11 @@ end
 local function CountTip(self)
     local b = self.row.bid
     if b and b.have then
-        NumberTip(self, L["Best in slot pieces: %d"]:format(b.have), L["How many of the pieces they have on Wowhead's guides call best in slot for their spec (%s)."]:format(ns.BIS_DATE))
+        NumberTip(self, L["Recommended pieces: %d"]:format(b.have), L["How many of the pieces they have on are recommended for their spec by Wowhead's guides (%s)."]:format(ns.BIS_DATE))
     end
 end
 
--- The columns for this session: the gear score, the best in slot count, both or neither, and what's
+-- The columns for this session: the gear score, the recommended count, both or neither, and what's
 -- left for what they wear now.
 local function Columns(scores, counts)
     local shape = (scores and "g" or "") .. (counts and "c" or "")
@@ -188,7 +189,7 @@ local function Columns(scores, counts)
     frame.wearsW = x - COLS.wears - 10
 end
 
--- The council's line and the table, lower when there's a line about best in slot above them.
+-- The council's line and the table, lower when there's a line about who it's recommended for above them.
 local function Place(down)
     if frame.down == down then return end
     frame.down = down
@@ -208,13 +209,16 @@ local function Refresh()
     frame.priority:SetText(item and item.note or "")
     frame.phase:SetText(PhaseText(s))
     frame.council:SetText(CouncilLine(s))
-    -- Who it's best in slot for, by any guide that's shown: there's no room to say whose. The item's
+    -- Who it's recommended for, by any guide that's shown: there's no room to say whose. The item's
     -- tooltip does, and has the rest.
-    local best = ns.BisLines(s.id or s.link, { g = true, p = true }, true)
-    local texts = {}
-    for i, l in ipairs(best) do texts[i] = ("%s: %s"):format(l[1], l[2]) end
-    frame.bis:SetText(concat(texts, "   "))
-    Place(#best > 0 and BIS_H or 0)
+    local best = ns.BisLines(s.id or s.link, { p = true }, true)[1]
+    local text = best and L["%s for %s"]:format(best[1], best[2]) or ""
+    -- Too long with the specs (half the raid's, for some rings): just the classes.
+    if #(text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) > BIS_MOST then
+        text = L["%s for %s"]:format(best[1], ns.BisClasses(s.id or s.link))
+    end
+    frame.bis:SetText(text)
+    Place(best and BIS_H or 0)
     Columns(s.scores or false, s.counts and ns.BisOn() or false)
     local counts = ns.Tally(s)
     local me = Me()
@@ -281,8 +285,8 @@ local function Refresh()
             end
             local class = b.class
             if now and now.unit and UnitClass then class = select(2, UnitClass(now.unit)) end
-            local mark, how = ns.BisMark(s.id or s.link, ns.Plain(class) and class or nil, b.tab)
-            if mark then table.insert(said, 1, (how == "g" and "%s" or "|cffffd100%s|r"):format(mark)) end
+            local mark = ns.BisMark(s.id or s.link, ns.Plain(class) and class or nil, b.tab)
+            if mark then table.insert(said, 1, ("|cffffd100%s|r"):format(mark)) end
             row.said:SetText(#said > 0 and concat(said, "  ") or L["no note"])
             local votes = s.phase ~= "bids" and ns.VotesFor(s, b.key) or {}
             row.voters:SetText(VotersLine(s, votes))
@@ -454,7 +458,7 @@ local function CreateWindow()
     f.table = tbl
     Place(0)
     local heads = { { COLS.name, L["CANDIDATE"] }, { COLS.wears, L["WEARS NOW"] },
-        { COLS.earlier, L["GEAR"], "scoreHead" }, { COLS.earlier, L["BIS"], "haveHead" }, { COLS.earlier, L["BEFORE TONIGHT"] }, { COLS.votes, L["VOTES"] } }
+        { COLS.earlier, L["GEAR"], "scoreHead" }, { COLS.earlier, L["GUIDE"], "haveHead" }, { COLS.earlier, L["BEFORE TONIGHT"] }, { COLS.votes, L["VOTES"] } }
     for _, h in ipairs(heads) do
         local fs = ns.Label(tbl, "GameFontDisableSmall", ns.C.faint)
         fs:SetPoint("LEFT", tbl, "TOPLEFT", h[1], -13)

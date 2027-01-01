@@ -82,8 +82,8 @@ end)
 
 test("a tag is lit while it's ticked, and a button can be the one to press", function()
     local ns = start()
-    local chip = ns.Chip(UIParent, "BIS")
-    eq(chip.label:GetText(), "BIS")
+    local chip = ns.Chip(UIParent, "Big upgrade")
+    eq(chip.label:GetText(), "Big upgrade")
     local idle = chip.fill.colour[1]
     chip:SetChecked(true)
     assert(chip:GetChecked() and chip.fill.colour[1] ~= idle, "lit")

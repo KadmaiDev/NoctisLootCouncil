@@ -30,7 +30,7 @@ DEFAULT_COLOUR = 0x4A55C9
 ROLL_ORDER_TEXT = "Main spec, then second main spec, then off spec."
 SUGGESTERS_SHOWN = 15  # names on the officer post; the rest are "and N more"
 # The addon's note on a council award: how it was decided, then the winner's bid. A vote win
-# carries the reasons its voters ticked: 'council vote, 3 of 4: biggest upgrade; bid: BIS "..."'.
+# carries the reasons its voters ticked: 'council vote, 3 of 4: biggest upgrade; bid: Big upgrade "..."'.
 COUNCIL_VOTE = re.compile(r"council vote, (\d+) of (\d+)(?:: (.+))?")
 BID_SEP = "; bid: "
 # Where an item was found before it dropped for us (items.origin).

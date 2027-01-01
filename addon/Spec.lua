@@ -1,5 +1,5 @@
--- Which talent tab a player has most points in, theirs or someone's being inspected: whose spec a
--- best in slot list is for. From the owner's Alts Forever (Talents.lua), checked in game there:
+-- Which talent tab a player has most points in, theirs or someone's being inspected: whose spec
+-- recommended items are for. From the owner's Alts Forever (Talents.lua), checked in game there:
 -- Forever's talents run on retail's trait system. Class talents are the trait config of type
 -- CamelotCombat (4), one tree for all three tabs. The tabs sit side by side, so a talent's tab comes
 -- from its column (posX): columns are 600 apart within a tab and about 2200 apart between tabs.

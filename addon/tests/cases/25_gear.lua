@@ -71,7 +71,7 @@ end)
 test("a bid from the pop-up carries both rings, the gear score and the spec", function()
     raider()
     starts("", "g")
-    eq(NoctisLootCouncilPopup.info:GetText(), "Also sent: what you wear, your gear score.")
+    eq(NoctisLootCouncilPopup.info:GetText(), "Also sent: your gear, gear score.")
     NoctisLootCouncilPopup.ms:Click()
     local b = wow.messages("B")[1]
     eq(b[7], "18501,18502")
@@ -82,7 +82,7 @@ end)
 test("with gear scores off, a raider's isn't sent", function()
     raider()
     starts()
-    eq(NoctisLootCouncilPopup.info:GetText(), "Also sent: what you wear.")
+    eq(NoctisLootCouncilPopup.info:GetText(), "Also sent: your gear.")
     NoctisLootCouncilPopup.ms:Click()
     local b = wow.messages("B")[1]
     eq(b[7], "18501,18502")
@@ -132,11 +132,11 @@ test("the council window shows both rings of someone who rolled with the addon, 
     local ns = lootMaster(Bidder(), { "Odo", "Fenwick", rank = "Raider", class = "MAGE" })
     ns.StartItem(18500, RING, "council")
     local sid = ns.CouncilSession().sid
-    wow.message("Ilsa Marrow", "WHISPER", "G", sid, "18501,18502", "61.2", "1", "4")
+    wow.message("Ilsa Marrow", "WHISPER", "G", sid, "18501,18502", "61.2", "1", "", "4")
     eq(rowOf("Ilsa Marrow"), nil, "gear alone is no bid")
     wow.roll("Ilsa Marrow", 40)
     wow.roll("Odo Fenwick", 50)
-    wow.message("Odo Fenwick", "WHISPER", "G", sid, "0,18502", "59.1", "2", "0")
+    wow.message("Odo Fenwick", "WHISPER", "G", sid, "0,18502", "59.1", "2", "", "0")
     local ilsa, odo = rowOf("Ilsa Marrow"), rowOf("Odo Fenwick")
     eq(ilsa.worn[1].id, 18501)
     eq(ilsa.worn[2].id, 18502)
@@ -235,7 +235,7 @@ test("/nlc gearscore off: the start says so, none are shown, and nobody is inspe
     local ns = lootMaster(Bidder())
     ns.StartItem(18500, RING, "council")
     eq(wow.messages("S")[1][11], "gc")
-    wow.type("/nlc biscount off")
+    wow.type("/nlc reccount off")
     assert(NoctisLootCouncilCouncil.scoreHead:IsShown())
     wow.type("/nlc cancel")
     wow.type("/nlc gearscore off")
@@ -253,24 +253,25 @@ test("/nlc gearscore off: the start says so, none are shown, and nobody is inspe
     eq(ns.db.gearScoreOff, nil)
 end)
 
-test("best in slot count: what we wear that's best for our own spec goes with a bid", function()
+test("recommended count: what we wear that's recommended for our own spec goes with a bid", function()
     local ns = raider()
     wow.player.class, wow.player.talents = "WARLOCK", { 40, 11, 0 }
     wow.gear = { [1] = SHAWL, [11] = GLOOM, [12] = BANDS[1] } -- the ring is a Hunter's
     starts("", "gc")
-    eq(NoctisLootCouncilPopup.info:GetText(), "Also sent: what you wear, your gear score, your BiS count.")
+    eq(NoctisLootCouncilPopup.info:GetText(), "Also sent: your gear, gear score, recommended pieces.")
     NoctisLootCouncilPopup.ms:Click()
-    eq(wow.messages("B")[1][10], "1")
+    eq(wow.messages("B")[1][11], "1")
+    eq(wow.messages("B")[1][10], "", "1.9's council counts another way, and looks for itself")
     -- The same whichever guide they go by, or none: the council compares these. Not for a spec that
     -- can't be told.
     for _, guide in ipairs({ "icy", "wowhead", "none" }) do
-        wow.type("/nlc bis " .. guide)
+        wow.type("/nlc recommended " .. guide)
         eq(#ns.BisWorn("player"), 1, guide)
     end
-    wow.type("/nlc bis both")
+    wow.type("/nlc recommended both")
     clearPrinted()
-    wow.type("/nlc bis")
-    assert(plain(printed()):find("Best in slot for your spec that you're wearing: 1 (", 1, true), printed())
+    wow.type("/nlc recommended")
+    assert(plain(printed()):find("Recommended for your spec that you're wearing: 1 (", 1, true), printed())
     wow.player.talents = { 0, 0, 51 }
     eq(#ns.BisWorn("player"), 0, "nothing for Destruction")
     wow.player.talents = nil
@@ -278,7 +279,7 @@ test("best in slot count: what we wear that's best for our own spec goes with a 
 end)
 
 -- A bid by someone who picked several specs is for the one the item is best for. Which that is, and so
--- the count, mustn't hang on whose best in slot they're shown.
+-- the count, mustn't hang on whose recommendations they're shown.
 local function bidsBy(class, talents, specs, gear, item, owned)
     local said = {}
     for _, guide in ipairs({ "both", "wowhead", "icy", "none" }) do
@@ -288,19 +289,19 @@ local function bidsBy(class, talents, specs, gear, item, owned)
             wow.gear = gear
             for id in pairs(owned or {}) do wow.owned[id] = { bags = 1, bank = 0 } end
             wow.type("/nlc spec " .. specs)
-            wow.type("/nlc bis " .. before)
-            wow.type("/nlc bis " .. guide)
+            wow.type("/nlc recommended " .. before)
+            wow.type("/nlc recommended " .. guide)
             wow.message("Seren Vale", "RAID", "S", 201, item, "council", 30, "Seren Vale", "Seren Vale,Doran Pike", wow.link(item, "Something", 4), "k", "", "gc")
             NoctisLootCouncilPopup.ms:Click()
             local b = wow.messages("B")[1]
-            said[#said + 1] = b[9] .. ":" .. b[10]
+            said[#said + 1] = b[9] .. ":" .. b[11]
             eq(said[#said], said[1], "with " .. guide .. " after " .. before)
         end
     end
     return said[1]
 end
 
-test("best in slot count: a bid's spec and count are the same whichever guide is shown", function()
+test("recommended count: a bid's spec and count are the same whichever guide is shown", function()
     -- 279484 is Affliction's best on Wowhead, and not on Icy Veins at all; 14153 is best for Affliction.
     eq(bidsBy("WARLOCK", { 0, 0, 51 }, "affliction, destruction", { [5] = wow.link(14153, "Robe of the Void", 4) }, 279484), "1:1")
     -- 280908 is on Icy Veins alone, for Protection: that's who it's for, as Wowhead has no other idea.
@@ -310,13 +311,13 @@ test("best in slot count: a bid's spec and count are the same whichever guide is
     eq(bidsBy("PALADIN", { 0, 51, 0 }, "protection, retribution", { [11] = BANDS[1] }, 279025, { [280941] = true }), "3:0")
 end)
 
-test("best in slot count: the kind of Feral with more of them", function()
+test("recommended count: the kind of Feral with more of them", function()
     local ns = start()
     local bear, cat = {}, {}
-    wow.type("/nlc bis wowhead")
+    wow.type("/nlc recommended wowhead")
     for id in pairs(ns.BIS_ITEMS) do
         local is = {}
-        for _, e in ipairs(ns.Bis(id) or {}) do if e.how == "b" then is[e.name] = true end end
+        for _, e in ipairs(ns.Bis(id) or {}) do if e.how == "r" then is[e.name] = true end end
         if is["Feral bear"] and not is["Feral cat"] then bear[#bear + 1] = id end
         if is["Feral cat"] and not is["Feral bear"] then cat[#cat + 1] = id end
     end
@@ -324,14 +325,14 @@ test("best in slot count: the kind of Feral with more of them", function()
     eq(#ns.BisAmong({ bear[1], bear[2], bear[3], cat[1] }, "DRUID", 2), 3)
 end)
 
-test("best in slot count: in the council window, from their addon or by inspecting, and off when the loot master says", function()
+test("recommended count: in the council window, from their addon or by inspecting, and off when the loot master says", function()
     local ilsa = Bidder({ gear = { [1] = SHAWL, [11] = BANDS[1], [12] = BANDS[2] } })
     local ns = lootMaster(ilsa, { "Vespera", "Ashward", rank = "Raider", class = "PALADIN" }, { "Odo", "Fenwick", rank = "Raider", class = "MAGE", gear = { [11] = BANDS[1] } })
     wow.levels[279484] = 70
     ns.StartItem(18500, RING, "council")
     wow.roll("Ilsa Marrow", 40)
     wow.roll("Odo Fenwick", 30) -- talents the game won't show
-    wow.message("Vespera Ashward", "WHISPER", "B", ns.CouncilSession().sid, "ms", "", "", "", "0,0", "61.2", "2", "7")
+    wow.message("Vespera Ashward", "WHISPER", "B", ns.CouncilSession().sid, "ms", "", "", "", "0,0", "61.2", "2", "", "7")
     eq(rowOf("Vespera Ashward").have:GetText(), "7")
     eq(rowOf("Ilsa Marrow").have:GetText(), "-")
     wow.wait(10)
@@ -339,16 +340,40 @@ test("best in slot count: in the council window, from their addon or by inspecti
     eq(rowOf("Odo Fenwick").have:GetText(), "-")
     assert(NoctisLootCouncilCouncil.haveHead:IsShown())
     rowOf("Vespera Ashward").haveTip.scripts.OnEnter(rowOf("Vespera Ashward").haveTip)
-    eq(GameTooltip.tipLines[1][1], "Best in slot pieces: 7")
+    eq(GameTooltip.tipLines[1][1], "Recommended pieces: 7")
     local narrow = NoctisLootCouncilCouncil.wearsW
     wow.type("/nlc cancel")
-    wow.type("/nlc biscount off")
+    wow.type("/nlc reccount off")
     ns.StartItem(18500, RING, "council")
     eq(wow.messages("S")[2][11], "g")
-    wow.message("Vespera Ashward", "WHISPER", "B", ns.CouncilSession().sid, "ms", "", "", "", "0,0", "61.2", "2", "7")
+    wow.message("Vespera Ashward", "WHISPER", "B", ns.CouncilSession().sid, "ms", "", "", "", "0,0", "61.2", "2", "", "7")
     eq(rowOf("Vespera Ashward").have:GetText(), "")
     assert(not NoctisLootCouncilCouncil.haveHead:IsShown() and NoctisLootCouncilCouncil.scoreHead:IsShown())
     assert(NoctisLootCouncilCouncil.wearsW > narrow, "the room goes to what they wear")
+end)
+
+test("recommended count: what 1.5 to 1.9 call best in slot pieces isn't shown as it: they're inspected", function()
+    local ilsa = Bidder({ gear = { [1] = SHAWL, [11] = BANDS[1], [12] = BANDS[2] } })
+    local ns = lootMaster(ilsa)
+    wow.levels[279484] = 70
+    ns.StartItem(18500, RING, "council")
+    local sid = ns.CouncilSession().sid
+    wow.message("Ilsa Marrow", "WHISPER", "B", sid, "ms", "BIS", "", "", "18501,18502", "61.2", "1", "0")
+    local row = rowOf("Ilsa Marrow")
+    eq(row.have:GetText(), "-")
+    eq(row.score:GetText(), "61.2")
+    assert(plain(row.said:GetText()):find("BIS", 1, true), "what they ticked is theirs to word")
+    wow.wait(10)
+    eq(#wow.inspects, 1)
+    eq(row.have:GetText(), "1")
+end)
+
+test("recommended count: the command's old name still works", function()
+    local ns = start()
+    wow.type("/nlc biscount off")
+    eq(ns.db.bisCountOff, true)
+    wow.type("/nlc biscount on")
+    eq(ns.db.bisCountOff, nil)
 end)
 
 test("the settings' council tab says what the council sees of the candidates' gear", function()
@@ -363,7 +388,7 @@ test("the settings' council tab says what the council sees of the candidates' ge
     press("Gear score")
     eq(ns.db.bisCountOff, true)
     eq(ns.db.gearScoreOff, nil)
-    press("BiS count")
+    press("Recommended")
     eq(ns.db.bisCountOff, nil)
     eq(ns.db.gearScoreOff, true)
     press("None")

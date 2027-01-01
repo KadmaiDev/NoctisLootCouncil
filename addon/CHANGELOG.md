@@ -1,5 +1,13 @@
 # Changelog
 
+## Noctis Loot Council 1.10.0
+
+- **"Recommended for" instead of "best in slot".** What's best changes with the fight, the rest of your gear and every patch, and nobody should pass on an upgrade because it isn't "BiS". Tooltips, the pop-up and the loot windows now say "Recommended for Mage (Fire, Frost)", with no "best in some fights" or "just below the best": if a guide names it for your spec, it's recommended. "Recommended before raids" is still said apart.
+- **Gold is for every recommended item you don't have yet**, marked "YOUR SPEC". An item that isn't marked can still be an upgrade for you: the guides don't know what you wear.
+- **The BIS button on council bids is now "Long-term upgrade"**: tick it if you'd keep the item for a long time.
+- The council's count is of recommended pieces, by Wowhead's list for everyone as before. The column is called GUIDE, and can still be turned off. Raiders on 1.5 to 1.9 count another way, so they're inspected for it.
+- `/nlc recommended` and `/nlc reccount` are the new names of `/nlc bis` and `/nlc biscount`. The old ones still work, and what you've picked is kept.
+
 ## Noctis Loot Council 1.9.0
 
 - **A loot window for the whole raid.** As soon as someone with the addon looks at a boss's body, everyone with the addon sees what dropped. The same small window then shows what's being rolled, with the time left, and who won it with what. On by default. It stays out of fights, closes a minute after everything is handed out, and stays where you drag it. Settings, Loot, or `/nlc drops off`, turns it off; `/nlc drops show` opens it any time. The Main spec / Off spec / Pass pop-up is as before.

@@ -58,7 +58,7 @@ An award (`log` entry):
 | `how` | string | `ms` main spec roll, `ms2` second main spec, `os` off spec, `council` council award, `open` an open roll (addon 1.3 on: no main or off spec, everyone's roll the same; not a main-spec win; no `nms` or `nos`), `de` given to the disenchanter because nobody wanted it (`who` is the disenchanter; never a win) |
 | `roll` | number / nil | the winning roll |
 | `note` | string / nil | council awards: how it was decided, then `; bid: ` and the winner's bid tags and note if any. How: `council vote, 3 of 4` with `: ` and the reasons the winner's voters ticked (`class fit`, `biggest upgrade`, `less loot so far`, `reliability`, `effort`), `roll-off after a split vote, 87`, `the only main-spec bid` (or since 1.0 `the only off-spec bid`, `the only candidate`), or the loot master's own reason. An award whose winner was changed (any `how`; addon 1.8 on): `changed by the loot master, was First Last` |
-| `tags` | string / nil | council awards: the winner's bid tags, e.g. "BIS, Big upgrade" |
+| `tags` | string / nil | council awards: the winner's bid tags, e.g. "Long-term upgrade, Big upgrade" ("BIS" for the first up to 1.9) |
 | `inst` | string / nil | raid name, e.g. "Molten Core" |
 | `boss` | string / nil | boss name: the boss of the drop it was given from (addon 1.0 on), else of the last kill if recent |
 | `nms`, `nos` | number / nil | how many wanted it main spec / off spec |
@@ -89,8 +89,8 @@ out with `/loot token`), JSON body:
   "instances": { "409": "Molten Core" },
   "drops": [ { "id": 18000, "at": 1793070000, "src": "e663", "inst": 409, "n": 1 } ],
   "awards": [ { "id": 18000, "link": "...", "who": "Ilsa Marrow", "class": "WARLOCK", "at": 1793070100,
-                "how": "council", "note": "council vote, 3 of 4: biggest upgrade; bid: BIS", "inst": "Molten Core",
-                "boss": "Lucifron", "nms": 4, "nos": 1, "tags": "BIS" } ],
+                "how": "council", "note": "council vote, 3 of 4: biggest upgrade; bid: Long-term upgrade", "inst": "Molten Core",
+                "boss": "Lucifron", "nms": 4, "nos": 1, "tags": "Long-term upgrade" } ],
   "got": [ { "id": 18000, "who": "Ilsa Marrow", "class": "WARLOCK", "at": 1793070130, "inst": 409 } ],
   "undone": [ { "id": 16866, "who": "Doran Pike", "at": 1793070400 } ]
 }

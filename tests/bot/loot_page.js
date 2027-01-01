@@ -96,26 +96,26 @@ const tests = {
     assert(page.byId.signin.hidden && !page.byId.main.hidden && /Sash/.test(page.byId.list.textContent));
     assert(/still signed in/.test(page.byId.toast.textContent) && !page.byId.toast.hidden);
   },
-  async "who an item is best for: on its row, by spec when it's opened, and as a filter"() {
+  async "who an item is recommended for: on its row, by spec when it's opened, and as a filter"() {
     const other = { ...item, id: 3, name: "Belt of Nobody", bis: [] };
     const older = { ...item, id: 4, name: "Cord of Before" };
     delete older.bis;
     const page = open(() => [200, { ...list, items: [item, other, older] }]);
     await settle();
     const text = () => page.byId.list.textContent;
-    assert(/BiS: Druid, Mage/.test(text()) && /Belt of Nobody/.test(text()) && /Cord of Before/.test(text()));
+    assert(/Recommended for Druid, Mage/.test(text()) && /Belt of Nobody/.test(text()) && /Cord of Before/.test(text()));
     page.go("#item=1");
-    assert(/Best in slot: +Druid +Best in some fights: +Mage \(Frost against Undead\) +Just below the best: +Mage \(Fire\)/.test(text()), text());
+    assert(/For +Druid, Mage \(Fire, Frost against Undead\)/.test(text()), text());
     assert(/as of 29 December 2026/.test(text()));
     page.go("");
     const pick = page.byId["f-spec"];
-    assert.deepStrictEqual(pick.options.map((o) => o.textContent), ["BiS for a spec", "BiS: Druid (Balance)", "BiS: Mage (Fire)", "BiS: Mage (Frost)"]);
+    assert.deepStrictEqual(pick.options.map((o) => o.textContent), ["Recommended for a spec", "For Druid (Balance)", "For Mage (Fire)", "For Mage (Frost)"]);
     pick.value = "mage-frost";
     pick.fire("change");
     assert(/Sash/.test(text()) && !/Belt|Cord/.test(text()));
-    pick.value = "mage-fire"; // only just below the best
+    pick.value = "mage-fire"; // just below the best is recommended too
     pick.fire("change");
-    assert(!/Sash|Belt|Cord/.test(text()));
+    assert(/Sash/.test(text()) && !/Belt|Cord/.test(text()));
     assert(!page.byId.clear.hidden);
     page.byId.clear.fire("click");
     assert(/Sash/.test(text()) && /Belt/.test(text()) && page.byId["f-spec"].value === "");

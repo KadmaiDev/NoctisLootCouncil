@@ -148,13 +148,13 @@ end)
 test("a damaged save keeps sound drops and award fields", function()
     local ns = start({
         drops = { { id = 1, at = 2, n = 1, src = 5 }, { id = 1 }, "x" },
-        log = { { who = "A B", at = 1, how = "council", class = 3, note = "BIS", nms = 2, boss = "Lucifron" } },
+        log = { { who = "A B", at = 1, how = "council", class = 3, note = "Big upgrade", nms = 2, boss = "Lucifron" } },
     })
     eq(#ns.db.drops, 1)
     eq(ns.db.drops[1].src, nil)
     local e = ns.db.log[1]
     eq(e.class, nil)
-    eq(e.note, "BIS")
+    eq(e.note, "Big upgrade")
     eq(e.nms, 2)
     eq(e.boss, "Lucifron")
 end)

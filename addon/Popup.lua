@@ -21,7 +21,7 @@ local INNER = WIDTH - 2 * PAD
 -- what to do, the tags and the note; the buttons, a line of small print and the time bar hang
 -- from the bottom.
 local Y_ITEM, Y_WEAR, Y_BODY = -ns.HEADER - 14, -ns.HEADER - 66, -ns.HEADER - 92
-local BIS_H = 20 -- the line about best in slot, between the item and what you wear, when there is one
+local BIS_H = 20 -- the line about who it's recommended for, between the item and what you wear, when there is one
 local FOOT = 50 -- under the buttons: the small print and the bar
 local HEIGHT = -Y_BODY + 30 + FOOT
 local WON_HEIGHT = 56 -- the note for someone who's won tonight, above the buttons
@@ -101,7 +101,7 @@ local function Choose(resp)
         local p = o.acks and C_Timer and C_Timer.After and { sid = o.sid, resp = resp, ends = o.ends, lm = o.lm } or nil
         pending = p
         -- The empty field is where 0.1.0 sent an upgrade %, kept so its council windows still read the rest.
-        -- With what we wear, and our gear score and best in slot count if the loot master shows the
+        -- With what we wear, and our gear score and recommended count if the loot master shows the
         -- council those (Gear.lua). A pass says nothing but that.
         local missed
         if resp == "pass" then
@@ -266,7 +266,7 @@ local function CreateWindow()
     f:HookScript("OnShow", function() if open then Countdown() end end)
 end
 
--- Best in slot, if a guide says so for our class: gold for our own spec, with a gold frame round the
+-- Recommended, if a guide says so for our class: gold for our own spec, with a gold frame round the
 -- window if we don't have it. Everything below moves for the line, so the window's height goes with it.
 local function ShowBest(o)
     local f = frame
@@ -274,7 +274,7 @@ local function ShowBest(o)
     local want = ns.BisWanted(o.id or o.link)
     if want == "have" then bis, ours = L["%s: you have it"]:format(bis), false end
     local c = ours and ns.C.gold or ns.C.dim
-    f.gold:SetShown(want == "bis")
+    f.gold:SetShown(want == "want")
     f.bis:SetText(bis or "")
     f.bis:SetTextColor(c[1], c[2], c[3])
     Place(f, bis and BIS_H or 0)
@@ -282,7 +282,7 @@ local function ShowBest(o)
     ShowWorn(o.link)
 end
 
--- The specs best in slot is for have changed (BestInSlot.lua), or what we have. What's been filled in stays.
+-- The specs items are recommended for have changed (BestInSlot.lua), or what we have. What's been filled in stays.
 function ns.PopupChanged()
     if open and frame then ShowBest(open) end
 end
@@ -314,9 +314,9 @@ local function Show(o)
     f.sub:SetText(ns.ItemLine(o.link:find("|Hitem:") and o.link or o.id, council and L["Council item"] or o.open and L["Open roll"] or L["Roll item"]))
     local known = ns.db.items[o.id or ns.ItemID(o.link) or 0]
     f.banner.text:SetText(L["Council item"] .. (council and known and known.note and " · " .. known.note or ""))
-    local sees = { L["what you wear"] }
-    if council and o.want.scores then sees[#sees + 1] = L["your gear score"] end
-    if council and o.want.counts then sees[#sees + 1] = L["your BiS count"] end
+    local sees = { L["your gear"] }
+    if council and o.want.scores then sees[#sees + 1] = L["gear score"] end
+    if council and o.want.counts then sees[#sees + 1] = L["recommended pieces"] end
     f.info:SetText(council and L["Also sent: %s."]:format(concat(sees, ", "))
         or o.open and L["Highest roll wins. It isn't a main-spec win."] or L["Or type /roll (main spec) or /roll 99 (off spec)."])
     f.banner:SetShown(council)

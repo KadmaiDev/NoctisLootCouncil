@@ -6,7 +6,7 @@
 -- messages as restricted (AreOutgoingAddonChatMessagesRestricted, measured in beta; what that
 -- blocks was never measured), so every send is checked and a failure is told once.
 --
--- A message is a kind and its fields, separated by tabs: "B\t12\tms\tBIS,Sidegrade\tnote".
+-- A message is a kind and its fields, separated by tabs: "B\t12\tms\tBig upgrade,Sidegrade\tnote".
 -- Tabs and line breaks inside a field are escaped. Under 255 bytes, the game's limit.
 --
 -- Raid-wide (RAID or PARTY): the session start, the vote starting, that it's still going, and the end. Bids and

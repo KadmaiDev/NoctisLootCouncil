@@ -1,4 +1,4 @@
-"""Which items the class guides on Wowhead call best in slot, and for which specs.
+"""Which items the class guides on Wowhead recommend, and for which specs.
 
 The list is assets/bis.json, made by tools/bis.py, which also makes the addon's copy of it (Bis.lua).
 It's the guides' opinion on the day they were gathered: the page shows it, and nothing is decided by it.
@@ -19,6 +19,7 @@ _ITEMS: dict[str, list] = _DATA["items"]
 
 
 def of(item_id: int) -> list[list]:
-    """Who an item is best for: [spec's number, how, note if any], with how one of b (best in slot),
-    s (best in some fights: the note says which), g (just below the best) or p (best before raids)."""
+    """Who an item is for: [spec's number, how, note if any], with how one of b (best in slot),
+    s (best in some fights: the note says which), g (just below the best) or p (best before raids). The
+    page says the first three as one thing: recommended."""
     return _ITEMS.get(str(item_id), [])

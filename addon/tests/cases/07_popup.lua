@@ -92,8 +92,8 @@ test("council item: tags and a note, and Main spec sends the bid to the loot mas
     wow.message("Seren Vale", "RAID", "S", 201, 18000, "council", 30, "Seren Vale", "Seren Vale,Doran Pike", SASH)
     assert(popup():IsShown())
     assert(popup().note:IsShown())
-    eq(popup().info:GetText(), "Also sent: what you wear.", "no upgrade % for the raider to lean on")
-    popup().chips[1]:SetChecked(true) -- BIS
+    eq(popup().info:GetText(), "Also sent: your gear.", "no upgrade % for the raider to lean on")
+    popup().chips[1]:SetChecked(true) -- Long-term upgrade
     popup().chips[3]:SetChecked(true) -- Sidegrade
     popup().note:SetText("first upgrade in weeks")
     popup().ms:Click()
@@ -105,7 +105,7 @@ test("council item: tags and a note, and Main spec sends the bid to the loot mas
     eq(bids[2].target, "Doran Pike")
     eq(bids[1][2], "201")
     eq(bids[1][3], "ms")
-    eq(bids[1][4], "BIS,Sidegrade")
+    eq(bids[1][4], "Long-term upgrade,Sidegrade")
     eq(bids[1][5], "first upgrade in weeks")
     eq(bids[1][6], "", "where 0.1.0 sent an upgrade %")
     eq(bids[1][7], "16818")

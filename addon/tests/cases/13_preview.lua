@@ -114,7 +114,7 @@ test("preview: a council item from the loot master's window, bid on and voted by
     RAID_CLASS_COLORS = nil
     assert(all:find("|cffc79c6eDoran Pike|r", 1, true), all) -- a sample raider's class colour
     assert(all:find("Enchanted Thorium Breastplate", 1, true), all)
-    assert(all:find('BIS  "Main tank, and the last piece I\'m missing"', 1, true), all)
+    assert(all:find('Long-term upgrade  "Main tank, and the last piece I\'m missing"', 1, true), all)
     assert(all:find("Tobin Ashgrove|r · trial", 1, true) and all:find("no addon: rolled 63", 1, true), all)
     assert(all:find("1 item, 7 days ago", 1, true), all)
     assert(all:find("Off spec, not candidates: Mira Thornfield", 1, true), all)
@@ -201,7 +201,7 @@ test("preview: a raider's view is the roll pop-up, then the council one", functi
     wow.wait(4)
     local p = popup()
     assert(p:IsShown() and p.gold:IsShown())
-    eq(p.bis:GetText(), "Best in slot for your spec (Beast Mastery)")
+    eq(p.bis:GetText(), "Recommended for your spec (Beast Mastery)")
     eq(p.what:GetText(), "Roll")
     eq(row("Deepscar Knucklebreaker").state:GetText(), "Rolling now · 0:30 left")
     assert(not p.note:IsShown())
@@ -210,11 +210,11 @@ test("preview: a raider's view is the roll pop-up, then the council one", functi
     assert(printed():find("Your roll %(preview%): Kadmai Moonwhisper rolls %d+ %(1%-100%)"), printed())
     assert(not p:IsShown())
     wow.wait(4)
-    -- A council item that's best in slot too.
+    -- A council item that's recommended too.
     assert(p:IsShown() and p.gold:IsShown())
     eq(p.what:GetText(), "Council item")
     assert(plain(p.item:GetText()):find("Gloomrunner's Ring", 1, true))
-    eq(p.bis:GetText(), "Best in slot for your spec (Beast Mastery)")
+    eq(p.bis:GetText(), "Recommended for your spec (Beast Mastery)")
     eq(row("Gloomrunner's Ring").state:GetText(), "Council: taking bids · 0:29 left")
     eq(row("Deepscar Knucklebreaker").state:GetText(), "Corvin Dusk · main spec 91")
     p.ms:Click()

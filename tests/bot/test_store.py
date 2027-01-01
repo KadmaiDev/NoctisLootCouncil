@@ -319,11 +319,11 @@ def test_taken_back_in_the_same_second_it_was_decided(store, clock):
 def test_slot_and_type_from_the_game_and_award_tags(store):
     body = sample_body()
     body["items"]["18000"].update(slot="INVTYPE_WAIST", sub="Cloth")
-    body["awards"][0]["tags"] = "BIS, Big upgrade"
+    body["awards"][0]["tags"] = "Long-term upgrade, Big upgrade"
     upload(store, body)
     assert store.item_state(18000).slot == "Waist · Cloth"
     award = store.item_state(body["awards"][0]["id"]).first_award
-    assert award.tags == "BIS, Big upgrade"
+    assert award.tags == "Long-term upgrade, Big upgrade"
 
 
 def test_suggestions_toggle(store):

@@ -168,7 +168,7 @@
     if (f.type && it.type !== f.type) return false;
     var who = f.lighter ? it.classes : it.own;
     if (f.cls && who && who.indexOf(f.cls) < 0) return false;
-    if (f.spec && !best(it).some(function (e) { return specs()[e[0]].key === f.spec; })) return false;
+    if (f.spec && !recommended(it).some(function (e) { return specs()[e[0]].key === f.spec; })) return false;
     if (S.tab === "items") {
       var wanted = Object.keys(f.status);
       if (wanted.length && wanted.indexOf(it.handling || "none") < 0) return false;
@@ -202,15 +202,15 @@
   function place(a, b) { return a === b ? 0 : a === null ? 1 : b === null ? -1 : a.localeCompare(b); }
   function slotOf(it) { var i = SLOTS.indexOf(it.slot); return i < 0 ? SLOTS.length : i; }
 
-  // ---- best in slot ---------------------------------------------------------------
+  // ---- recommended items ----------------------------------------------------------
 
-  // An item's entries, from the guides: [the spec's place in the list, how, note if any].
-  var HOW = [["b", "Best in slot"], ["s", "Best in some fights"], ["g", "Just below the best"], ["p", "Best before raids"]];
+  // An item's entries, from the guides: [the spec's place in the list, how, note if any], with how one of
+  // b, s, g (best, in some fights, just below it: all said as recommended, as in the game) or p (before raids).
 
   function specs() { return S.data.specs || []; }
 
-  // The ones it's best for, always or in some fights.
-  function best(it) { return (it.bis || []).filter(function (e) { return e[1] === "b" || e[1] === "s"; }); }
+  // The ones it's recommended for; before raids: those it's only that for.
+  function recommended(it, before) { return (it.bis || []).filter(function (e) { return (e[1] === "p") === !!before; }); }
 
   // "Mage (Fire, Frost), Warlock": a class alone when it's all of its specs. Without their names,
   // just the classes.
@@ -232,12 +232,12 @@
   function bisLines(it) {
     var box = el("div", "bis-lines");
     if (!(it.bis || []).length) return box;
-    box.appendChild(el("h3", "gap", "Best in slot"));
-    HOW.forEach(function (how) {
-      var these = it.bis.filter(function (e) { return e[1] === how[0]; });
+    box.appendChild(el("h3", "gap", "Recommended"));
+    [false, true].forEach(function (before) {
+      var these = recommended(it, before);
       if (!these.length) return;
-      var line = el("p", how[0] === "b" || how[0] === "s" ? "best" : "muted");
-      line.appendChild(el("b", null, how[1] + ": "));
+      var line = el("p", before ? "muted" : "best");
+      line.appendChild(el("b", null, before ? "Before raids for " : "For "));
       line.appendChild(document.createTextNode(specNames(these)));
       box.appendChild(line);
     });
@@ -281,10 +281,10 @@
     Array.prototype.forEach.call(cls.options, function (o) { if (o.value) o.textContent = o.value + " gear"; });
     var spec = $("f-spec"), named = {};
     var keys = specs().filter(function (s) { return !f.cls || s.cls === f.cls; }).map(function (s) {
-      named[s.key] = "BiS: " + s.cls + " (" + s.name + ")";
+      named[s.key] = "For " + s.cls + " (" + s.name + ")";
       return s.key;
     });
-    f.spec = options(spec, "BiS for a spec", keys, f.spec);
+    f.spec = options(spec, "Recommended for a spec", keys, f.spec);
     Array.prototype.forEach.call(spec.options, function (o) { if (o.value) o.textContent = named[o.value]; });
     $("q").classList.toggle("set", f.q !== "");
     $("sort").value = f.sort;
@@ -326,8 +326,8 @@
     box.appendChild(el("div", "name" + (it.quality ? " q" + it.quality : ""))).appendChild(name);
     var sub = [it.kind, extra].filter(Boolean).join(" · ");
     if (sub) box.appendChild(el("div", "sub", sub));
-    var classes = specNames(best(it), true);
-    if (classes) box.appendChild(el("div", "bis", "BiS: " + classes)).title = "Best in slot: " + specNames(best(it));
+    var classes = specNames(recommended(it), true);
+    if (classes) box.appendChild(el("div", "bis", "Recommended for " + classes)).title = "Recommended for " + specNames(recommended(it));
     return box;
   }
 

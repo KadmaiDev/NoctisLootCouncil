@@ -35,7 +35,7 @@ local NAMES = { [VOTIVE] = "Votive Ring", [GLOOM] = "Gloomrunner's Ring", [BREAS
 -- What the sample raiders wear in a council item's slot (items the client may have to load).
 local WORN = { 12618, 14624, 11926, 22302, 18727, 10041, 15855, 10795, 13098, 19325 }
 
--- Name, class, gear score, the talent tab most of their points are in, best in slot pieces worn.
+-- Name, class, gear score, the talent tab most of their points are in, recommended pieces worn.
 local RAID = {
     { "Seren Vale", "PRIEST", 60.7, 2, 6 }, { "Doran Pike", "WARRIOR", 62.3, 3, 9 }, { "Ilsa Marrow", "WARLOCK", 61.2, 1, 7 },
     { "Corvin Dusk", "ROGUE", 61.9, 1, 8 }, { "Bran Holloway", "PALADIN", 58.4, 2, 4 }, { "Mira Thornfield", "SHAMAN", 57.8, 3, 3 },
@@ -61,7 +61,7 @@ local BIDS = {
     },
 }
 local OTHER_BIDS = {
-    { 3, "Corvin Dusk", "ms", 2 }, { 5, "Bran Holloway", "ms", 1, "Best in slot for me" },
+    { 3, "Corvin Dusk", "ms", 2 }, { 5, "Bran Holloway", "ms", 1, "I'd wear this for months" },
     { 7, "Tobin Ashgrove", roll = 63 }, { 9, "Mira Thornfield", "os", 4 },
 }
 -- The council member's view: a ring, so both of what everyone wears.
@@ -255,7 +255,7 @@ local function Bid(s, b)
     m.looks = b.looks
     if b.roll then return Rolls(b[2], b.roll) end
     Sends(b[2], "B", s.sid, b[3], b[4] and ns.BID_TAGS[b[4]] or "", b[5] or "", "", b[6] and tostring(b[6]) or "",
-        ns.ScoreText(m.score), m.tab, m.have)
+        ns.ScoreText(m.score), m.tab, "", m.have)
 end
 
 -- What the council is shown of the candidates' gear, by our own settings.
@@ -380,7 +380,7 @@ local function WhenPopupCloses(fn)
     end)
 end
 
--- In the raider's view the mace and the ring are the player's best in slot, whatever they are: one's
+-- In the raider's view the mace and the ring are recommended for the player's spec, whatever they are: one's
 -- rolled and one goes to the council.
 function ns.PreviewBis(item)
     local id = type(item) == "number" and item or ns.ItemID(item)
@@ -431,7 +431,7 @@ end
 
 local function Raider()
     ns.tonight = {}
-    Told(L["a raider's view. The loot master opens one of the boss's bodies, and a moment later a raider the other: the loot window shows what's on both. The mace and the ring are in gold, as your best in slot is when you don't have it."])
+    Told(L["a raider's view. The loot master opens one of the boss's bodies, and a moment later a raider the other: the loot window shows what's on both. The mace and the ring are in gold, as what's recommended for your spec is when you don't have it."])
     ns.db.items[BREAST].seen, ns.db.items[SHAWL].seen = 1, 1
     Reports(LEADER, BREAST, FIRST)
     Reports(LEADER, BELT, FIRST, 2)
@@ -441,10 +441,10 @@ local function Raider()
     end)
     After(7, function()
         RollItem(function()
-            Told(L["now a council item, and your best in slot again: tick what fits, add a note if you like, then Main spec or Off spec. Only the loot master and the council see it."])
+            Told(L["now a council item, and recommended for your spec again: tick what fits, add a note if you like, then Main spec or Off spec. Only the loot master and the council see it."])
             CouncilItem(GLOOM, "Corvin Dusk", "ROGUE", function()
                 After(2, function()
-                    Told(L["and a council item that isn't your best in slot: no gold."])
+                    Told(L["and a council item that isn't recommended for your spec: no gold."])
                     CouncilItem(BREAST, "Bran Holloway", "PALADIN", function()
                         Told(L["that's all a raider sees: the loot window, the pop-up, and the result in raid chat."])
                     end)

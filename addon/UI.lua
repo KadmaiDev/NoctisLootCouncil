@@ -170,7 +170,7 @@ local TINTS = {
     running = { { 0.105, 0.155, 0.225, 1 }, { 0.23, 0.36, 0.55, 1 } },
     leader = { { 0.085, 0.15, 0.105, 1 } },
     warn = { { 0.165, 0.14, 0.08, 1 }, { 0.3, 0.25, 0.12, 1 } },
-    bis = { { 0.17, 0.14, 0.05, 1 }, C.gold }, -- best in slot, and not had yet
+    bis = { { 0.17, 0.14, 0.05, 1 }, C.gold }, -- recommended for our spec, and not had yet
     gold = { C.gold, C.gold },
     none = {},
 }
@@ -338,7 +338,7 @@ function ns.Button(parent, text, width, onClick, style)
     return b
 end
 
--- A tag to tick (the pop-up's "BIS", the council's reasons): a CheckButton, with its text in
+-- A tag to tick (the pop-up's "Big upgrade", the council's reasons): a CheckButton, with its text in
 -- .label. Lit while ticked.
 local function PaintChip(c)
     if c:GetChecked() then

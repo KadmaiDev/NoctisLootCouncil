@@ -94,10 +94,10 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   multiVote = true|nil,               -- /nlc multivote on: the council may vote for several candidates (Council.lua)
 --   councilAll = { [character's name key] = true }|nil, -- /nlc councilall on: items nobody has decided go to the council, each character's own (Council.lua)
 --   gearScoreOff = true|nil,            -- /nlc gearscore off: the council isn't shown gear scores on our items (Gear.lua)
---   bisCountOff = true|nil,             -- /nlc biscount off: nor how many best in slot pieces each candidate has
+--   bisCountOff = true|nil,             -- /nlc reccount off: nor how many recommended pieces each candidate has
 --   timers = { roll, bids, vote, warning = seconds }|nil, -- /nlc timers, those changed from the default (Timers.lua)
---   bisOff = true|nil,                  -- /nlc bis none: no best in slot on tooltips or in our windows (BestInSlot.lua)
---   bisGuide = "wowhead"|"icy"|nil,     -- /nlc bis: whose best in slot is shown; nil = both guides' (BestInSlot.lua)
+--   bisOff = true|nil,                  -- /nlc recommended none: no recommended items on tooltips or in our windows (BestInSlot.lua)
+--   bisGuide = "wowhead"|"icy"|nil,     -- /nlc recommended: whose guides' are shown; nil = both's (BestInSlot.lua)
 --   breakTimer = true|false|nil,        -- /nlc break on|off: whether breaks show on our screen (nil: if no other addon does it) (raidtools/Break.lua)
 --   breakNow = { ends, seconds, by, ... }|nil, -- the break running, kept over a /reload
 --   tonight = { [character's name key] = { { id, link, boss, n, at, ... } } }|nil, -- the loot windows' drops, kept over a /reload (Discovery.lua, Seen.lua)
@@ -106,7 +106,7 @@ frame:SetScript("OnEvent", function(_, event, ...) ns.Fire(event, ...) end)
 --   raidCount, raids = { [character's name key] = { id, kills, who, past } }|nil, -- the raid each character is in, and the last few before it (Discovery.lua)
 --   raidLootOff = true|nil,             -- /nlc drops off: the raider's loot window doesn't open by itself (RaidLoot.lua)
 --   raidLootAt = { x, y }|nil,          -- where that window was dragged to: its top left corner, on the screen
---   bisSpecs = { [character's name key] = { "holy", ... } }|nil, -- /nlc spec: the specs best in slot is for (nil = by the talents) (BestInSlot.lua)
+--   bisSpecs = { [character's name key] = { "holy", ... } }|nil, -- /nlc spec: the specs items are recommended for (nil = by the talents) (BestInSlot.lua)
 --   popupOff = true|nil,                -- no Main spec / Off spec / Pass pop-up (Popup.lua)
 --   autoOpenOff = true|nil,             -- the loot master's window doesn't open by itself (LootWindow.lua)
 --   disenchanter = "First Last"|nil,    -- who items nobody wants go to (Rolls.lua)

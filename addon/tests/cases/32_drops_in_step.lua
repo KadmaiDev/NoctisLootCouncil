@@ -1881,22 +1881,24 @@ test("drops: a blue item the loot master rolls stays until its winner has been s
 end)
 
 ---------------------------------------------------------------------------
--- Best in slot
+-- Recommended items
 ---------------------------------------------------------------------------
 test("drops: a token is had by the piece of the spec it's best for, not another spec's", function()
-    -- 279025 is a token whose Protection piece (280928 is Retribution's) is best; 280934 is Holy's, just below the best.
+    -- 279025 is a token whose Protection piece (280928 is Retribution's) is best on Wowhead; 280934 is Holy's, just below.
     local TOKEN = wow.link(279025, "Corrupted Chestguard of the Sentinel", 4)
     local ns = raid()
     wow.player.class = "PALADIN"
     ns.SetBisSpecs({ "holy", "protection" })
     local want, names = ns.BisWanted(279025)
-    eq(want, "bis")
-    eq(names, "Protection")
+    eq(want, "want")
+    eq(names, "Holy on Wowhead, Protection", "recommended is recommended")
     wow.owned[280934] = 1
-    eq(ns.BisWanted(279025), "bis", "Holy's piece isn't Protection's")
+    want, names = ns.BisWanted(279025)
+    eq(want, "want")
+    eq(names, "Protection", "Holy's piece isn't Protection's")
     for _, piece in ipairs(ns.TOKEN_PIECES[279025]) do
         local how = ns.BisFor(piece, "PALADIN", 2)
-        if how == "b" then wow.owned[piece] = 1 end
+        if how == "r" then wow.owned[piece] = 1 end
     end
     eq(ns.BisWanted(279025), "have")
     -- The token itself in the bags will do for any of them.
@@ -1917,11 +1919,11 @@ test("drops: the spec that goes with the bid is the one still without the token'
         return bis, b[#b][9]
     end
     local bis, tab = bid(7)
-    eq(bis, "Best in slot for your spec (Protection, Retribution)")
+    eq(bis, "Recommended for your spec (Protection, Retribution)")
     eq(tab, "2")
     wow.owned[280941] = 1 -- Protection's piece of it
     bis, tab = bid(8)
-    eq(bis, "Best in slot for your spec (Retribution)")
+    eq(bis, "Recommended for your spec (Retribution)")
     eq(tab, "3")
     wow.owned[279025] = 1
     eq(select(2, bid(9)), "2")
@@ -1939,14 +1941,14 @@ test("drops: the pop-up follows a change of spec, and keeps what's been filled i
     wow.wait(10)
     wow.type("/nlc spec affliction")
     assert(f.gold:IsShown())
-    eq(f.bis:GetText(), "Best in slot on Wowhead (Affliction)")
+    eq(f.bis:GetText(), "Recommended on Wowhead (Affliction)")
     eq(f.note:GetText(), "last piece")
     eq(f.chips[1]:GetChecked(), true)
     eq(f.timer:GetText(), "0:20")
-    wow.type("/nlc bis off")
+    wow.type("/nlc recommended none")
     assert(not f.gold:IsShown())
     eq(f.bis:GetText(), "")
-    wow.type("/nlc bis on")
+    wow.type("/nlc recommended on")
     -- And of the talents.
     wow.type("/nlc spec auto")
     assert(not f.gold:IsShown())

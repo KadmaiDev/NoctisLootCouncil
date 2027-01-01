@@ -1,6 +1,6 @@
 -- The raider's loot window: what has dropped, as soon as anyone with the addon opens a body
 -- (Seen.lua), what is being rolled or decided right now and how long is left, and who won.
---  * An item that's best in slot for your spec (BestInSlot.lua) and that you don't have is on top, in
+--  * An item that's recommended for your spec (BestInSlot.lua) and that you don't have is on top, in
 --    gold.
 --  * It only shows things. Main spec, Off spec and Pass stay in the pop-up (Popup.lua).
 --  * It opens by itself when something new drops, not in the middle of a fight, and closes a while after
@@ -17,7 +17,7 @@ local sort, concat = table.sort, table.concat
 local WIDTH, PAD = 360, 12
 local INNER = WIDTH - 2 * PAD
 local ROWS = 8
-local ROW_H, BIS_LINE, GAP = 48, 14, 6 -- a row; what a line about best in slot adds; between rows
+local ROW_H, BIS_LINE, GAP = 48, 14, 6 -- a row; what a line about who it's recommended for adds; between rows
 local EPIC = 4
 local LIVE = 1800         -- a drop nobody has been given yet stays this long
 local DONE_FOR = 300      -- and one handed out this long
@@ -450,7 +450,7 @@ local function List()
     for i = #lines, 1, -1 do Add(lines[i], lines[i].got) end
     local function Rank(r)
         if r.done then return 4 end
-        return r.bis == "bis" and 1 or r.run and 2 or 3
+        return r.bis == "want" and 1 or r.run and 2 or 3
     end
     sort(out, function(a, b)
         local x, y = Rank(a), Rank(b)
@@ -497,7 +497,7 @@ local function StateOf(r)
 end
 
 local BEST = {
-    bis = L["Best in slot for %s"], some = L["Best in some fights: %s"], have = L["Best in slot for %s: you have it"],
+    want = L["Recommended for %s"], have = L["Recommended for %s: you have it"],
 }
 
 local function CreateRow(i)
@@ -515,11 +515,11 @@ local function CreateRow(i)
     row.state = ns.Label(row, "GameFontHighlightSmall", ns.C.dim)
     row.state:SetWordWrap(false)
     row.tag = ns.Panel(row, "gold")
-    row.tag:SetSize(62, 18)
+    row.tag:SetSize(74, 18)
     row.tag:SetPoint("RIGHT", row, "RIGHT", -8, 0)
     row.tag.label = ns.Label(row.tag, "GameFontHighlightSmall", ns.C.ink)
     row.tag.label:SetPoint("CENTER", row.tag, "CENTER", 0, 0)
-    row.tag.label:SetText(L["YOUR BiS"])
+    row.tag.label:SetText(L["YOUR SPEC"])
     ns.FlatText(row.tag.label)
     row.gold = ns.GoldFrame(row)
     row.bar = ns.Bar(row, INNER - 2)
@@ -551,9 +551,9 @@ local function Fill(list)
         if r then
             row = row or CreateRow(i)
             local drop = r.drop
-            local gold = r.bis == "bis" and not r.done
+            local gold = r.bis == "want" and not r.done
             local h = ROW_H + (r.bis and BIS_LINE or 0)
-            local w = INNER - 54 - (gold and 68 or 0)
+            local w = INNER - 54 - (gold and 80 or 0)
             row.drop = drop
             row:SetHeight(h)
             row:ClearAllPoints()

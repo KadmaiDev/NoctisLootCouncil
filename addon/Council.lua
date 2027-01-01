@@ -1,7 +1,7 @@
 -- The loot council, for council items. The loot master starts it (/nlc start, or the loot
 -- window's button); then:
 --   1. Bids, 30 seconds (these times are the loot master's to change: Timers.lua). Raiders with the addon get the pop-up: Main spec / Off spec / Pass,
---      optional tags (BIS, Big upgrade, Sidegrade, Situational) and a note; their bid and what
+--      optional tags (Long-term upgrade, Big upgrade, Sidegrade, Situational) and a note; their bid and what
 --      they wear in that slot go to the loot master and the council only.
 --      Raiders without the addon bid by rolling: /roll main spec, /roll 99 off spec.
 --   2. The council votes, 5 minutes at most (the loot master's clock). One vote each,
@@ -44,7 +44,7 @@ local ROLLOFF = 30     -- how long one lasts when the loot master's addon doesn'
 local NO_CLOCK = 300   -- how long a vote with no clock is waited for before its loot master says it's still on
 local STILL = 120      -- how often a council with no clock says it's still going
 ns.CONFIRM = CONFIRM
-ns.BID_TAGS = { L["BIS"], L["Big upgrade"], L["Sidegrade"], L["Situational"] }
+ns.BID_TAGS = { L["Long-term upgrade"], L["Big upgrade"], L["Sidegrade"], L["Situational"] }
 ns.NOTE_MAX = 60
 -- Why a council member votes as they do: the rules' criteria, in the rules' order. The key
 -- goes in the vote message, the text in the loot log.
@@ -69,8 +69,8 @@ for i, r in ipairs(ns.VOTE_REASONS) do REASON[r.key] = i end
 --   council member's copy gives up waiting, times = { bids, vote, roll, warning }: the loot master's
 --   clocks (Timers.lua) as they were when it started }
 -- bid = { name, key, unit, resp = "ms"|"os", tags, note, gear = { itemIDs }, score = their gear
---   score, tab = their talent tab, have = how many best in slot pieces they wear, roll }
--- s.scores, s.counts = true if the council is shown gear scores and best in slot counts (the loot
+--   score, tab = their talent tab, have = how many recommended pieces they wear, roll }
+-- s.scores, s.counts = true if the council is shown gear scores and recommended counts (the loot
 --   master's settings); s.worn = { [key] = { gear, score, tab, have } }, as their addons said it, which
 --   can come before the roll that is their bid
 local session
@@ -200,7 +200,7 @@ local function GearIDs(text)
     return ids
 end
 
--- What a bidder wears, their score, their talent tab and their best in slot pieces: what's known
+-- What a bidder wears, their score, their talent tab and their recommended pieces: what's known
 -- already stays.
 local function AddWorn(s, b, gear, score, tab, have)
     if gear and #gear > 0 then b.gear = b.gear and #b.gear > 0 and b.gear or gear end
@@ -263,12 +263,15 @@ local function Confirm(s, m, kind, value, seq)
     if s.mine then ns.SendTo({ m.name }, "K", s.sid, kind, value or "", seq or "") end
 end
 
-ns.OnMessage("B", function(m, sid, resp, tags, note, _, gear, score, tab, have) -- _: 0.1.0's upgrade %, ignored
+-- The two left out: 0.1.0's upgrade %, and how many best in slot pieces they wear by 1.5 to 1.9, which
+-- left out what the guides have just below that, so it can't be set beside what 1.10 on counts.
+ns.OnMessage("B", function(m, sid, resp, tags, note, _, gear, score, tab, _, have)
     local s = session
     if not s or tonumber(sid) ~= s.sid or s.phase ~= "bids" then return end
     if resp ~= "ms" and resp ~= "os" and resp ~= "pass" then return end
     note = note and note:sub(1, ns.NOTE_MAX) or nil
-    -- What's after the gear is 1.5's: an older addon doesn't send it, so we look for ourselves.
+    -- What's after the gear is 1.5's, the count 1.10's: an older addon doesn't send it, so we look for
+    -- ourselves.
     s.worn = s.worn or {}
     s.worn[m.key] = { score = tonumber(score), tab = tonumber(tab), have = tonumber(have) }
     AddBid(m, resp, Split(tags), note ~= "" and note or nil, GearIDs(gear))
@@ -276,8 +279,8 @@ ns.OnMessage("B", function(m, sid, resp, tags, note, _, gear, score, tab, have) 
 end)
 
 -- A raider rolled for it instead of using the pop-up: their addon says what they wear (G sid, worn
--- IDs, score, talent tab, best in slot pieces), before or after their roll is seen here.
-ns.OnMessage("G", function(m, sid, gear, score, tab, have)
+-- IDs, score, talent tab, "", recommended pieces), before or after their roll is seen here.
+ns.OnMessage("G", function(m, sid, gear, score, tab, _, have)
     local s = session
     if not s or tonumber(sid) ~= s.sid or s.phase == "done" then return end
     s.worn = s.worn or {}
@@ -780,7 +783,7 @@ end)
 -- addons look the item up by its ID then); "k" after it says this addon confirms each bid and vote it
 -- takes, "m" after that that each may vote for several candidates (1.4 on; an older council member's
 -- window goes on allowing one), and after that what the council is shown of the candidates' gear, so
--- raiders' addons send theirs: "g" gear scores, "c" best in slot counts (1.5 on; with a council
+-- raiders' addons send theirs: "g" gear scores, "c" recommended counts (1.5 on; with a council
 -- so long that even that has no room, ours looks for itself). nil if it doesn't fit in one message.
 local function StartFields(s)
     local shown = (s.scores and "g" or "") .. (s.counts and "c" or "")

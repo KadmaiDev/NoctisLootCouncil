@@ -39,7 +39,7 @@ test("candidates: main spec first, with what they wear, earlier loot, tags and n
     local ns = lootMaster()
     ns.db.log[1] = { id = 1, link = "x", who = "Ilsa Marrow", at = wow.clock - 4 * 86400, how = "ms" }
     wow.type("/nlc start " .. SASH)
-    bid("Ilsa Marrow", "ms", "BIS", "last piece of my set", "14.2", "16818")
+    bid("Ilsa Marrow", "ms", "Long-term upgrade", "last piece of my set", "14.2", "16818")
     bid("Vespera Ashward", "os")
     wow.roll("Odo Fenwick", 70)
     local text = {}
@@ -51,7 +51,7 @@ test("candidates: main spec first, with what they wear, earlier loot, tags and n
     assert(all:find("Netherwind Belt", 1, true), all)
     assert(not all:find("14%", 1, true), "an upgrade % from 0.1.0 isn't shown")
     assert(all:find("1 item, 4 days ago", 1, true), all)
-    assert(all:find('BIS  "last piece of my set"', 1, true), all)
+    assert(all:find('Long-term upgrade  "last piece of my set"', 1, true), all)
     assert(all:find("Odo Fenwick · trial", 1, true), all)
     assert(all:find("no addon: rolled 70", 1, true), all)
     assert(all:find("Off spec, not candidates: Vespera Ashward", 1, true), all)
@@ -235,7 +235,7 @@ local function councillor(names)
     local ns = start()
     wow.raid({ SEREN, DORAN, ILSA, VESPERA, { "Seren", "Hale", rank = "Officer", class = "MAGE" } })
     wow.message("Seren Vale", "RAID", "S", 301, 18000, "council", 30, "Seren Vale", names or "Seren Vale,Doran Pike,Kadmai Moonwhisper", SASH, "k")
-    wow.message("Ilsa Marrow", "WHISPER", "B", 301, "ms", "BIS", "", "", "")
+    wow.message("Ilsa Marrow", "WHISPER", "B", 301, "ms", "Long-term upgrade", "", "", "")
     wow.message("Vespera Ashward", "WHISPER", "B", 301, "ms", "", "", "", "")
     return ns
 end

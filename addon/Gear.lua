@@ -1,14 +1,14 @@
 -- What raiders wear, for the council: what a council item would replace (both rings, both trinkets,
 -- both one-handers), their gear score (the average item level of everything they have on), and how
--- many of the pieces they have on are best in slot for their spec, by the guides (BestInSlot.lua).
+-- many of the pieces they have on are recommended for their spec, by the guides (BestInSlot.lua).
 --
 -- A raider's own addon sends all of it with their bid from the pop-up, or by itself when they roll for a
 -- council item instead (G). For those without the addon, and older ones that don't send a score, the
 -- loot master's and each council member's addon looks for itself, as the Inspect menu does, one
 -- raider at a time: they have to be near enough. Nobody is inspected but those who want the item.
 --
--- The loot master decides whether the council is shown gear scores and best in slot counts (Settings,
--- Council, or /nlc gearscore and /nlc biscount): on unless turned off. Off, nobody's is asked for,
+-- The loot master decides whether the council is shown gear scores and recommended counts (Settings,
+-- Council, or /nlc gearscore and /nlc reccount): on unless turned off. Off, nobody's is asked for,
 -- sent or worked out.
 local ADDON, ns = ...
 if ns.disabled then return end
@@ -114,9 +114,9 @@ ns.Command("gearscore", function(text)
         or L["Gear scores are off on items you run (from the next one on). /nlc gearscore on shows them to the council."])
 end, L["on|off: whether the council sees each candidate's gear score, on items you run (on by default)"])
 
--- The pieces a unit wears (us, or whoever is being inspected) that are best in slot for their spec:
+-- The pieces a unit wears (us, or whoever is being inspected) that are recommended for their spec:
 -- their IDs. nil if their spec can't be told, or the game won't say all they wear, or shows nothing.
--- Ours is the spec best in slot is for (BestInSlot.lua), or the talent tab given. By Wowhead's list,
+-- Ours is the spec items are recommended for (BestInSlot.lua), or the talent tab given. By Wowhead's list,
 -- unless another guide is given.
 function ns.BisWorn(unit, tab, guide)
     if unit == "player" then tab = tab or ns.MyTab() else tab = ns.TalentTab(true) end
@@ -136,30 +136,33 @@ end
 
 function ns.BisCountsOn() return not ns.db.bisCountOff end
 
-ns.Command("biscount", function(text)
+local function RecCount(text)
     text = text:lower()
     if text == "off" then ns.db.bisCountOff = true elseif text == "on" then ns.db.bisCountOff = nil end
     if ns.OptionsChanged then ns.OptionsChanged() end
     ns.Say(ns.BisCountsOn()
-        and L["The council sees how many of the pieces each candidate wears are best in slot for their spec, on items you run (from the next one on). /nlc biscount off hides it."]
-        or L["Best in slot counts are off on items you run (from the next one on). /nlc biscount on shows them to the council."])
-end, L["on|off: whether the council sees how many best in slot pieces each candidate already has, on items you run (on by default)"])
+        and L["The council sees how many of the pieces each candidate wears are recommended for their spec by the guides, on items you run (from the next one on). /nlc reccount off hides it."]
+        or L["Recommended counts are off on items you run (from the next one on). /nlc reccount on shows them to the council."])
+end
+ns.Command("reccount", RecCount, L["on|off: whether the council sees how many recommended pieces each candidate already has, on items you run (on by default)"])
+ns.Command("biscount", RecCount) -- as it was called up to 1.9
 
 ---------------------------------------------------------------------------
 -- Ours, sent to the council
 ---------------------------------------------------------------------------
--- What goes with a bid on this item: the worn IDs, our score, our spec's talent tab and how many best in
--- slot pieces we wear; "" for what can't be told, or the loot master doesn't want: want = { scores,
--- counts }.
+-- What goes with a bid on this item: the worn IDs, our score, our spec's talent tab and how many
+-- recommended pieces we wear; "" for what can't be told, or the loot master doesn't want: want = {
+-- scores, counts }. Before the count, "" where 1.5 to 1.9 have how many best in slot pieces: their
+-- councils look for themselves.
 function ns.MyGear(link, want)
     local score = want.scores and ns.GearScore()
     local tab = ns.MyTab(link)
     local have = want.counts and ns.BisWorn("player", tab)
-    return ns.WornIDs(link), score and ns.ScoreText(score) or "", tab or "", have and #have or ""
+    return ns.WornIDs(link), score and ns.ScoreText(score) or "", tab or "", "", have and #have or ""
 end
 
 -- What the loot master wants of it, from the last field of a council's start: "g" gear scores, "c"
--- best in slot counts, "gc" both.
+-- recommended counts, "gc" both.
 function ns.WantedGear(text)
     text = text or ""
     return { scores = text:find("g", 1, true) ~= nil, counts = text:find("c", 1, true) ~= nil }
@@ -315,7 +318,7 @@ Work = function()
     end)
 end
 
--- Looks at what a group member wears: done(ids, score, tab, best in slot pieces), each nil if it
+-- Looks at what a group member wears: done(ids, score, tab, recommended pieces), each nil if it
 -- can't be told or isn't wanted ({ scores, counts }), once they're near enough; never if stop() says it's no longer wanted, or they stay out of reach.
 function ns.LookAt(name, item, want, stop, done)
     if ns.previewing then return ns.PreviewLook(name, done) end

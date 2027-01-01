@@ -104,7 +104,7 @@ for _, step in ipairs(steps) do
             ns.PopupClose()
             wow.wait(12)
         end
-    elseif step == "bisroll" then -- the pop-up for something best in slot we don't have (after "raidloot")
+    elseif step == "bisroll" then -- the pop-up for something recommended for us that we don't have (after "raidloot")
         wow.message("Seren Vale", "RAID", "E", 7, "Moogorn Bullring", 18000, time())
         for _, d in ipairs(ns.tonight) do
             if d.link:find("Astralthorn", 1, true) then wow.message("Seren Vale", "RAID", "S", 8, d.link, "roll", 30, "2") end
@@ -220,7 +220,7 @@ for _, step in ipairs(steps) do
             { id = 16805, link = "|cnIQ4:|Hitem:16805::::::::60::::::::::|h[Felheart Boots]|h|r", who = "Vespera Ashward", class = "WARLOCK", how = "ms", roll = 88 },
             { id = 16866, link = "|cnIQ4:|Hitem:16866::::::::60::::::::::|h[Helm of Might]|h|r", who = "Bran Holloway", class = "MAGE", how = "de" },
             { id = 18000, link = "|cnIQ4:|Hitem:18000::::::::60::::::::::|h[Corrupted Chestguard of the Warden]|h|r", who = "Ilsa Marrow", class = "DRUID", how = "council",
-                note = 'council vote, 3 of 4: biggest upgrade, less loot so far; bid: BIS, Big upgrade "first upgrade in weeks, would be used every raid"' },
+                note = 'council vote, 3 of 4: biggest upgrade, less loot so far; bid: Long-term upgrade, Big upgrade "first upgrade in weeks, would be used every raid"' },
             { id = 16805, link = "|cnIQ4:|Hitem:16805::::::::60::::::::::|h[Felheart Boots]|h|r", who = "Doran Pike", class = "WARRIOR", how = "ms", note = "changed by the loot master, was Vespera Ashward" },
         }) do
             e.at = at + i
