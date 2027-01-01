@@ -149,7 +149,9 @@ local BREAK_FIELDS = { ends = "number", seconds = "number", by = "string", me = 
     dbm = "boolean", fojji = "boolean" }
 local TONIGHT_FIELDS = { id = "number", link = "string", boss = "string", n = "number", at = "number", new = "boolean",
     guild = "string", guid = "string", enc = "number", body = "string", own = "number", by = "string",
-    raid = "number", killed = "number", told = "number", rest = "number", also = "string" }
+    raid = "number", killed = "number", told = "number", rest = "number", also = "string",
+    login = "number", first = "number", unnamed = "table", seen = "number" }
+local UNNAMED_FIELDS = { n = "number", at = "number", login = "number", by = "number", seen = "number" }
 local SRC_FIELDS = { enc = "number", body = "string", at = "number", killed = "number" }
 local PROMISED_FIELDS = { id = "number", who = "string", at = "number", key = "string", named = "boolean", raid = "number", gone = "number",
     src = "table" }
@@ -279,6 +281,11 @@ function ns.Repair(db)
             lists[key] = Compact(list, function(d)
                 if type(d) ~= "table" then return false end
                 KeepTyped(d, TONIGHT_FIELDS)
+                d.unnamed = d.unnamed and Compact(d.unnamed, function(u)
+                    if type(u) ~= "table" then return false end
+                    KeepTyped(u, UNNAMED_FIELDS)
+                    return u.n ~= nil and u.at ~= nil and u.login ~= nil and u.by ~= nil and u.seen ~= nil
+                end)
                 return d.id ~= nil and d.link ~= nil and d.n ~= nil and d.at ~= nil
             end)
         end

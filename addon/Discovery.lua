@@ -22,7 +22,7 @@ local ADDON, ns = ...
 if ns.disabled then return end
 local L = ns.L
 
-local GetTime, time, max, floor, tonumber, type, pairs, ipairs, next = GetTime, time, math.max, math.floor, tonumber, type, pairs, ipairs, next
+local GetTime, time, max, min, floor, tonumber, type, pairs, ipairs, next = GetTime, time, math.max, math.min, math.floor, tonumber, type, pairs, ipairs, next
 local sort, concat = table.sort, table.concat
 local GetInstanceInfo, GetNumLootItems, GetLootSlotType, GetLootSlotLink, GetLootSlotInfo, GetLootSourceInfo =
     GetInstanceInfo, GetNumLootItems, GetLootSlotType, GetLootSlotLink, GetLootSlotInfo, GetLootSourceInfo
@@ -121,8 +121,6 @@ end
 -- got = copies received }, ... }. Session only, and forgotten on leaving the group, so another
 -- character's or another raid's drop is never taken for this one's. So is the last boss kill.
 local dropped = {}
-local before = {}    -- [row of ns.tonight] = the copies we'd seen ourselves before the login or /reload
-local hidden = {}    -- [row without a body] = the same, less those we've come across on a body since
 local alone = false
 local function Alone()
     if not IsInGroup or IsInGroup() then
@@ -216,12 +214,12 @@ function ns.BackInRaid(id, at, from)
         if kill and r.who[from] and MostlyThere(r) then found = i break end
     end
     if not found then return false end
-    local r, was = table.remove(this.past, found), this.id
+    local r, was, back = table.remove(this.past, found), this.id, {}
     became[was] = r.id
     for old, new in pairs(became) do if new == was then became[old] = r.id end end
     for _, list in ipairs({ ns.tonight, ns.nameless, ns.db.log, ns.db.undone, ns.db.promised and ns.db.promised[ns.NameKey(ns.PlayerName())] or {} }) do
         for _, e in ipairs(list) do
-            if e.raid == was then e.raid = r.id elseif e.raid == -was then e.raid = -r.id end
+            if e.raid == was then e.raid, back[e] = r.id, true elseif e.raid == -was then e.raid = -r.id end
         end
     end
     this.id = r.id
@@ -229,10 +227,9 @@ function ns.BackInRaid(id, at, from)
     for _, k in ipairs(r.kills) do ns.NoteKill(k.id, k.at) end
     -- What we've looted since didn't know of those kills: the same boss may have died twice.
     for _, d in ipairs(ns.tonight) do
-        if d.raid == this.id and d.enc then d.killed = d.killed or ns.KillOf(d.enc, d.at) end
+        if d.raid == this.id and d.enc then d.killed = d.killed or ns.KillOf(d.enc, ns.SeenAt(d)) end
     end
-    ns.SameBodies()
-    ns.MergeDrops()
+    ns.LookAgain(back)
     return true
 end
 
@@ -386,10 +383,21 @@ end
 -- guid = the corpse, enc = the boss's encounter ID, killed = when that boss died (nil if we can't tell),
 -- body = "n<npcID>"|"o<objectID>", own = the copies we've seen ourselves, by = who saw it if we haven't,
 -- raid = which raid (ns.ThisRaid), told = the copies the raid has been told of, loose = true if the game
--- never said where it's from, rest = how many others have told of without saying where (also = who): all five Seen.lua }.
+-- never said where it's from, rest = how many others have told of without saying where (also = who): all five Seen.lua,
+-- login = which login we last opened it in (a number, going up), first = and the first time (nil: the same),
+-- unnamed = { { n, at, login, by, seen }, ... }: n of our copies are ones looted without a body, at that time and in that
+-- login, that we took to be on this one when we had it open (by = that login, seen = then), seen = when it was really seen, if `at` is the time of one whose place it has taken }.
 -- From login on it's this character's list in the saved file (db.tonight), so a /reload in the
 -- middle of a raid doesn't empty the window.
 ns.tonight = {}
+
+-- A body may have another GUID after each login or /reload (the game scrambles them anew), so what we open may be one
+-- from before it, opened again. Within a login, another GUID is another body: a is older than b if we haven't had
+-- it open in any login that we've had b open in.
+local login = 1
+local function Older(a, b) return (a.login or 0) < (b.first or b.login or 0) end
+local function OpenAgain(row, now) row.first, row.login = row.first or row.login or 0, now end
+local function Own(drop) return drop.own or (drop.by and 0 or drop.n) end
 
 local function RowKey(killKey, body, itemID) return killKey .. ":" .. (body or "") .. ":" .. itemID end
 
@@ -434,11 +442,10 @@ ns.On("PLAYER_LOGIN", function()
     end
     -- A corpse opened again is the same drops: neither listed nor counted twice.
     for _, drop in ipairs(ns.nameless) do
-        drop.raid = drop.raid or this.id
-        hidden[drop] = drop.own or 0
+        drop.raid, login = drop.raid or this.id, max(login, (drop.login or 0) + 1)
     end
     for _, drop in ipairs(ns.tonight) do
-        drop.raid = drop.raid or this.id
+        drop.raid, login = drop.raid or this.id, max(login, (drop.login or 0) + 1)
         local body = Body(drop.guid)
         drop.body = drop.body or body
         if not drop.enc then -- from 1.8.0, or trash
@@ -447,8 +454,6 @@ ns.On("PLAYER_LOGIN", function()
         end
         drop.loose = not drop.enc and not drop.body or nil
         if drop.loose and drop.by and not drop.rest then drop.rest, drop.also = drop.n, drop.by end
-        before[drop] = drop.own or (drop.by and 0 or drop.n)
-        if not drop.enc and not drop.body then hidden[drop] = before[drop] end
         if drop.guid then
             local n = drop.own or drop.n
             kills[drop.guid] = kills[drop.guid] or {}
@@ -458,28 +463,41 @@ ns.On("PLAYER_LOGIN", function()
     end
 end)
 
--- A body we'd opened before a /reload may have another GUID now (the game scrambles them anew).
--- What we'd seen on it is in the list and in what goes to the bot already, so it counts from there; the
--- copies only others saw don't.
-local claimed = {} -- [row] = true: one from before that a body has been opened for since
+-- The row of a body we'd opened before this login, if this one (a row or the like) is that body opened again. What
+-- we'd seen on it is in the list and in what goes to the bot already, so it counts from there; the copies only
+-- others saw don't. Not one of these (but = { [row] = true }).
+local function Opened(body, but)
+    for _, d in ipairs(ns.tonight) do
+        if Own(d) > 0 and not d.by and Older(d, body) and not (but and but[d]) and (d.enc or d.body) and ns.SameDrop(d, body) then return d end
+    end
+end
 
--- And those we'd looted without knowing their body: as many of the n copies on this one (a row or the like) as may be
--- some of them are, and are on its row now. to = that row, if there is one; Each(row, copies) is called for those of
--- each row they were on, and returns the one they're on now. (Their entries in db.drops go on saying nothing of
--- where they're from: the bot has them already, and would take the same with a source for others.)
-local function Hidden(body, n, to, Each)
+-- And those we'd looted without knowing their body: as many of the n copies on this one as may be some of them are, as
+-- { { their row, copies }, ... }. (Their entries in db.drops go on saying nothing of where they're from: the bot has
+-- them already, and would take the same with a source for others.)
+local function Unnamed(body, n)
     local found = {}
     for _, list in ipairs({ ns.tonight, ns.nameless }) do
         for _, u in ipairs(list) do
-            local k = math.min(hidden[u] or 0, u.own or 0, n)
+            local k = not u.enc and not u.body and Older(u, body) and min(Own(u), n) or 0
             if k > 0 and ns.MayBeOn(u, body) then found[#found + 1], n = { u, k }, n - k end
         end
     end
-    for _, f in ipairs(found) do
+    return found
+end
+local function Took(row, u, k, by, seen)
+    row.unnamed = row.unnamed or {}
+    row.unnamed[#row.unnamed + 1] = { n = k, at = ns.SeenAt(u), login = u.login or 0, by = by, seen = seen }
+end
+
+-- They're on its row now: to, if there is one. Each(row, copies) is called for those of each row they were on, and
+-- returns the one they're on now.
+local function Hidden(body, n, to, Each)
+    for _, f in ipairs(Unnamed(body, n)) do
         local u, k = f[1], f[2]
-        hidden[u] = hidden[u] - k
         ns.BodyNamed(u, k, to)
         to = Each(u, k)
+        Took(to, u, k, login, time())
     end
 end
 
@@ -487,19 +505,18 @@ end
 local function SeenBefore(guid, killKey, itemID, src, body, n)
     local key, enc = RowKey(killKey, body, itemID), Encounter(src)
     local row, now = told[key], time()
-    if row then claimed[row] = true end
+    if row then OpenAgain(row, login) end
     if not body then return end -- not to be told
-    local drop = { id = itemID, raid = this.id, enc = enc, body = body, at = now, killed = enc and ns.KillOf(enc, now) }
+    local drop = { id = itemID, raid = this.id, enc = enc, body = body, at = now, killed = enc and ns.KillOf(enc, now), login = login }
     kills[killKey] = kills[killKey] or {}
-    local c = kills[killKey][itemID]
-    for _, d in ipairs((row or killKey ~= guid) and {} or ns.tonight) do -- (or else it's of a kill since then)
-        if before[d] and before[d] > 0 and not d.by and not claimed[d] and (d.enc or d.body) and ns.SameDrop(d, drop) then
-            local had = d.own or d.n
-            row, claimed[d], told[key] = d, true, d
-            c = { window = had, bodies = { [body] = had }, counted = had, guild = d.guild }
-            kills[killKey][itemID] = c
-            break
-        end
+    local c, again = kills[killKey][itemID], nil
+    if not row and killKey == guid then again = Opened(drop) end -- (or else it's of a kill since then)
+    if again then
+        local had = Own(again)
+        row, told[key] = again, again
+        OpenAgain(again, login)
+        c = { window = had, bodies = { [body] = had }, counted = had, guild = again.guild }
+        kills[killKey][itemID] = c
     end
     Hidden(drop, n - (c and c.bodies and c.bodies[body] or 0), row, function(u, k)
         c = c or { counted = 0, guild = u.guild }
@@ -509,7 +526,7 @@ local function SeenBefore(guid, killKey, itemID, src, body, n)
         c.window = OnBodies(c)
         CameFrom(ns.db.items[itemID] or {}, src, k)
         told[key] = told[key] or ns.AddOwnDrop({ id = itemID, link = u.link, boss = ns.EncounterName(enc), n = k, own = k, at = u.at,
-            new = u.new, guild = u.guild, raid = u.raid, enc = enc, killed = drop.killed, body = body, guid = guid })
+            seen = now, new = u.new, guild = u.guild, raid = u.raid, enc = enc, killed = drop.killed, body = body, guid = guid, login = login })
         return told[key]
     end)
 end
@@ -529,47 +546,116 @@ local function TakeOff(entries, n)
     end
 end
 
--- We're back in a raid we'd left (ns.BackInRaid). A body opened again before we knew that was taken for another
--- raid's: it's the one it was before the /reload, as SeenBefore would have said, and counts once.
-function ns.SameBodies()
-    for i = #ns.tonight, 1, -1 do
-        local row = ns.tonight[i]
-        local c = row.guid and kills[row.guid] and kills[row.guid][row.id]
-        c = not before[row] and not row.by and row.raid == this.id and c or nil
-        local item, src, left = ns.db.items[row.id], c and c.added and c.added[1] and c.added[1].src, c and row.own or 0
-        for _, d in ipairs(c and ns.tonight or {}) do
-            if before[d] and before[d] > 0 and not claimed[d] and d.raid == this.id and (d.enc or d.body) and ns.SameDrop(d, row) then
-                left = left - before[d]
-                break
+-- We know more than when we had those bodies open: that a boss had died in between (Seen.lua), or that we're back in a
+-- raid we'd left (ns.BackInRaid; back = { [row] = true } of what was noted since). A body opened again before we knew
+-- that was taken for another raid's: it's the one it was before, as SeenBefore would have said, and counts once. And
+-- which copies looted without a name are on which body is worked out anew, for all of them, in the order we opened
+-- those: none is taken twice, however often we look, and none that it can't have been.
+function ns.LookAgain(back)
+    local function Ours(d) return d.raid == this.id and Own(d) > 0 and not d.by end
+    -- What goes to the bot, by item and source: the copies that no nameless ones are known to be. named = and all of them.
+    local function Count()
+        local out = {}
+        for _, d in ipairs(ns.tonight) do
+            if Ours(d) and d.body then
+                local src = d.enc and "e" .. d.enc or d.body
+                local c = out[d.id .. src] or { id = d.id, src = src, n = 0, named = 0, bodies = {}, row = d }
+                out[d.id .. src] = c
+                c.n, c.named, c.bodies[d.body] = c.n + Own(d), c.named + Own(d), true
+                for _, g in ipairs(d.unnamed or {}) do c.n = c.n - g.n end
             end
         end
-        if left > 0 then
-            Hidden(row, left, row, function(_, k)
-                TakeOff(c.added or {}, k)
-                if item then item.seen = max(item.seen - k, 0) end
-                return row
-            end)
-        end
-        for _, d in ipairs(c and ns.tonight or {}) do
-            if before[d] and before[d] > 0 and not d.by and not claimed[d] and d.raid == this.id and ns.SameDrop(d, row) then
-                local was, now = d.own or d.n, row.own or row.n
-                local most = max(was, now)
-                local twice = was + now - most
-                TakeOff(c.added or {}, twice)
-                if item then
-                    item.seen = max(item.seen - twice, 0)
-                    if src and item.from and item.from[src] then item.from[src] = max(item.from[src] - twice, 0) end
+        return out
+    end
+    local was = Count()
+    -- All of those without a name are without one again.
+    local parts = {} -- [row] = { { n of its copies, by = the login we first saw those in, seen = when }, ... }
+    for _, d in ipairs({ unpack(ns.tonight) }) do
+        if Ours(d) and d.body then
+            local rest = Own(d)
+            parts[d] = {}
+            for _, g in ipairs(d.unnamed or {}) do
+                local u
+                for _, list in ipairs({ ns.tonight, ns.nameless }) do
+                    for _, x in ipairs(list) do
+                        if x.id == d.id and x.raid == d.raid and not x.enc and not x.body and ns.SeenAt(x) == g.at and (x.login or 0) == g.login then u = x end
+                    end
                 end
-                c.counted, c.window, c.bodies = most, most, { [row.body or ""] = most }
-                d.own, d.n, d.guid, d.told = most, max(d.n, row.n, most), row.guid, max(d.told or 0, row.told or 0)
-                claimed[d], told[RowKey(row.guid, row.body, row.id)] = true, d
-                for _, e in ipairs(ns.db.log) do if e.id == row.id and e.drop == row.at then e.drop = d.at end end
-                table.remove(ns.tonight, i)
-                ns.RowMoved(row, d)
-                break
+                if not u then
+                    u = { id = d.id, link = d.link, n = 0, own = 0, at = g.at, login = g.login, raid = d.raid, guild = d.guild }
+                    ns.nameless[#ns.nameless + 1] = u
+                end
+                u.own, rest = Own(u) + g.n, rest - g.n
+                parts[d][#parts[d] + 1] = { n = g.n, by = g.by, seen = g.seen }
+            end
+            parts[d][#parts[d] + 1] = { n = rest, by = d.first or d.login or 0, seen = ns.SeenAt(d) }
+            d.unnamed = nil
+        end
+    end
+    for _, row in ipairs({ unpack(ns.tonight) }) do
+        local d = back[row] and parts[row] and Opened(row, back)
+        if d then
+            local had, now = Own(d), Own(row)
+            local most, more = max(had, now), now - had
+            table.sort(parts[row], function(x, y) return x.by > y.by end)
+            for _, p in ipairs(parts[row]) do -- (what it had more of than before)
+                local n = min(p.n, more)
+                if n > 0 then parts[d][#parts[d] + 1], more = { n = n, by = p.by, seen = p.seen }, more - n end
+            end
+            local c = row.guid and kills[row.guid] and kills[row.guid][row.id]
+            if c then c.counted, c.window, c.bodies = most, most, { [row.body] = most } end
+            d.own, d.n, d.guid, d.told = most, max(d.n, row.n, most), row.guid, max(d.told or 0, row.told or 0)
+            OpenAgain(d, row.login)
+            if row.guid then told[RowKey(row.guid, row.body, row.id)] = d end
+            ns.RowGone(row, d)
+            parts[row] = nil
+        end
+    end
+    ns.MergeDrops()
+    local all = {}
+    for d, list in pairs(parts) do
+        for _, p in ipairs(list) do p.row, all[#all + 1] = d, p end
+    end
+    table.sort(all, function(x, y)
+        if x.by ~= y.by then return x.by < y.by end
+        if x.seen ~= y.seen then return x.seen < y.seen end
+        if x.row.at ~= y.row.at then return x.row.at < y.row.at end
+        return x.row.id < y.row.id
+    end)
+    for _, p in ipairs(all) do
+        local d = p.row
+        local body = { id = d.id, raid = d.raid, enc = d.enc, body = d.body, killed = d.killed, at = p.seen, login = p.by }
+        for _, f in ipairs(Unnamed(body, p.n)) do
+            f[1].own = Own(f[1]) - f[2]
+            Took(d, f[1], f[2], p.by, p.seen)
+            ns.RowMoved(f[1], d)
+        end
+    end
+    local now = Count()
+    for key, c in pairs(now) do was[key] = was[key] or { id = c.id, src = c.src, n = 0, named = 0, bodies = c.bodies, row = c.row } end
+    for key, old in pairs(was) do
+        local c, item = now[key] or { n = 0, named = 0 }, ns.db.items[old.id]
+        if item and c.n < old.n then
+            local entries = {}
+            for _, e in ipairs(ns.db.drops) do
+                if e.id == old.id and e.src and (e.src == old.src or old.bodies[e.src]) then entries[#entries + 1] = e end
+            end
+            TakeOff(entries, old.n - c.n)
+        elseif item and c.n > old.n then
+            local e = { id = old.id, at = ns.SeenAt(c.row), src = old.src, inst = item.inst, n = c.n - old.n, guild = c.row.guild }
+            ns.db.drops[#ns.db.drops + 1] = e
+            dropped[#dropped + 1] = { drop = e, got = 0 }
+        end
+        if item then
+            item.seen = max(item.seen + c.n - old.n, 0)
+            local src = item.from and not item.from[old.src] and next(old.bodies) or old.src
+            CameFrom(item, src, c.named - old.named)
+            if c.named < old.named and item.from and item.from[src] then
+                item.from[src] = max(item.from[src] + c.named - old.named, 0)
             end
         end
     end
+    ns.LevelAll()
 end
 
 -- Tells the loot master about a drop, once per kill: how it's handled if that's decided
@@ -591,7 +677,8 @@ local function Tell(killKey, body, itemID, item, new, src, n, guid)
     end
     local c, enc = kills[killKey] and kills[killKey][itemID], Encounter(src)
     told[key] = ns.AddOwnDrop({ id = itemID, link = item.link, boss = BossName(src), n = n, own = n, at = time(), new = new or nil,
-        guild = c and c.guild or ns.RaidGuild(), raid = this.id, enc = enc, killed = enc and ns.KillOf(enc, time()), body = body, guid = guid })
+        guild = c and c.guild or ns.RaidGuild(), raid = this.id, enc = enc, killed = enc and ns.KillOf(enc, time()), body = body, guid = guid,
+        login = login })
     ns.looted = ns.looted + 1
     if ns.DropsChanged then ns.DropsChanged() end
     if item.handling then
@@ -737,7 +824,8 @@ local function Resolve(w, itemID, src, killKey, body, guid)
         local key, row, enc = RowKey(killKey, body, itemID), nil, Encounter(src)
         ns.BodyNamed(p.row, p.n, told[key])
         told[key] = told[key] or ns.AddOwnDrop({ id = itemID, link = p.row.link, boss = BossName(src), n = p.n, own = p.n, at = p.row.at,
-            new = p.row.new, guild = p.row.guild, raid = p.row.raid, enc = enc, killed = enc and ns.KillOf(enc, time()), body = body, guid = guid })
+            new = p.row.new, guild = p.row.guild, raid = p.row.raid, enc = enc, killed = enc and ns.KillOf(enc, time()), body = body, guid = guid,
+            login = login })
         row = told[key]
         row.guild = whose or row.guild
         if ns.DropsChanged then ns.DropsChanged() end

@@ -101,7 +101,7 @@ local function Handed(since)
                 local best, fit, off
                 for _, drop in ipairs(list) do
                     if #out[drop] < drop.n and ns.IsFrom(e, drop) then
-                        local how, apart = ns.SourceFit(e.src, drop), e.src.at and math.abs(e.src.at - drop.at) or 0
+                        local how, apart = ns.SourceFit(e.src, drop), e.src.at and math.abs(ns.SeenAt(e.src) - ns.SeenAt(drop)) or 0
                         if not best or how < fit or how == fit and apart < off then best, fit, off = drop, how, apart end
                     end
                 end

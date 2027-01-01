@@ -142,7 +142,7 @@ local function CanBe(id, src, drop)
 end
 -- And of where another award of that item is from.
 local function Agree(id, a, b)
-    return not a or not b or CanBe(id, a, { id = id, raid = ns.ThisRaid(), enc = b.enc, body = b.body, at = b.at, killed = b.killed })
+    return not a or not b or CanBe(id, a, { id = id, raid = ns.ThisRaid(), enc = b.enc, body = b.body, at = ns.SeenAt(b), killed = b.killed })
 end
 
 -- Who has had the copies of an item that were taken back (most = how many of those there are) since. takers = those

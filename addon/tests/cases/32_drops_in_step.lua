@@ -2827,7 +2827,7 @@ test("drops: the winner of an award without an item's ID can be changed too", fu
     end
 end)
 
-test("drops: two bosses, a /reload and rolls in between: as many copies as there were, each counted once and given to one", function()
+test("drops: two bosses, and a /reload, rolls and a while out of the raid in between: as many copies as there were, each counted once and given to one", function()
     -- The first boss's body and a creature's by it, and the second boss's two.
     local BODIES = { { 250099, OTHER, 1 }, { 12345, nil, 1 }, { FIRST, THORNS, 2 }, { SECOND, THORNS, 2 } }
     local WHO = { "Seren Vale", "Ilsa Marrow" }
@@ -2835,21 +2835,23 @@ test("drops: two bosses, a /reload and rolls in between: as many copies as there
     for seed = 1, 300 do
         math.randomseed(seed)
         local master = chance(0.5)
-        local there = master or chance(0.6) -- we see the bosses die, and open bodies ourselves
+        local there = chance(0.7) -- we see the bosses die
+        local opens = there or chance(0.7) -- and open bodies ourselves
         local ns = raid(master)
         local what, on, all, killed = "seed " .. seed .. ":", {}, 0, {}
         local late, opened, hidden, distinct, fuzzy = {}, {}, {}, 0, false
         local given, roll = 0, nil
         local guids = {} -- (each body's stays what it is until a /reload)
+        local known = {} -- [boss] = true: the raid's kills we know of, by which we know it again
         local function Total()
             local n = 0
-            for _, d in ipairs(ns.tonight) do n = n + d.n end
+            for _, d in ipairs(ns.tonight) do if d.id == 280003 then n = n + d.n end end
             return n
         end
         local function Check()
             assert(Total() <= all, what .. " " .. Total() .. " of " .. all .. ": " .. drops(ns))
             local left = 0
-            for _, d in ipairs(ns.tonight) do left = left + ns.CopiesLeft(d) end
+            for _, d in ipairs(ns.tonight) do if d.id == 280003 then left = left + ns.CopiesLeft(d) end end
             eq(left, Total() - given, what .. " " .. drops(ns))
             local seen = ns.db.items[280003] and ns.db.items[280003].seen or 0
             eq(dropped(ns, 280003), seen, what)
@@ -2865,6 +2867,7 @@ test("drops: two bosses, a /reload and rolls in between: as many copies as there
             return function()
                 what = what .. " D" .. i .. "x" .. on[i]
                 local age = time() - at
+                known[b[3]] = known[b[3]] or b[2] ~= nil
                 report(who, BOOTS, b[1], on[i], age, b[2] and time() - killed[b[3]] or "", b[2] or "")
             end
         end
@@ -2889,9 +2892,34 @@ test("drops: two bosses, a /reload and rolls in between: as many copies as there
             wow.open(slots)
             wow.close()
         end
+        local function Reload()
+            what, roll, guids = what .. " reload", nil, {}
+            ns = reload(master)
+            for j in pairs(hidden) do hidden[j] = "before" end
+        end
+        -- Out of the raid and back in, which we only know once somebody tells of a kill we knew of.
+        local function Away(era, here)
+            what = what .. " leave"
+            leave()
+            wow.wait(random(1, 20))
+            join(master)
+            for _ = 1, random(0, 4) do
+                local i, p = here[random(#here)], random()
+                if p < 0.35 then
+                    Reload()
+                elseif p < 0.8 then
+                    if opens and hidden[i] ~= "now" then Open(i, not opened[i] and chance(0.5)) end
+                elseif #late > 0 then
+                    table.remove(late, random(#late))()
+                end
+                wow.wait(random(1, 8))
+            end
+            what = what .. " back"
+            report(WHO[random(2)], GLOVES, era == 1 and 250099 or FIRST, 1, 0, time() - killed[era], era == 1 and OTHER or THORNS)
+        end
         for era = 1, 2 do
             wow.wait(era == 1 and 5 or random(120, 700))
-            killed[era] = time()
+            killed[era], known[era] = time(), there
             if there then wow.kill(era == 1 and OTHER or THORNS, era == 1 and "Lucifron" or "Council of Thorns") end
             what = what .. " kill"
             local here = {}
@@ -2918,12 +2946,12 @@ test("drops: two bosses, a /reload and rolls in between: as many copies as there
                     end
                 elseif p < 0.7 then
                     -- (One we've looted without its name is opened again only after a /reload: until then it's another.)
-                    if there and hidden[i] ~= "now" then Open(i, not opened[i] and chance(0.5)) end
-                elseif p < 0.8 then
-                    what, roll, guids = what .. " reload", nil, {}
-                    ns = reload(master)
-                    for j in pairs(hidden) do hidden[j] = "before" end
-                elseif p < 0.9 and #late > 0 then
+                    if opens and hidden[i] ~= "now" then Open(i, not opened[i] and chance(0.5)) end
+                elseif p < 0.77 then
+                    Reload()
+                elseif p < 0.84 then
+                    if known[era] then Away(era, here) end
+                elseif p < 0.92 and #late > 0 then
                     table.remove(late, random(#late))()
                 elseif master and roll then
                     what = what .. " won" .. roll.n
@@ -2931,7 +2959,7 @@ test("drops: two bosses, a /reload and rolls in between: as many copies as there
                     roll = nil
                 elseif master then
                     for _, d in ipairs(ns.tonight) do
-                        if ns.CopiesLeft(d) > 0 and chance(0.6) then
+                        if d.id == 280003 and ns.CopiesLeft(d) > 0 and chance(0.6) then
                             roll = { row = d, n = ns.CopiesLeft(d) }
                             what = what .. " roll" .. roll.n
                             break
@@ -2941,7 +2969,9 @@ test("drops: two bosses, a /reload and rolls in between: as many copies as there
                 Check()
                 wow.wait(random(1, 12))
             end
-            -- (What we've looted without its name, and don't open again, is on none of the next boss's bodies.)
+            -- (What we've looted without its name, and don't open again, is on none of the next boss's bodies: as long as
+            -- we know of that one's death.)
+            fuzzy = fuzzy or not there and next(hidden) ~= nil
             for j in pairs(hidden) do hidden[j] = nil end
         end
         while #late > 0 do
@@ -2985,4 +3015,124 @@ test("drops: of two ways to say who has whose copy, it's the one there's room fo
     eq(winners(), "Kesh Vale | Odo Fenwick | Seren Vale")
     back(6, "Kesh Vale")
     eq(winners(), "Odo Fenwick | Seren Vale | Waiting for the loot master")
+end)
+
+test("drops: back in the raid, a body opened again is one of those looted without a name, however often we leave", function()
+    -- Two bodies with the same boots, looted without the game saying which; then one of them again after a /reload.
+    local function Counted(ns)
+        local n, left = 0, 0
+        for _, d in ipairs(ns.tonight) do if d.id == 280003 then n, left = n + d.n, left + ns.CopiesLeft(d) end end
+        return ("shown %d, left %d, seen %d, drops %d"):format(n, left, ns.db.items[280003].seen, dropped(ns, 280003))
+    end
+    for _, away in ipairs({ true, false }) do -- opened before we know that we're back in the raid, or never having left
+        local ns = raid(true)
+        wow.kill(THORNS, "Council of Thorns")
+        wow.wait(5)
+        for _ = 1, 2 do
+            wow.open({ { BOOTS, 4, wow.SECRET } })
+            wow.close()
+            wow.wait(5)
+        end
+        local killed = time() - 10
+        eq(Counted(ns), "shown 2, left 2, seen 2, drops 2")
+        if away then leave() end
+        ns = reload(true)
+        wow.open({ { BOOTS, 4, wow.npc(FIRST) } })
+        wow.close()
+        if away then report("Ilsa Marrow", GLOVES, SECOND, 1, 5, time() - killed) end
+        eq(Counted(ns), "shown 2, left 2, seen 2, drops 2", tostring(away))
+        for _ = 1, 2 do
+            leave()
+            wow.wait(5)
+            join(true)
+            report("Ilsa Marrow", GLOVES, SECOND, 1, 5, time() - killed)
+            eq(Counted(ns), "shown 2, left 2, seen 2, drops 2", tostring(away) .. ", left again")
+        end
+        -- The other one is there to be opened still.
+        wow.open({ { BOOTS, 4, wow.npc(SECOND) } })
+        wow.close()
+        eq(Counted(ns), "shown 2, left 2, seen 2, drops 2", tostring(away) .. ", both open")
+        eq(#ns.tonight, 3)
+    end
+end)
+
+test("drops: back in the raid after another /reload, a body opened again counts once, and two opened side by side twice", function()
+    local function Counted(ns)
+        local n = 0
+        for _, d in ipairs(ns.tonight) do if d.id == 280003 then n = n + d.n end end
+        return ("shown %d, seen %d, drops %d"):format(n, ns.db.items[280003].seen, dropped(ns, 280003))
+    end
+    local function open(from)
+        wow.open({ { BOOTS, 4, from == wow.SECRET and from or wow.npc(from) } })
+        wow.close()
+        wow.wait(5)
+    end
+    for i, case in ipairs({
+        { first = FIRST, reload = true, copies = 1, named = 1 },      -- opened again, and a /reload before we know where we are
+        { first = wow.SECRET, reload = true, copies = 1, named = 0 }, -- looted without a name the first time
+        { first = wow.SECRET, copies = 2, named = 1 },                -- both without a /reload in between: two bodies
+        { first = wow.SECRET, again = true, copies = 2, named = 1 },  -- and still when that one is opened once more after it
+    }) do
+        local ns = raid(true)
+        wow.kill(THORNS, "Council of Thorns")
+        local killed, all = time(), ("shown %d, seen %d, drops %d"):format(case.copies, case.copies, case.copies)
+        wow.wait(5)
+        open(case.first)
+        leave()
+        wow.wait(5)
+        if case.reload then ns = reload(true) else join(true) end
+        open(FIRST)
+        ns = reload(true)
+        if case.again then open(FIRST) end
+        report("Ilsa Marrow", GLOVES, SECOND, 1, 5, time() - killed)
+        eq(Counted(ns), all, "case " .. i)
+        open(FIRST)
+        eq(Counted(ns), all, "case " .. i .. ", opened after")
+        local told = 0 -- of the bot, as that boss's
+        for _, e in ipairs(ns.db.drops) do if e.src == "e" .. THORNS then told = told + e.n end end
+        eq(told, case.named, "case " .. i)
+    end
+end)
+
+test("drops: a boss we only hear of later died in between: what was looted before isn't on that one's body", function()
+    local function Counted(ns)
+        local n = 0
+        for _, d in ipairs(ns.tonight) do if d.id == 280003 then n = n + d.n end end
+        return ("shown %d, seen %d, drops %d"):format(n, ns.db.items[280003].seen, dropped(ns, 280003))
+    end
+    local function open(from)
+        wow.open({ { BOOTS, 4, from } })
+        wow.close()
+    end
+    -- Looted without a name, and after a /reload a body opened that it might have been on.
+    local ns = raid(true)
+    open(wow.SECRET)
+    wow.wait(60)
+    ns = reload(true)
+    open(wow.npc(FIRST))
+    eq(Counted(ns), "shown 1, seen 1, drops 1")
+    report("Ilsa Marrow", GLOVES, SECOND, 1, 5, 10)
+    eq(Counted(ns), "shown 2, seen 2, drops 2")
+    eq(ns.db.drops[2].src, "e" .. THORNS)
+    eq(ns.db.items[280003].from["e" .. THORNS], 1)
+    -- (And kept: it isn't taken to be on it again after the next one.)
+    wow.wait(5)
+    ns = reload(true)
+    open(wow.npc(FIRST))
+    eq(Counted(ns), "shown 2, seen 2, drops 2")
+
+    -- Told of without a name, and then our own look at one without.
+    ns = raid(true)
+    report("Ilsa Marrow", BOOTS, nil, 1, 120, "", "")
+    open(wow.SECRET)
+    eq(drops(ns), "280003 x1")
+    report("Ilsa Marrow", GLOVES, SECOND, 1, 5, 10)
+    eq(Counted(ns), "shown 2, seen 1, drops 1")
+    -- And at one with.
+    ns = raid(true)
+    report("Ilsa Marrow", BOOTS, nil, 1, 120, "", "")
+    open(wow.npc(FIRST))
+    eq(drops(ns), "280003 x1")
+    report("Ilsa Marrow", GLOVES, SECOND, 1, 5, 10)
+    eq(Counted(ns), "shown 2, seen 1, drops 1")
 end)
