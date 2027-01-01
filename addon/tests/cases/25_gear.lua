@@ -277,6 +277,39 @@ test("best in slot count: what we wear that's best for our own spec goes with a 
     eq(ns.BisWorn("player"), nil)
 end)
 
+-- A bid by someone who picked several specs is for the one the item is best for. Which that is, and so
+-- the count, mustn't hang on whose best in slot they're shown.
+local function bidsBy(class, talents, specs, gear, item, owned)
+    local said = {}
+    for _, guide in ipairs({ "both", "wowhead", "icy", "none" }) do
+        for _, before in ipairs({ "wowhead", "icy" }) do
+            raider()
+            wow.player.class, wow.player.talents = class, talents
+            wow.gear = gear
+            for id in pairs(owned or {}) do wow.owned[id] = { bags = 1, bank = 0 } end
+            wow.type("/nlc spec " .. specs)
+            wow.type("/nlc bis " .. before)
+            wow.type("/nlc bis " .. guide)
+            wow.message("Seren Vale", "RAID", "S", 201, item, "council", 30, "Seren Vale", "Seren Vale,Doran Pike", wow.link(item, "Something", 4), "k", "", "gc")
+            NoctisLootCouncilPopup.ms:Click()
+            local b = wow.messages("B")[1]
+            said[#said + 1] = b[9] .. ":" .. b[10]
+            eq(said[#said], said[1], "with " .. guide .. " after " .. before)
+        end
+    end
+    return said[1]
+end
+
+test("best in slot count: a bid's spec and count are the same whichever guide is shown", function()
+    -- 279484 is Affliction's best on Wowhead, and not on Icy Veins at all; 14153 is best for Affliction.
+    eq(bidsBy("WARLOCK", { 0, 0, 51 }, "affliction, destruction", { [5] = wow.link(14153, "Robe of the Void", 4) }, 279484), "1:1")
+    -- 280908 is on Icy Veins alone, for Protection: that's who it's for, as Wowhead has no other idea.
+    eq(bidsBy("WARRIOR", { 0, 51, 0 }, "fury, protection", { [11] = BANDS[1] }, 280908), "3:0")
+    -- A token both guides call Protection's and Retribution's best, had by Protection in the piece only
+    -- Wowhead gives it: so it's for Retribution.
+    eq(bidsBy("PALADIN", { 0, 51, 0 }, "protection, retribution", { [11] = BANDS[1] }, 279025, { [280941] = true }), "3:0")
+end)
+
 test("best in slot count: the kind of Feral with more of them", function()
     local ns = start()
     local bear, cat = {}, {}

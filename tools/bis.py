@@ -209,20 +209,36 @@ def as_lua(data):
     return "\n".join(lines) + "\n"
 
 
+def write(files):
+    """Writes {path: text}, each beside its place first: if one can't be, all stay as they were."""
+    try:
+        for path, text in files.items():
+            with open(path + ".new", "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+        for path in files:
+            os.replace(path + ".new", path)
+    finally:
+        for path in files:
+            if os.path.exists(path + ".new"):
+                os.remove(path + ".new")
+
+
 def main():
     if len(sys.argv) not in (1, 4):
         sys.exit(__doc__)
+    files = {}
     if len(sys.argv) == 4:
         made = []
         for path in sys.argv[1:]:
             with open(path, encoding="utf-8") as f:
                 made.append(json.load(f))
-        with open(DATA, "w", encoding="utf-8", newline="\n") as f:
-            f.write(as_json(gathered(*made)))
-    with open(DATA, encoding="utf-8") as f:
-        data = json.load(f)
-    with open(LUA, "w", encoding="utf-8", newline="\n") as f:
-        f.write(as_lua(data))
+        files[DATA] = as_json(gathered(*made))
+        data = json.loads(files[DATA])
+    else:
+        with open(DATA, encoding="utf-8") as f:
+            data = json.load(f)
+    files[LUA] = as_lua(data)
+    write(files)
     print("best in slot: %d specs; Wowhead %d items, %s; Icy Veins %d, %s" % (
         len(data["specs"]), len(data["items"]), data["date"], len(data["icy"]["items"]), data["icy"]["date"]))
 

@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 from tools import bis
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -82,3 +84,41 @@ def _add(item, spec, level, note, out):
 def test_every_spec_has_something_best():
     best = {w[0] for wants in DATA["items"].values() for w in wants if w[1] == "b"}
     assert best == set(range(28))
+
+
+def _gathered(tmp_path, monkeypatch, icy_key):
+    """A small list, made into files of its own: (the two written, what main() is called with)."""
+    items = [{"id": 5, "wants": {"a-x": ["bis", ""]}, "raid": "Somewhere"}]
+    specs = [{"key": "a-x", "cls": "Mage", "spec": "X", "role": "", "url": "", "date": "2026-12-01", "sets": []}]
+    icy = {"specs": [{"key": icy_key, "url": "", "date": "2026-12-02"}],
+           "sets": [{"key": icy_key, "build": "", "pre": False, "items": [6]}]}
+    paths = []
+    for name, made in (("items", items), ("specs", specs), ("icy", icy)):
+        paths.append(str(tmp_path / f"{name}.json"))
+        Path(paths[-1]).write_text(json.dumps(made), encoding="utf-8")
+    written = tmp_path / "out" / "bis.json", tmp_path / "out" / "Bis.lua"
+    written[0].parent.mkdir()
+    for path in written:
+        path.write_text("as it was", encoding="utf-8")
+    monkeypatch.setattr(bis, "DATA", str(written[0]))
+    monkeypatch.setattr(bis, "LUA", str(written[1]))
+    monkeypatch.setattr(bis, "PIECES", {})
+    monkeypatch.setattr("sys.argv", ["bis.py", *paths])
+    return written
+
+
+def test_a_list_that_cannot_be_made_leaves_both_files_as_they_were(tmp_path, monkeypatch):
+    written = _gathered(tmp_path, monkeypatch, "a-unknown")
+    with pytest.raises(KeyError):
+        bis.main()
+    assert [p.read_text(encoding="utf-8") for p in written] == ["as it was"] * 2
+    assert sorted(p.name for p in written[0].parent.iterdir()) == ["Bis.lua", "bis.json"]
+
+
+def test_both_files_are_made_together(tmp_path, monkeypatch):
+    written = _gathered(tmp_path, monkeypatch, "a-x")
+    bis.main()
+    data = json.loads(written[0].read_text(encoding="utf-8"))
+    assert data["items"] == {"5": [[0, "b"]]} and data["icy"]["items"] == {"6": [[0, "b"]]}
+    assert written[1].read_text(encoding="utf-8") == bis.as_lua(data)
+    assert sorted(p.name for p in written[0].parent.iterdir()) == ["Bis.lua", "bis.json"]

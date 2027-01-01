@@ -98,6 +98,20 @@ test("/nlc bis with an item says who it's best for", function()
     clearPrinted()
     wow.type("/nlc bis 1")
     assert(printed():find("No guide names that item", 1, true), printed())
+    -- With one guide picked it can only speak for that one: the other may well name it.
+    for guide, name in pairs({ wowhead = "Wowhead", icy = "Icy Veins" }) do
+        wow.type("/nlc bis " .. guide)
+        clearPrinted()
+        wow.type("/nlc bis " .. (guide == "icy" and SHAWL or BRACERS))
+        assert(printed():find(name .. " doesn't name that item", 1, true), printed())
+        assert(printed():find("/nlc bis both", 1, true) and not printed():find("No guide", 1, true), printed())
+    end
+end)
+
+test("best in slot: what an item is best for can be translated like everything else", function()
+    local ns = start()
+    rawset(ns.L, "for survivability", "zum Ueberleben")
+    assert(hover(280908):find("Protection zum Ueberleben", 1, true), hover(280908))
 end)
 
 local function rollFor(class, talents)
