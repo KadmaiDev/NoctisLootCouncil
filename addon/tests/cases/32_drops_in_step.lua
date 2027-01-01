@@ -2841,6 +2841,7 @@ test("drops: two bosses, and a /reload, rolls and a while out of the raid in bet
         local what, on, all, killed = "seed " .. seed .. ":", {}, 0, {}
         local late, opened, hidden, distinct, fuzzy = {}, {}, {}, 0, false
         local given, roll = 0, nil
+        local of = {} -- [an award's time] = the body it was given from, if that had a name
         local guids = {} -- (each body's stays what it is until a /reload)
         local known = {} -- [boss] = true: the raid's kills we know of, by which we know it again
         local function Total()
@@ -2859,7 +2860,9 @@ test("drops: two bosses, and a /reload, rolls and a while out of the raid in bet
         end
         local function Won(row)
             given = given + 1
-            ns.LogAward({ id = 280003, link = BOOTS, who = WHO[given % 2 + 1], how = "ms" }, nil, row)
+            local now = ns.RowNow(row)
+            local e = ns.LogAward({ id = 280003, link = BOOTS, who = WHO[given % 2 + 1], how = "ms" }, nil, row)
+            of[e.at] = now.body
         end
         local function Named(i, at)
             local who, b = WHO[random(2)], BODIES[i]
@@ -2991,7 +2994,18 @@ test("drops: two bosses, and a /reload, rolls and a while out of the raid in bet
         wow.wait(20)
         Check()
         eq(Total(), all, what .. " " .. drops(ns))
-        for _, d in ipairs(ns.tonight) do assert(d.body, what .. " " .. drops(ns)) end
+        local handed = ns.HandedOut()
+        for _, d in ipairs(ns.tonight) do
+            assert(d.body, what .. " " .. drops(ns))
+            -- What was given out before the second boss died is of none of its bodies; nor does the bot have any of those from before.
+            for _, e in ipairs(handed[d]) do
+                assert(d.enc ~= THORNS or e.at >= killed[2], what .. " given before: " .. drops(ns))
+                assert(not of[e.at] or of[e.at] == d.body, what .. " given from " .. tostring(of[e.at]) .. ", now " .. d.body)
+            end
+        end
+        for _, d in ipairs(ns.db.drops) do
+            assert(d.src ~= "e" .. THORNS or d.at >= killed[2], what .. " in the upload from before")
+        end
     end
 end)
 
@@ -3175,4 +3189,195 @@ test("drops: back in the raid, one with other people in between stays another", 
         eq(("this raid's %d, seen %d, drops %d"):format(ours, seen, dropped(ns, 280003)),
             others and "this raid's 1, seen 2, drops 2" or "this raid's 1, seen 1, drops 1")
     end
+end)
+
+---------------------------------------------------------------------------
+-- The third review
+---------------------------------------------------------------------------
+-- Who has the copies of this item, by its rows: "3347n250085: Seren Vale | : waiting".
+local function had(ns, id)
+    local out, handed = {}, ns.HandedOut()
+    for _, d in ipairs(ns.tonight) do
+        if d.id == id then
+            local who = {}
+            for _, e in ipairs(handed[d]) do who[#who + 1] = e.who end
+            for _ = #who + 1, d.n do who[#who + 1] = "waiting" end
+            out[#out + 1] = (d.enc or "") .. (d.body or "") .. ": " .. table.concat(who, ", ")
+        end
+    end
+    return table.concat(out, " | ")
+end
+
+test("drops: a slot whose body is named a moment late keeps the time it was seen", function()
+    local ns = raid(true)
+    report("Ilsa Marrow", BOOTS, nil, 1, 120, "", "")
+    wow.loot = { { BOOTS, 4, wow.SECRET } }
+    wow.fire("LOOT_READY", false)
+    wow.loot[1][3] = wow.npc(FIRST)
+    wow.fire("LOOT_OPENED", false, false)
+    eq(drops(ns), "280003 x1")
+    wow.wait(5)
+    eq(tonumber(wow.messages("D")[1][5]) <= 5, true) -- its age, as we tell it
+    wow.close()
+    report("Ilsa Marrow", GLOVES, SECOND, 1, 5, 15)
+    eq(drops(ns), "280003 x1 Ilsa Marrow, 280002 x1 Ilsa Marrow, 280003 x1")
+end)
+
+test("drops: what was given before a boss died that we only hear of later is of the earlier drop", function()
+    for _, n in ipairs({ 1, 2 }) do -- all of them on the later body, as it looked, or one of two
+        local ns = raid(true)
+        local slots, start = {}, time()
+        for i = 1, n do slots[i] = { BOOTS, 4, wow.SECRET } end
+        wow.open(slots)
+        wow.close()
+        wow.wait(20)
+        for i = 1, n do ns.LogAward({ id = 280003, link = BOOTS, who = i == 1 and "Seren Vale" or "Ilsa Marrow", how = "ms" }, nil, ns.tonight[1]) end
+        wow.wait(40)
+        ns = reload(true)
+        wow.open({ { BOOTS, 4, wow.npc(FIRST) } })
+        wow.close()
+        eq(had(ns, 280003), n == 1 and "3347n250085: Seren Vale" or ": Seren Vale | 3347n250085: Ilsa Marrow")
+        report("Ilsa Marrow", GLOVES, SECOND, 1, 5, 10)
+        local right = (n == 1 and ": Seren Vale" or ": Seren Vale, Ilsa Marrow") .. " | 3347n250085: waiting"
+        eq(had(ns, 280003), right)
+        -- To the bot it's one more than it took it for, at the time it was seen.
+        local sent = {}
+        for _, d in ipairs(ns.db.drops) do sent[#sent + 1] = (d.src or "-") .. " x" .. d.n .. " " .. d.at - start .. " " .. d.guild end
+        eq(table.concat(sent, ", "), "- x" .. n .. " 0 Noctis, e3347 x1 60 Noctis")
+        ns = reload(true)
+        eq(had(ns, 280003), right)
+        eq(ns.AwardSource(ns.db.log[1]).body, nil)
+        -- One given since is the later one's, whatever else we hear of.
+        ns.LogAward({ id = 280003, link = BOOTS, who = "Seren Vale", how = "ms" }, nil, ns.tonight[2])
+        report("Ilsa Marrow", GLOVES, 250099, 1, 200, 210, OTHER)
+        eq(had(ns, 280003), (right:gsub("waiting", "Seren Vale")))
+    end
+    -- One an older addon tells of, without saying from where.
+    local ns = raid()
+    report("Ilsa Marrow", BOOTS, nil, 1, 120, "", "")
+    wow.message("Seren Vale", "RAID", "S", 7, BOOTS, "roll", 30)
+    wow.message("Seren Vale", "RAID", "E", 7, "Ilsa Marrow", 280003, time())
+    wow.wait(60)
+    wow.open({ { BOOTS, 4, wow.npc(FIRST) } })
+    wow.close()
+    eq(had(ns, 280003), "3347n250085: Ilsa Marrow")
+    report("Ilsa Marrow", GLOVES, SECOND, 1, 5, 10)
+    eq(had(ns, 280003), ": Ilsa Marrow | 3347n250085: waiting")
+end)
+
+test("drops: back in the raid, what's taken back from the bot is the body opened again, not the next kill's", function()
+    local ns = raid(true)
+    wow.kill(THORNS, "Council of Thorns")
+    local first = time()
+    wow.wait(5)
+    wow.open({ { BOOTS, 4, wow.npc(FIRST) } })
+    wow.close()
+    leave()
+    wow.wait(5)
+    ns = reload(true)
+    wow.open({ { BOOTS, 4, wow.npc(FIRST) } })
+    wow.close()
+    wow.wait(1500)
+    wow.kill(THORNS, "Council of Thorns")
+    wow.wait(5)
+    wow.open({ { BOOTS, 4, wow.npc(FIRST) } })
+    wow.close()
+    local second = time()
+    eq(dropped(ns, 280003), 3)
+    -- And another of the account's characters had it since, with another guild.
+    table.insert(ns.db.drops, { id = 280003, at = time() + 60, src = "e3347", inst = 409, n = 1, guild = "Discouraged" })
+    ns.db.items[280003].seen = 4
+    wow.wait(90)
+    report("Ilsa Marrow", GLOVES, SECOND, 1, time() - first - 5, time() - first)
+    local at = {}
+    for _, d in ipairs(ns.db.drops) do at[#at + 1] = d.at - first .. " " .. d.guild end
+    eq(table.concat(at, ", "), "5 Noctis, " .. second - first .. " Noctis, " .. second - first + 60 .. " Discouraged")
+    eq(ns.db.items[280003].seen, 3)
+end)
+
+test("drops: the number 1.8.0 gave a row's raid, good for that session alone, isn't taken for one of ours", function()
+    local function saved()
+        return {
+            encounters = { [THORNS] = { name = "Council of Thorns", inst = 409 } },
+            bossSources = {},
+            tonight = { [ME] = { { id = 280001, link = DAGGER, n = 1, at = time() - 60, guid = wow.npc(FIRST), raid = 2 } } },
+        }
+    end
+    local ns = raid(true, saved())
+    report("Ilsa Marrow", DAGGER, FIRST, 1, 30, 90)
+    eq(drops(ns), "280001 x1")
+    eq(ns.ThisRaids(ns.tonight[1]), true)
+    leave()
+    join(true)
+    eq(ns.ThisRaids(ns.tonight[1]), false)
+    wow.addon = {}
+    hello("Ilsa Marrow")
+    wow.wait(20)
+    eq(#wow.messages("D"), 0)
+end)
+
+test("drops: one who floods the list is stopped, and heard again later", function()
+    local ns = raid(true)
+    for i = 1, 60 do report("Ilsa Marrow", wow.link(290000 + i, "Junk", 4), FIRST) end
+    eq(#ns.tonight, 40)
+    report("Seren Vale", wow.link(290050, "Junk", 4), FIRST) -- (what was left out hasn't been heard)
+    eq(#ns.tonight, 41)
+    wow.wait(600)
+    for i = 1, 60 do
+        wow.wait(120)
+        report("Ilsa Marrow", wow.link(291000 + i, "Loot", 4), FIRST)
+    end
+    eq(#ns.tonight, 101)
+end)
+
+test("drops: a leader the game won't tell us of isn't taken for the one who hands out the loot", function()
+    raid()
+    report("Ilsa Marrow", DAGGER, FIRST, 1, 30, 60)
+    local was = UnitIsGroupLeader
+    UnitIsGroupLeader = function(unit) if unit == "player" then return false end return wow.SECRET end
+    wow.addon = {}
+    hello("Seren Vale")
+    wow.wait(20)
+    UnitIsGroupLeader = was
+    eq(#wow.messages("D"), 0)
+    wow.addon = {}
+    hello("Seren Vale")
+    wow.wait(20)
+    eq(#wow.messages("D"), 1)
+end)
+
+test("raid loot: who received one in loot chat before we knew its body still has it after", function()
+    local ns = raid()
+    report("Ilsa Marrow", BOOTS, nil, 1, 120, "", "")
+    wow.wait(20)
+    wow.fire("CHAT_MSG_LOOT", "Ilsa Marrow receives loot: " .. BOOTS .. ".")
+    wow.wait(20)
+    eq(winners(), "Ilsa Marrow")
+    wow.open({ { BOOTS, 4, wow.npc(FIRST) } })
+    wow.close()
+    wow.wait(2)
+    eq(drops(ns), "280003 x1")
+    eq(winners(), "Ilsa Marrow")
+end)
+
+test("drops: a roll for copies that turn out to be on two bodies, one only heard of while we'd left, has a winner for each", function()
+    local ns = raid(true)
+    wow.kill(OTHER, "Lucifron")
+    local died = time()
+    wow.wait(10)
+    report("Ilsa Marrow", BOOTS, nil, 3, 0, "", "")
+    local row = ns.tonight[1]
+    leave()
+    join(true)
+    report("Seren Vale", BOOTS, 12345, 1, 5)
+    report("Ilsa Marrow", GLOVES, 250099, 1, 0, time() - died, OTHER) -- back
+    report("Seren Vale", BOOTS, 250099, 2, 5, time() - died, OTHER)
+    for _, who in ipairs({ "Seren Vale", "Ilsa Marrow", "Seren Vale" }) do
+        ns.LogAward({ id = 280003, link = BOOTS, who = who, how = "ms" }, nil, row)
+    end
+    eq(had(ns, 280003):find("waiting", 1, true), nil)
+    local of = {}
+    for i, e in ipairs(ns.db.log) do of[i] = ns.AwardSource(e).body end
+    table.sort(of)
+    eq(table.concat(of, " "), "n12345 n250099 n250099")
 end)

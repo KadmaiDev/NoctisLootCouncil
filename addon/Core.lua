@@ -141,7 +141,7 @@ ns.ITEM_FIELDS = { link = "string", q = "number", first = "number", last = "numb
 local ENCOUNTER_FIELDS = { name = "string", inst = "number", src = "string" }
 local LOG_FIELDS = { id = "number", link = "string", who = "string", class = "string", at = "number",
     how = "string", roll = "number", note = "string", inst = "string", boss = "string", nms = "number", nos = "number",
-    tags = "string", by = "string", drop = "number", heard = "number", guild = "string", raid = "number", src = "table" }
+    tags = "string", by = "string", drop = "number", was = "number", heard = "number", guild = "string", raid = "number", src = "table" }
 ns.LOG_FIELDS = LOG_FIELDS
 local DROP_FIELDS = { id = "number", at = "number", src = "string", inst = "number", n = "number", guild = "string" }
 local GOT_FIELDS = { id = "number", who = "string", class = "string", at = "number", inst = "number", guild = "string" }
@@ -151,7 +151,7 @@ local TONIGHT_FIELDS = { id = "number", link = "string", boss = "string", n = "n
     guild = "string", guid = "string", enc = "number", body = "string", own = "number", by = "string",
     raid = "number", killed = "number", told = "number", rest = "number", also = "string",
     login = "number", first = "number", unnamed = "table", seen = "number" }
-local UNNAMED_FIELDS = { n = "number", at = "number", login = "number", by = "number", seen = "number" }
+local UNNAMED_FIELDS = { n = "number", at = "number", key = "number", login = "number", by = "number", seen = "number" }
 local SRC_FIELDS = { enc = "number", body = "string", at = "number", killed = "number" }
 local PROMISED_FIELDS = { id = "number", who = "string", at = "number", key = "string", named = "boolean", raid = "number", gone = "number",
     src = "table" }
@@ -284,8 +284,9 @@ function ns.Repair(db)
                 d.unnamed = d.unnamed and Compact(d.unnamed, function(u)
                     if type(u) ~= "table" then return false end
                     KeepTyped(u, UNNAMED_FIELDS)
-                    return u.n ~= nil and u.at ~= nil and u.login ~= nil and u.by ~= nil and u.seen ~= nil
+                    return u.n ~= nil and u.at ~= nil and u.key ~= nil and u.login ~= nil and u.by ~= nil and u.seen ~= nil
                 end)
+                if not d.own then d.raid = nil end -- (1.8.0's, which counted raids anew each session)
                 return d.id ~= nil and d.link ~= nil and d.n ~= nil and d.at ~= nil
             end)
         end

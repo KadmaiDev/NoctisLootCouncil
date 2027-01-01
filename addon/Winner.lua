@@ -148,7 +148,7 @@ function ns.ChangeAward(e, name, kind)
     end
     if not ns.TakeBackAward(e) then return end -- gone since the window showed it
     local new = { id = e.id, link = e.link, who = p.name, class = p.class, inst = e.inst, boss = e.boss,
-        drop = e.drop, heard = e.heard, guild = e.guild, raid = e.raid, src = e.src }
+        drop = e.drop, was = e.was, heard = e.heard, guild = e.guild, raid = e.raid, src = e.src }
     if p.unit and UnitClass then
         local _, class = UnitClass(p.unit)
         if Plain(class) and type(class) == "string" then new.class = class end

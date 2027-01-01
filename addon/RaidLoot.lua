@@ -88,10 +88,11 @@ end
 -- a drop that isn't here (spare), or one taken back, by what was received while it stood. The rest go to the
 -- oldest drops with a copy left. drop -> { { who, at }, ... }.
 local function Received(drops, handed, spare)
-    local out, pool, from = {}, {}, nil
+    local out, pool, there, from = {}, {}, {}, nil
     for _, drop in ipairs(drops) do
-        out[drop], pool[drop.id] = {}, {}
-        if not from or drop.at < from then from = drop.at end
+        local at = ns.ThereSince(drop)
+        out[drop], pool[drop.id], there[drop] = {}, {}, at
+        if not from or at < from then from = at end
     end
     if not from then return out end
     local _, master = ns.MasterLooter()
@@ -113,7 +114,7 @@ local function Received(drops, handed, spare)
         end
     end
     for _, drop in ipairs(drops) do
-        for _, e in ipairs(handed[drop] or {}) do Accounted(drop.id, e.who, drop.at) end
+        for _, e in ipairs(handed[drop] or {}) do Accounted(drop.id, e.who, there[drop]) end
     end
     for _, e in ipairs(spare) do
         if e.raid and ns.InRaid(e.raid) then Accounted(e.id, e.who, e.src and e.src.at or e.heard or e.at) end
@@ -122,7 +123,7 @@ local function Received(drops, handed, spare)
     for _, drop in ipairs(drops) do
         local lines, left, i = pool[drop.id], drop.n - #(handed[drop] or {}), 1
         while left > 0 and i <= #lines do
-            if lines[i].at >= drop.at - 5 then
+            if lines[i].at >= there[drop] - 5 then
                 out[drop][#out[drop] + 1] = table.remove(lines, i)
                 left = left - 1
             else

@@ -64,8 +64,11 @@ local function Handed(since)
     local out, list, log, spare = {}, ns.tonight, ns.db.log, {}
     for _, drop in ipairs(list) do out[drop] = {} end
     if #list == 0 and not since then return out, spare end
-    local first, start = list[1] and list[1].at or since, #log + 1
-    if since and since < first then first = since end
+    local first, start = since, #log + 1
+    for _, drop in ipairs(list) do
+        local at = ns.ThereSince(drop)
+        if not first or at < first then first = at end
+    end
     while start > 1 and log[start - 1].at >= first - CLOCKS do start = start - 1 end
     local loose = {}
     for i = start, #log do
@@ -113,7 +116,7 @@ local function Handed(since)
     local function Fits(e, ours)
         local best
         for _, drop in ipairs(list) do
-            if drop.id == e.id and drop.at <= (e.heard or e.at) and #out[drop] < drop.n
+            if drop.id == e.id and ns.ThereSince(drop) <= (e.heard or e.at) and #out[drop] < drop.n
                 and ns.MayBeOf(e, drop.raid) and (not ours or ns.ThisRaids(drop)) then
                 if e.boss and drop.boss == e.boss then return drop end
                 best = best or drop
